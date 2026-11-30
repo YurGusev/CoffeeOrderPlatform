@@ -28,7 +28,9 @@
 | Обязательный status | один контекст `L1 Quality Gate`, источник `GitHub Actions` (`integration_id` в правиле ruleset; `app_id` в классической защите) |
 | `strict_required_status_checks_policy` | `true` |
 | `bypass_actors` | `[]` |
-| Не включать | `rules.creation`, `rules.update`, `rules.merge_queue` |
+| Разрешённые правила | только перечисленные выше; любой дополнительный тип правила отклоняется |
+| Merge | метод `merge` разрешён: интеграция в `develop` требует merge-коммитов |
+| Число ruleset | ровно один активный ruleset для `develop` |
 
 Обязательный review и пустой список обходов означают, что владелец не может
 слить собственный PR без второго human-approver. Это требование безопасности, а

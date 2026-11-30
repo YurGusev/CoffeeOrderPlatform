@@ -63,8 +63,31 @@ void test("missing ruleset fails closed", async () => {
       parameters: {},
     });
   });
+  const secondRuleset = await mutatedValid((state) => {
+    state.rulesets.push({
+      ...structuredClone(state.rulesets[0]),
+      id: 2,
+      name: "other-protection",
+    });
+  });
+  const squashOnly = await mutatedValid((state) => {
+    state.rulesets[0].rules[2].parameters.allowed_merge_methods = ["squash"];
+  });
+  const undeclaredRule = await mutatedValid((state) => {
+    state.rulesets[0].rules.push({
+      type: "required_deployments",
+      parameters: {},
+    });
+  });
   assert.equal(reference.status, "pass");
-  for (const result of [excluded, extraBranch, linearHistory]) {
+  for (const result of [
+    excluded,
+    extraBranch,
+    linearHistory,
+    secondRuleset,
+    squashOnly,
+    undeclaredRule,
+  ]) {
     assert.equal(result.status, "fail");
     assert.ok(
       result.findings.some((finding) => finding.code === "RULESET_MISSING"),

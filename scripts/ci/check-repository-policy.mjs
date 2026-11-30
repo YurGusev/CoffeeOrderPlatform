@@ -91,6 +91,22 @@ function findRuleset(rulesets, expected, defaultBranch) {
   });
 }
 
+function appliesToRef(entry, reference, defaultBranch) {
+  if (entry?.enforcement !== "active" || entry?.target !== "branch")
+    return false;
+  const conditions = entry.conditions?.ref_name;
+  const include = Array.isArray(conditions?.include) ? conditions.include : [];
+  const exclude = Array.isArray(conditions?.exclude) ? conditions.exclude : [];
+  return (
+    include.some((pattern) =>
+      refPatternMatches(pattern, reference, defaultBranch),
+    ) &&
+    !exclude.some((pattern) =>
+      refPatternMatches(pattern, reference, defaultBranch),
+    )
+  );
+}
+
 /**
  * Сравнивает снимок состояния с политикой. `null` в любом поле означает,
  * что состояние не прочитано: такой результат никогда не считается успехом.
@@ -120,6 +136,17 @@ export function evaluateRepositoryPolicy(input) {
 
   const expectedRuleset = policy.ruleset;
   const ruleset = findRuleset(rulesets, expectedRuleset, policy.branch);
+  const applicable = Array.isArray(rulesets)
+    ? rulesets.filter((entry) =>
+        appliesToRef(entry, `refs/heads/${policy.branch}`, policy.branch),
+      )
+    : [];
+  if (applicable.length > 1)
+    add(
+      "RULESET_MISSING",
+      [expectedRuleset.name],
+      applicable.map((entry) => entry.name ?? null),
+    );
 
   if (Array.isArray(rulesets) && !ruleset) {
     add(
@@ -148,14 +175,14 @@ export function evaluateRepositoryPolicy(input) {
           null,
         );
     }
-    for (const type of expectedRuleset.forbiddenRuleTypes ?? []) {
-      if (Object.hasOwn(actualRules, type))
-        add(
-          "RULESET_MISSING",
-          { [`rules.${type}`]: "absent" },
-          actualRules[type],
-        );
-    }
+    if (
+      !same(Object.keys(actualRules).sort(), Object.keys(expectedRules).sort())
+    )
+      add(
+        "RULESET_MISSING",
+        Object.keys(expectedRules).sort(),
+        Object.keys(actualRules).sort(),
+      );
 
     const pullRequest = actualRules.pull_request ?? {};
     const expectedPullRequest = expectedRules.pull_request ?? {};
@@ -178,6 +205,17 @@ export function evaluateRepositoryPolicy(input) {
       expectedPullRequest.required_approving_review_count;
     if (reviewCount !== expectedReviewCount)
       add("REVIEW_DISABLED", expectedReviewCount, reviewCount ?? null);
+
+    const mergeMethods = pullRequest.allowed_merge_methods;
+    if (Array.isArray(mergeMethods) && !mergeMethods.includes("merge"))
+      add(
+        "RULESET_MISSING",
+        {
+          "rules.pull_request.allowed_merge_methods":
+            expectedPullRequest.allowed_merge_methods,
+        },
+        { "rules.pull_request.allowed_merge_methods": mergeMethods },
+      );
 
     const statusChecks = actualRules.required_status_checks ?? {};
     const expectedStatusChecks = expectedRules.required_status_checks ?? {};
