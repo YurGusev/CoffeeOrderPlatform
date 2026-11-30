@@ -1,0 +1,8 @@
+# Владелец репозитория — единственный human-approver инфраструктуры.
+# Файлы проверки политики и workflows требуют его ревью (require_code_owner_review).
+* @YurGusev
+.github/workflows/ @YurGusev
+scripts/ci/ @YurGusev
+tests/ @YurGusev
+verification/launch/v1/ @YurGusev
+package.json @YurGusev

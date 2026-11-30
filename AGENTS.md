@@ -74,10 +74,15 @@ DSH-плагинов также определены в router.
 - Опубликованную историю (`rebase`, `push --force*`) не переписывать без
   backup-тега `backup/<branch>-<date>` (или `backup/...-pre-rebase-<date>`),
   записи прежних SHA и явного согласования владельца.
-- Зелёный CI: `check` запускается только для push/PR от владельца (`YurGusev`);
-  push аккаунта `coffee-platform-agent` даёт SKIPPED по guard в
-  `.github/workflows/check.yml` и не считается зелёным CI. Агент подтверждает
-  сборку локальным `pnpm check` под общим flock.
+- Зелёный CI: агент работает из собственного fork
+  (`coffee-platform-agent/CoffeeOrderPlatform`) и открывает PR в `develop`
+  базового репозитория. `GITHUB_TOKEN` fork-PR имеет read-only доступ: PR из fork
+  не создаёт status `L1 Quality Gate` в базовом репозитории и не является
+  допуском. Допуск выдаёт `L1 Quality Gate` после переноса коммитов владельцем
+  в ветку базового репозитория и независимого человеческого ревью. Push
+  аккаунта `coffee-platform-agent` не считается доказательством сборки; агент
+  подтверждает её локальным `pnpm check` под общим flock. Политика прав и
+  порядок проверки описаны в `docs/ci/REPOSITORY_PROTECTION.md`.
 - Удаление локальных веток — только после архивного тега на их tip и проверки
   merged/unmerged; merged-ветки удаляются вместе с их worktree только после
   подтверждения.
