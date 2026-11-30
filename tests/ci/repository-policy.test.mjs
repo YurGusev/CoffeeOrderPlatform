@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
+import { spawnSync } from "node:child_process";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { evaluateRepositoryPolicy } from "../../scripts/ci/check-repository-policy.mjs";
@@ -34,6 +36,22 @@ async function mutatedValid(mutate) {
   const state = await fixtureState("valid");
   mutate(state);
   return evaluateRepositoryPolicy({ policy, ...state, checkedAt: CHECKED_AT });
+}
+
+async function cliResult(state) {
+  const directory = await mkdtemp(join(tmpdir(), "repository-policy-"));
+  try {
+    const fixturePath = join(directory, "state.json");
+    await writeFile(fixturePath, JSON.stringify(state), "utf8");
+    const run = spawnSync(
+      process.execPath,
+      [SCRIPT_PATH, "--offline", "--fixture", fixturePath],
+      { encoding: "utf8" },
+    );
+    return { exitCode: run.status, output: JSON.parse(run.stdout) };
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 }
 
 void test("policy accepts reference ruleset", async () => {
@@ -149,6 +167,60 @@ void test("unreadable classic protection is not pass", async () => {
   assert.ok(
     result.findings.some((finding) => finding.code === "CLASSIC_UNREADABLE"),
   );
+});
+
+void test("collaborators object is unverified", async () => {
+  const state = await fixtureState("valid");
+  state.collaborators = {};
+  const result = evaluateRepositoryPolicy({
+    policy,
+    ...state,
+    checkedAt: CHECKED_AT,
+  });
+  assert.equal(result.status, "unverified");
+  assert.ok(
+    result.findings.some((finding) => finding.code === "STATE_UNREADABLE"),
+  );
+  const cli = await cliResult(state);
+  assert.equal(cli.exitCode, 2);
+  assert.equal(cli.output.status, "unverified");
+});
+
+void test("missing allowed merge methods is unverified", async () => {
+  const state = await fixtureState("valid");
+  delete state.rulesets[0].rules[2].parameters.allowed_merge_methods;
+  const result = evaluateRepositoryPolicy({
+    policy,
+    ...state,
+    checkedAt: CHECKED_AT,
+  });
+  assert.equal(result.status, "unverified");
+  assert.ok(
+    result.findings.some((finding) => finding.code === "STATE_UNREADABLE"),
+  );
+  const cli = await cliResult(state);
+  assert.equal(cli.exitCode, 2);
+  assert.equal(cli.output.status, "unverified");
+});
+
+void test("extra allowed merge method fails", async () => {
+  const state = await fixtureState("valid");
+  state.rulesets[0].rules[2].parameters.allowed_merge_methods = [
+    "merge",
+    "squash",
+  ];
+  const result = evaluateRepositoryPolicy({
+    policy,
+    ...state,
+    checkedAt: CHECKED_AT,
+  });
+  assert.equal(result.status, "fail");
+  assert.ok(
+    result.findings.some((finding) => finding.code === "RULESET_MISSING"),
+  );
+  const cli = await cliResult(state);
+  assert.equal(cli.exitCode, 1);
+  assert.equal(cli.output.status, "fail");
 });
 
 void test("policy script performs no writes", async () => {

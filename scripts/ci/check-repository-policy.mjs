@@ -127,8 +127,12 @@ export function evaluateRepositoryPolicy(input) {
 
   if (rulesets === null || rulesets === undefined)
     add("STATE_UNREADABLE", "readable rulesets", null);
-  if (collaborators === null || collaborators === undefined)
-    add("STATE_UNREADABLE", "readable direct collaborators", null);
+  if (!Array.isArray(collaborators))
+    add(
+      "STATE_UNREADABLE",
+      "array of direct collaborators",
+      collaborators ?? null,
+    );
   if (workflowPermissions === null || workflowPermissions === undefined)
     add("STATE_UNREADABLE", "readable workflow permissions", null);
   if (classicProtection === null || classicProtection === undefined)
@@ -207,7 +211,9 @@ export function evaluateRepositoryPolicy(input) {
       add("REVIEW_DISABLED", expectedReviewCount, reviewCount ?? null);
 
     const mergeMethods = pullRequest.allowed_merge_methods;
-    if (Array.isArray(mergeMethods) && !mergeMethods.includes("merge"))
+    if (!Array.isArray(mergeMethods)) {
+      add("STATE_UNREADABLE", "pull_request.allowed_merge_methods", null);
+    } else if (!same(mergeMethods, expectedPullRequest.allowed_merge_methods)) {
       add(
         "RULESET_MISSING",
         {
@@ -216,6 +222,7 @@ export function evaluateRepositoryPolicy(input) {
         },
         { "rules.pull_request.allowed_merge_methods": mergeMethods },
       );
+    }
 
     const statusChecks = actualRules.required_status_checks ?? {};
     const expectedStatusChecks = expectedRules.required_status_checks ?? {};
