@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { collectRunTelemetry } from "../../scripts/ci/collect-run-telemetry.mjs";
+import { createTreeSampler } from "../../scripts/ci/resource-sampler.mjs";
 import {
   appendRecord,
   runnerRecord,
@@ -221,4 +223,29 @@ void test("summary excludes runs that failed any required phase", () => {
   assert.equal(summary.runsConsidered, 1);
   assert.equal(summary.phases.a.samples, 1);
   assert.equal(summary.phases.b.samples, 1);
+});
+
+void test("sampler counts initial counters of newly observed children", async () => {
+  const sampler = createTreeSampler(process.pid, { intervalMs: 1000 });
+  await sampler.start();
+  const child = spawn(
+    process.execPath,
+    [
+      "-e",
+      "const end=Date.now()+250;while(Date.now()<end){};setTimeout(()=>{},1000)",
+    ],
+    { stdio: "ignore" },
+  );
+  try {
+    await new Promise((resolve) => child.once("spawn", resolve));
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    const metrics = await sampler.stop();
+    assert.ok(
+      metrics.cpuUserMs >= 100,
+      `initial child CPU must be counted, got ${metrics.cpuUserMs}`,
+    );
+    assert.ok(!metrics.missingMetrics.includes("cpuUserMs"));
+  } finally {
+    child.kill("SIGKILL");
+  }
 });

@@ -127,29 +127,29 @@ export function createTreeSampler(pid, { intervalMs = 1000 } = {}) {
     if (!snapshot || !last) return;
     for (const [pid, current] of snapshot.cpu) {
       const previous = last.cpu.get(pid);
-      if (!previous) continue;
-      if (
-        current.userTicks >= previous.userTicks &&
-        current.systemTicks >= previous.systemTicks
-      ) {
-        totals.cpuUserMs +=
-          ((current.userTicks - previous.userTicks) * 1000) /
-          CLOCK_TICKS_PER_SECOND;
-        totals.cpuSystemMs +=
-          ((current.systemTicks - previous.systemTicks) * 1000) /
-          CLOCK_TICKS_PER_SECOND;
+      const userTicks = previous
+        ? current.userTicks - previous.userTicks
+        : current.userTicks;
+      const systemTicks = previous
+        ? current.systemTicks - previous.systemTicks
+        : current.systemTicks;
+      if (userTicks >= 0 && systemTicks >= 0) {
+        totals.cpuUserMs += (userTicks * 1000) / CLOCK_TICKS_PER_SECOND;
+        totals.cpuSystemMs += (systemTicks * 1000) / CLOCK_TICKS_PER_SECOND;
         sawCpu = true;
       }
     }
     for (const [pid, current] of snapshot.io) {
       const previous = last.io.get(pid);
-      if (!previous) continue;
-      if (
-        current.readBytes >= previous.readBytes &&
-        current.writeBytes >= previous.writeBytes
-      ) {
-        totals.ioReadBytes += current.readBytes - previous.readBytes;
-        totals.ioWriteBytes += current.writeBytes - previous.writeBytes;
+      const readBytes = previous
+        ? current.readBytes - previous.readBytes
+        : current.readBytes;
+      const writeBytes = previous
+        ? current.writeBytes - previous.writeBytes
+        : current.writeBytes;
+      if (readBytes >= 0 && writeBytes >= 0) {
+        totals.ioReadBytes += readBytes;
+        totals.ioWriteBytes += writeBytes;
         sawIo = true;
       }
     }
