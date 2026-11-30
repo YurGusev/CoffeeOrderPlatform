@@ -16,11 +16,16 @@ const CHECKED_AT = "2026-01-01T00:00:00.000Z";
 
 const policy = JSON.parse(await readFile(POLICY_PATH, "utf8"));
 
+async function fixtureState(name) {
+  return JSON.parse(
+    await readFile(resolve(FIXTURES_PATH, `${name}.json`), "utf8"),
+  );
+}
+
 async function fixture(name) {
-  const raw = await readFile(resolve(FIXTURES_PATH, `${name}.json`), "utf8");
   return evaluateRepositoryPolicy({
     policy,
-    ...JSON.parse(raw),
+    ...(await fixtureState(name)),
     checkedAt: CHECKED_AT,
   });
 }
@@ -37,6 +42,31 @@ void test("missing ruleset fails closed", async () => {
   assert.equal(result.status, "fail");
   assert.ok(
     result.findings.some((finding) => finding.code === "RULESET_MISSING"),
+  );
+
+  const reference = await fixture("valid");
+  const excluded = evaluateRepositoryPolicy({
+    policy,
+    checkedAt: CHECKED_AT,
+    rulesets: [
+      {
+        ...(await fixtureState("valid")).rulesets[0],
+        conditions: {
+          ref_name: {
+            include: ["refs/heads/develop"],
+            exclude: ["refs/heads/develop"],
+          },
+        },
+      },
+    ],
+    classicProtection: { protected: false },
+    workflowPermissions: policy.defaultWorkflowPermissions,
+    collaborators: [],
+  });
+  assert.equal(reference.status, "pass");
+  assert.equal(excluded.status, "fail");
+  assert.ok(
+    excluded.findings.some((finding) => finding.code === "RULESET_MISSING"),
   );
 });
 

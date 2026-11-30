@@ -25,7 +25,7 @@
 | `rules.non_fast_forward` | включено |
 | Обязательный PR | `required_approving_review_count: 1` |
 | Review | `dismiss_stale_reviews_on_push: true`, `require_code_owner_review: true`, `require_last_push_approval: true`, `required_review_thread_resolution: true` |
-| Обязательный status | один контекст `L1 Quality Gate`, источник `GitHub Actions` (`app_id` из политики) |
+| Обязательный status | один контекст `L1 Quality Gate`, источник `GitHub Actions` (`integration_id` в правиле ruleset; `app_id` в классической защите) |
 | `strict_required_status_checks_policy` | `true` |
 | `bypass_actors` | `[]` |
 | Не включать | `rules.creation`, `rules.update`, `rules.merge_queue` |
@@ -82,6 +82,10 @@ write, доступ к Environments с approval и установка GitHub App
    `GET /repos/{owner}/{repo}/rulesets`,
    `GET /repos/{owner}/{repo}/actions/permissions/workflow` и списка
    collaborator, а также ссылку на подтверждение владельца.
+5. Подтвердить в issue scopes и срок действия токена агента: REST API не
+   предоставляет чтение scopes чужого fine-grained токена, поэтому проверка
+   `agentTokenScopes` выполняется владельцем вручную и не подменяется exit code
+   скрипта.
 
 Изменения настроек применяются только после CI 03 и CI 04 и отдельного
 согласования; отзыв write и активация required context не выполняются этой

@@ -50,7 +50,18 @@ function normalizeRules(rules) {
   return normalized;
 }
 
-function findRuleset(rulesets, expected) {
+function refPatternMatches(pattern, reference, defaultBranch) {
+  if (pattern === "~ALL") return true;
+  if (pattern === "~DEFAULT_BRANCH")
+    return reference === `refs/heads/${defaultBranch}`;
+  const body = String(pattern)
+    .replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+    .replace(/\\\*/g, ".*")
+    .replace(/\\\?/g, ".");
+  return new RegExp(`^${body}$`).test(reference);
+}
+
+function findRuleset(rulesets, expected, defaultBranch) {
   if (!Array.isArray(rulesets)) return undefined;
   const expectedInclude = expected.conditions?.ref_name?.include ?? [];
   return rulesets.find((entry) => {
@@ -61,10 +72,20 @@ function findRuleset(rulesets, expected) {
       entry.enforcement !== expected.enforcement
     )
       return false;
-    const include = entry.conditions?.ref_name?.include;
+    const conditions = entry.conditions?.ref_name;
+    const include = conditions?.include;
+    const exclude = Array.isArray(conditions?.exclude)
+      ? conditions.exclude
+      : [];
     return (
       Array.isArray(include) &&
-      expectedInclude.every((ref) => include.includes(ref))
+      expectedInclude.every((ref) => include.includes(ref)) &&
+      expectedInclude.every(
+        (ref) =>
+          !exclude.some((pattern) =>
+            refPatternMatches(pattern, ref, defaultBranch),
+          ),
+      )
     );
   });
 }
@@ -97,7 +118,7 @@ export function evaluateRepositoryPolicy(input) {
     add("CLASSIC_UNREADABLE", "readable classic branch protection", null);
 
   const expectedRuleset = policy.ruleset;
-  const ruleset = findRuleset(rulesets, expectedRuleset);
+  const ruleset = findRuleset(rulesets, expectedRuleset, policy.branch);
 
   if (Array.isArray(rulesets) && !ruleset) {
     add(
@@ -181,14 +202,17 @@ export function evaluateRepositoryPolicy(input) {
       context: policy.requiredStatusCheck.context,
       app_id: policy.requiredStatusCheck.appId,
     };
-    const actualChecks = Array.isArray(statusChecks.checks)
-      ? statusChecks.checks.map((check) => ({
+    // Ruleset использует required_status_checks/integration_id, classic — checks/app_id.
+    const checksField =
+      statusChecks.required_status_checks ?? statusChecks.checks;
+    const actualChecks = Array.isArray(checksField)
+      ? checksField.map((check) => ({
           context: check?.context ?? null,
-          app_id: check?.app_id ?? null,
+          app_id: check?.app_id ?? check?.integration_id ?? null,
         }))
       : null;
-    if (!actualChecks?.some((check) => same(check, expectedCheck)))
-      add("REQUIRED_CHECK_SOURCE", expectedCheck, actualChecks);
+    if (!same(actualChecks, [expectedCheck]))
+      add("REQUIRED_CHECK_SOURCE", [expectedCheck], actualChecks);
 
     const bypassActors = ruleset.bypass_actors;
     if (!Array.isArray(bypassActors) || bypassActors.length > 0)
@@ -281,6 +305,22 @@ function apiGet(endpoint) {
   );
 }
 
+function apiGetAll(endpoint) {
+  const output = execFileSync(
+    "gh",
+    ["api", "--paginate", "--jq", ".[]", endpoint],
+    {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    },
+  );
+  return output
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
+}
+
 function tryApi(read) {
   try {
     return read();
@@ -304,22 +344,19 @@ function readClassicProtection(repository) {
 function readLiveState(policy) {
   const repository = policy.repository;
   return {
-    rulesets: tryApi(() => {
-      const list = apiGet(`repos/${repository}/rulesets`);
-      return Array.isArray(list)
-        ? list.map((entry) =>
-            entry && Number.isInteger(entry.id)
-              ? apiGet(`repos/${repository}/rulesets/${entry.id}`)
-              : entry,
-          )
-        : list;
-    }),
+    rulesets: tryApi(() =>
+      apiGetAll(`repos/${repository}/rulesets`).map((entry) =>
+        Number.isInteger(entry.id)
+          ? apiGet(`repos/${repository}/rulesets/${entry.id}`)
+          : entry,
+      ),
+    ),
     classicProtection: readClassicProtection(repository),
     workflowPermissions: tryApi(() =>
       apiGet(`repos/${repository}/actions/permissions/workflow`),
     ),
     collaborators: tryApi(() =>
-      apiGet(`repos/${repository}/collaborators?affiliation=direct`),
+      apiGetAll(`repos/${repository}/collaborators?affiliation=direct`),
     ),
   };
 }

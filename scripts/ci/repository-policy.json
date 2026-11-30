@@ -30,7 +30,9 @@
         "type": "required_status_checks",
         "parameters": {
           "strict_required_status_checks_policy": true,
-          "checks": [{ "context": "L1 Quality Gate", "app_id": 15368 }]
+          "required_status_checks": [
+            { "context": "L1 Quality Gate", "integration_id": 15368 }
+          ]
         }
       }
     ],
