@@ -4,27 +4,59 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "./telemetry.mjs";
 
+const requiredPhaseIds = JSON.parse(
+  await readFile(new URL("./required-phases.json", import.meta.url), "utf8"),
+).phases.map((phase) => phase.id);
+
 export function percentile(sortedValues, fraction) {
   if (sortedValues.length === 0) return null;
   const rank = Math.ceil(fraction * sortedValues.length);
   return sortedValues[Math.min(sortedValues.length - 1, Math.max(0, rank - 1))];
 }
 
-export function summarizeRecords(records) {
+export function summarizeRecords(
+  records,
+  { requiredPhases = requiredPhaseIds } = {},
+) {
   const direct = new Map();
   const proxy = new Map();
-  const runs = new Set();
+  const state = new Map();
+  const keyFor = (record) => `${record.runId}#${record.attempt ?? 1}`;
   for (const record of records) {
-    if (record?.recordType !== "phase") continue;
-    if (!record.runId || record.status !== "passed" || record.exitCode !== 0)
-      continue;
+    if (record?.recordType !== "phase" || !record.runId) continue;
+    const key = keyFor(record);
+    if (!state.has(key)) state.set(key, { passed: new Set(), failed: false });
+    const entry = state.get(key);
+    if (record.phaseId === "cleanup" || record.metricKind === "proxy") continue;
     if (
-      !Array.isArray(record.missingMetrics) ||
-      record.missingMetrics.length > 0
+      record.status !== "passed" ||
+      record.exitCode !== 0 ||
+      !Number.isSafeInteger(record.durationMs) ||
+      record.missingMetrics?.includes("duration")
+    ) {
+      entry.failed = true;
+      continue;
+    }
+    entry.passed.add(record.phaseId);
+  }
+  const eligible = new Set(
+    [...state.entries()]
+      .filter(
+        ([, entry]) =>
+          !entry.failed && requiredPhases.every((id) => entry.passed.has(id)),
+      )
+      .map(([key]) => key),
+  );
+  for (const record of records) {
+    if (
+      record?.recordType !== "phase" ||
+      !eligible.has(keyFor(record)) ||
+      record.status !== "passed" ||
+      record.exitCode !== 0 ||
+      !Number.isSafeInteger(record.durationMs) ||
+      record.missingMetrics?.includes("duration")
     )
       continue;
-    if (!Number.isSafeInteger(record.durationMs)) continue;
-    runs.add(record.runId);
     const target = record.metricKind === "proxy" ? proxy : direct;
     if (!target.has(record.phaseId)) target.set(record.phaseId, []);
     target.get(record.phaseId).push(record.durationMs);
@@ -46,7 +78,7 @@ export function summarizeRecords(records) {
         }),
     );
   return {
-    runsConsidered: runs.size,
+    runsConsidered: eligible.size,
     recordsConsidered: [...direct.values()].reduce(
       (sum, list) => sum + list.length,
       0,

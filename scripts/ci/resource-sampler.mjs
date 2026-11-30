@@ -71,6 +71,9 @@ async function readTreeSnapshot(rootPid) {
   const io = new Map();
   let peakRssBytes = null;
   for (const pid of tree) {
+    // The measured process is the harness itself, not the workload: counting its
+    // own deltas would report CPU/IO for phases whose child exited before a sample.
+    if (pid === rootPid) continue;
     cpu.set(pid, {
       userTicks: stat.get(pid).userTicks,
       systemTicks: stat.get(pid).systemTicks,

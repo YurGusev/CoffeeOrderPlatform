@@ -59,6 +59,11 @@ void test("runs phases in manifest order", async (t) => {
     records.map((record) => record.phaseId),
     [...ids, "cleanup"],
   );
+  assert.ok(
+    records
+      .slice(0, ids.length)
+      .every((record) => record.parentPhaseId === null),
+  );
   assert.equal(records.at(-1).status, "not-performed");
   assert.deepEqual(records.at(-1).missingMetrics, ["duration"]);
 });

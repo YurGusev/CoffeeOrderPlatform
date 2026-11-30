@@ -44,6 +44,7 @@ jobs:
             read -r uptime _ < /proc/uptime
             whole=${uptime%%.*}
             frac=${uptime#*.}
+            frac="${frac}000000000"
             printf '%s' "$((whole * 1000000000 + 10#${frac:0:9}))"
           }
           queued_at=$EPOCHSECONDS
@@ -58,6 +59,7 @@ jobs:
                 read -r uptime _ < /proc/uptime
                 whole=${uptime%%.*}
                 frac=${uptime#*.}
+                frac="${frac}000000000"
                 printf "%s" "$((whole * 1000000000 + 10#${frac:0:9}))"
               }
               wait_end_ns=$(monotonic_ns)
@@ -119,3 +121,10 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --artifact "${{ runner.temp }}/ci-telemetry-input" \
             --dir "$CI_TELEMETRY_DIR"
+      - name: Upload collected telemetry
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-telemetry-summary-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ github.workspace }}/.ci-telemetry/phases.ndjson
+          retention-days: 30
+          if-no-files-found: ignore

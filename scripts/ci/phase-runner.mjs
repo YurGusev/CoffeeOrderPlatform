@@ -104,6 +104,8 @@ export async function runPhases({
       "ci telemetry: manifest order differs from scripts.check; using scripts.check order\n",
     );
   const timeouts = new Map(phases.map((phase) => [phase.id, phase.timeoutMs]));
+  const measurementEnv = { ...env, CI_TELEMETRY_DIR: telemetryDir };
+  delete measurementEnv.CI_PHASE_ID;
   const runOne = async (id) => {
     const phaseEnv = {
       ...env,
@@ -125,9 +127,7 @@ export async function runPhases({
       ? await recordChildPhase(
           id,
           async () => ({ exitCode: await runOne(id) }),
-          {
-            env: { ...env, CI_PHASE_ID: id, CI_TELEMETRY_DIR: telemetryDir },
-          },
+          { env: measurementEnv },
         )
       : { exitCode: await runOne(id) };
     const code = result?.exitCode ?? result;

@@ -148,35 +148,77 @@ void test("collector drops missing artifact and records a proxy queue phase", as
   );
 });
 
-void test("summary computes p50 and p90 only from complete successful records", () => {
-  const summary = summarizeRecords([
-    phaseRecord({ runId: "1", phaseId: "typecheck", durationMs: 10 }),
-    phaseRecord({ runId: "2", phaseId: "typecheck", durationMs: 20 }),
-    phaseRecord({ runId: "3", phaseId: "typecheck", durationMs: 30 }),
-    phaseRecord({
-      runId: "4",
-      phaseId: "typecheck",
-      durationMs: 999999,
-      missingMetrics: ["peakRssBytes"],
-      peakRssBytes: null,
-    }),
-    phaseRecord({
-      runId: "5",
-      phaseId: "typecheck",
-      status: "failed",
-      exitCode: 1,
-    }),
-    phaseRecord({
-      runId: "6",
-      phaseId: "runner-queue",
-      durationMs: 5000,
-      metricKind: "proxy",
-    }),
-  ]);
-  assert.equal(summary.runsConsidered, 4);
-  assert.equal(summary.phases.typecheck.samples, 3);
+void test("summary computes p50 and p90 from successful runs with valid durations", () => {
+  const summary = summarizeRecords(
+    [
+      phaseRecord({ runId: "1", phaseId: "typecheck", durationMs: 10 }),
+      phaseRecord({ runId: "2", phaseId: "typecheck", durationMs: 20 }),
+      phaseRecord({ runId: "3", phaseId: "typecheck", durationMs: 30 }),
+      phaseRecord({
+        runId: "4",
+        phaseId: "typecheck",
+        durationMs: null,
+        missingMetrics: ["duration"],
+      }),
+      phaseRecord({
+        runId: "5",
+        phaseId: "typecheck",
+        status: "failed",
+        exitCode: 1,
+      }),
+      phaseRecord({
+        runId: "6",
+        phaseId: "runner-queue",
+        durationMs: 5000,
+        metricKind: "proxy",
+        missingMetrics: [
+          "cpuUserMs",
+          "cpuSystemMs",
+          "peakRssBytes",
+          "ioReadBytes",
+          "ioWriteBytes",
+        ],
+        cpuUserMs: null,
+        cpuSystemMs: null,
+        peakRssBytes: null,
+        ioReadBytes: null,
+        ioWriteBytes: null,
+      }),
+      phaseRecord({
+        runId: "7",
+        phaseId: "typecheck",
+        durationMs: 40,
+        missingMetrics: ["peakRssBytes"],
+        peakRssBytes: null,
+      }),
+    ],
+    { requiredPhases: [] },
+  );
+  assert.equal(summary.runsConsidered, 5);
+  assert.equal(summary.phases.typecheck.samples, 4);
   assert.equal(summary.phases.typecheck.p50Ms, 20);
-  assert.equal(summary.phases.typecheck.p90Ms, 30);
+  assert.equal(summary.phases.typecheck.p90Ms, 40);
   assert.equal(summary.phases["runner-queue"], undefined);
   assert.equal(summary.proxyPhases["runner-queue"].p50Ms, 5000);
+});
+
+void test("summary excludes runs that failed any required phase", () => {
+  const summary = summarizeRecords(
+    [
+      phaseRecord({ runId: "ok", phaseId: "a", durationMs: 10 }),
+      phaseRecord({ runId: "ok", phaseId: "b", durationMs: 20 }),
+      phaseRecord({ runId: "bad", phaseId: "a", durationMs: 10 }),
+      phaseRecord({
+        runId: "bad",
+        phaseId: "b",
+        durationMs: 20,
+        status: "failed",
+        exitCode: 1,
+      }),
+    ],
+    { requiredPhases: ["a", "b"] },
+  );
+  assert.equal(summary.runsConsidered, 1);
+  assert.equal(summary.phases.a.samples, 1);
+  assert.equal(summary.phases.b.samples, 1);
 });
