@@ -2,7 +2,6 @@
 import { appendFile, mkdir, open, readFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import Ajv2020 from "ajv/dist/2020.js";
 
 export const SCHEMA_PATH = fileURLToPath(
   new URL("./telemetry-schema.json", import.meta.url),
@@ -19,10 +18,9 @@ export const METRIC_FIELDS = Object.freeze([
 
 const missingNameFor = (field) => (field === "durationMs" ? "duration" : field);
 
-const ajv = new Ajv2020({ allErrors: true, strict: false });
-const validateSchema = ajv.compile(
-  JSON.parse(await readFile(SCHEMA_PATH, "utf8")),
-);
+// The collector runs on a clean GitHub runner without pnpm install, so schema
+// validation uses only this subset of JSON Schema and reads the committed file.
+const schema = JSON.parse(await readFile(SCHEMA_PATH, "utf8"));
 
 function telemetryError(code, message, errors) {
   const error = new Error(message);
@@ -31,18 +29,94 @@ function telemetryError(code, message, errors) {
   return error;
 }
 
+function matchesType(value, type) {
+  if (Array.isArray(type))
+    return type.some((entry) => matchesType(value, entry));
+  if (type === "object")
+    return value !== null && typeof value === "object" && !Array.isArray(value);
+  if (type === "array") return Array.isArray(value);
+  if (type === "integer") return Number.isSafeInteger(value);
+  if (type === "number") return Number.isFinite(value);
+  if (type === "null") return value === null;
+  return typeof value === type;
+}
+
+function checkNode(value, node, path, errors) {
+  const fail = (keyword) => errors.push({ keyword, path });
+  if (node.type && !matchesType(value, node.type)) fail("type");
+  if (Object.hasOwn(node, "const") && !Object.is(value, node.const))
+    fail("const");
+  if (node.enum && !node.enum.some((entry) => Object.is(value, entry)))
+    fail("enum");
+  if (
+    typeof value === "string" &&
+    node.minLength &&
+    value.length < node.minLength
+  )
+    fail("minLength");
+  if (
+    typeof value === "number" &&
+    node.minimum !== undefined &&
+    value < node.minimum
+  )
+    fail("minimum");
+  if (value !== null && typeof value === "object" && !Array.isArray(value)) {
+    for (const key of node.required ?? [])
+      if (!Object.hasOwn(value, key))
+        errors.push({ keyword: "required", path, missingProperty: key });
+    if (node.additionalProperties === false)
+      for (const key of Object.keys(value))
+        if (!Object.hasOwn(node.properties ?? {}, key))
+          fail("additionalProperties");
+    for (const [key, child] of Object.entries(node.properties ?? {}))
+      if (Object.hasOwn(value, key))
+        checkNode(value[key], child, `${path}.${key}`, errors);
+  }
+  if (Array.isArray(value)) {
+    if (node.items)
+      for (const item of value) checkNode(item, node.items, path, errors);
+    if (
+      node.contains &&
+      !value.some((item) => {
+        const nested = [];
+        checkNode(item, node.contains, path, nested);
+        return nested.length === 0;
+      })
+    )
+      fail("contains");
+  }
+  for (const child of node.allOf ?? []) checkNode(value, child, path, errors);
+  if (node.if) {
+    const nested = [];
+    checkNode(value, node.if, path, nested);
+    if (nested.length === 0 && node.then)
+      checkNode(value, node.then, path, errors);
+  }
+  if (node.oneOf ?? node.anyOf) {
+    const branches = node.oneOf ?? node.anyOf;
+    const passing = branches.filter((child) => {
+      const nested = [];
+      checkNode(value, child, path, nested);
+      return nested.length === 0;
+    }).length;
+    if (node.oneOf ? passing !== 1 : passing === 0)
+      fail(node.oneOf ? "oneOf" : "anyOf");
+  }
+}
+
 /** Validate one NDJSON record against the committed schema and metric rules. */
 export function validateRecord(record) {
   if (!record || typeof record !== "object" || Array.isArray(record))
     throw telemetryError("SCHEMA_INVALID", "record must be a JSON object");
-  if (!validateSchema(record)) {
-    const errors = validateSchema.errors ?? [];
+  const errors = [];
+  checkNode(record, schema, "$", errors);
+  if (errors.length > 0) {
     const code = errors.some((error) => error.keyword === "required")
       ? "SCHEMA_REQUIRED"
       : "SCHEMA_INVALID";
     throw telemetryError(
       code,
-      `invalid telemetry record: ${ajv.errorsText(errors)}`,
+      `invalid telemetry record: ${JSON.stringify(errors)}`,
       errors,
     );
   }
