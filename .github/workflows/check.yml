@@ -27,6 +27,8 @@ jobs:
     runs-on: [self-hosted, coffee-local]
     # До 120 минут ожидания общего ресурса + прежние 30 минут работы.
     timeout-minutes: 165
+    env:
+      CI_TELEMETRY_DIR: ${{ github.workspace }}/.ci-telemetry
     steps:
       - uses: actions/checkout@v4
         with:
@@ -37,12 +39,83 @@ jobs:
         run: |
           resource_lock="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/coffee-platform-heavy.lock"
           (umask 077; : >> "$resource_lock")
+          monotonic_ns() {
+            local uptime whole frac
+            read -r uptime _ < /proc/uptime
+            whole=${uptime%%.*}
+            frac=${uptime#*.}
+            printf '%s' "$((whole * 1000000000 + 10#${frac:0:9}))"
+          }
           queued_at=$EPOCHSECONDS
+          wait_start_ns=$(monotonic_ns)
+          queued_at_iso=$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)
           printf 'Waiting for shared heavy resource\n'
           exec flock --no-fork --wait 7200 "$resource_lock" \
             timeout --signal=TERM --kill-after=90s 1800s \
             bash -euo pipefail -c '
+              monotonic_ns() {
+                local uptime whole frac
+                read -r uptime _ < /proc/uptime
+                whole=${uptime%%.*}
+                frac=${uptime#*.}
+                printf "%s" "$((whole * 1000000000 + 10#${frac:0:9}))"
+              }
+              wait_end_ns=$(monotonic_ns)
+              wait_ms=$(((wait_end_ns - $2) / 1000000))
+              acquired_at_iso=$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)
               printf "Resource acquired after %ss\n" "$((EPOCHSECONDS - $1))"
+              if [ -n "${CI_TELEMETRY_DIR:-}" ]; then
+                node scripts/ci/telemetry.mjs runner --phase-id resource-wait \
+                  --duration-ms "$wait_ms" --started-at "$3" \
+                  --finished-at "$acquired_at_iso" || true
+              fi
+              install_start_ns=$(monotonic_ns)
+              install_started_iso=$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)
               pnpm install --frozen-lockfile
-              pnpm check
-            ' coffee-ci "$queued_at"
+              install_end_ns=$(monotonic_ns)
+              install_ms=$(((install_end_ns - install_start_ns) / 1000000))
+              if [ -n "${CI_TELEMETRY_DIR:-}" ]; then
+                node scripts/ci/telemetry.mjs runner --phase-id install \
+                  --duration-ms "$install_ms" --started-at "$install_started_iso" \
+                  --finished-at "$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)" || true
+              fi
+              node scripts/ci/phase-runner.mjs --manifest scripts/ci/required-phases.json
+            ' coffee-ci "$queued_at" "$wait_start_ns" "$queued_at_iso"
+      - name: Upload telemetry
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-telemetry-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ github.workspace }}/.ci-telemetry
+          retention-days: 30
+          if-no-files-found: ignore
+  telemetry:
+    needs: check
+    if: always()
+    continue-on-error: true
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Download telemetry artifact
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: ci-telemetry-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ci-telemetry-input
+      - name: Collect telemetry
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          CI_TELEMETRY_DIR: ${{ github.workspace }}/.ci-telemetry
+        run: |
+          node scripts/ci/collect-run-telemetry.mjs \
+            --run-id "${{ github.run_id }}" \
+            --attempt "${{ github.run_attempt }}" \
+            --repo "$GITHUB_REPOSITORY" \
+            --artifact "${{ runner.temp }}/ci-telemetry-input" \
+            --dir "$CI_TELEMETRY_DIR"

@@ -1,0 +1,129 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://coffee-platform.local/schemas/ci-telemetry.json",
+  "title": "CI telemetry record",
+  "type": "object",
+  "required": ["recordType", "runId"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "recordType": {
+      "enum": ["phase", "test-file", "runner-queue", "absent", "rejected"]
+    },
+    "runId": { "type": "string", "minLength": 1 },
+    "attempt": { "type": "integer", "minimum": 1 },
+    "sha": { "type": "string" },
+    "workflow": { "type": "string" },
+    "job": { "type": "string" },
+    "runnerClass": { "type": "string" },
+    "phaseId": { "type": "string", "minLength": 1 },
+    "parentPhaseId": { "type": ["string", "null"] },
+    "command": { "type": "string" },
+    "startedAt": { "type": ["string", "null"] },
+    "finishedAt": { "type": ["string", "null"] },
+    "durationMs": { "type": ["integer", "null"], "minimum": 0 },
+    "cpuUserMs": { "type": ["integer", "null"], "minimum": 0 },
+    "cpuSystemMs": { "type": ["integer", "null"], "minimum": 0 },
+    "peakRssBytes": { "type": ["integer", "null"], "minimum": 0 },
+    "ioReadBytes": { "type": ["integer", "null"], "minimum": 0 },
+    "ioWriteBytes": { "type": ["integer", "null"], "minimum": 0 },
+    "exitCode": { "type": ["integer", "null"], "minimum": 0 },
+    "status": { "enum": ["passed", "failed", "not-performed", "rejected"] },
+    "missingMetrics": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "metricKind": { "enum": ["direct", "proxy"] },
+    "samplingIntervalMs": { "type": "integer", "minimum": 1 },
+    "file": { "type": "string", "minLength": 1 },
+    "tests": { "type": "integer", "minimum": 0 },
+    "pass": { "type": "integer", "minimum": 0 },
+    "fail": { "type": "integer", "minimum": 0 },
+    "skipped": { "type": "integer", "minimum": 0 },
+    "todo": { "type": "integer", "minimum": 0 },
+    "reason": { "type": "string", "minLength": 1 }
+  },
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": { "recordType": { "const": "phase" } },
+        "required": ["recordType"]
+      },
+      "then": {
+        "required": [
+          "schemaVersion",
+          "attempt",
+          "sha",
+          "workflow",
+          "job",
+          "runnerClass",
+          "phaseId",
+          "parentPhaseId",
+          "startedAt",
+          "finishedAt",
+          "durationMs",
+          "exitCode",
+          "status",
+          "missingMetrics"
+        ],
+        "oneOf": [
+          {
+            "properties": {
+              "status": { "const": "not-performed" },
+              "missingMetrics": { "contains": { "const": "duration" } }
+            },
+            "required": ["status", "missingMetrics"]
+          },
+          {
+            "properties": { "status": { "enum": ["passed", "failed"] } },
+            "required": [
+              "status",
+              "cpuUserMs",
+              "cpuSystemMs",
+              "peakRssBytes",
+              "ioReadBytes",
+              "ioWriteBytes"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": { "recordType": { "const": "test-file" } },
+        "required": ["recordType"]
+      },
+      "then": {
+        "required": [
+          "schemaVersion",
+          "attempt",
+          "sha",
+          "workflow",
+          "job",
+          "runnerClass",
+          "file",
+          "tests",
+          "pass",
+          "fail",
+          "skipped",
+          "todo",
+          "durationMs"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": { "recordType": { "const": "absent" } },
+        "required": ["recordType"]
+      },
+      "then": { "required": ["reason"] }
+    },
+    {
+      "if": {
+        "properties": { "recordType": { "const": "rejected" } },
+        "required": ["recordType"]
+      },
+      "then": { "required": ["reason", "status"] }
+    }
+  ]
+}

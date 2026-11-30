@@ -24,6 +24,7 @@ import { availableParallelism, totalmem, cpus, tmpdir } from "node:os";
 import { load as yaml, dump } from "js-yaml";
 import Ajv2020 from "ajv/dist/2020.js";
 import { deriveRuntimeKafkaTarget } from "../../../packages/platform-config/dist/index.js";
+import { recordChildPhase } from "../../../scripts/ci/phase.mjs";
 import { isoNow, FULL, THRESHOLDS } from "./protocol.mjs";
 
 const readBrowserFixtureLineage = async (...args) =>
@@ -1351,25 +1352,34 @@ export async function prepare(resultDir, options) {
     nativeAdapter.image = images.node;
     await json(join(resultDir, "native-adapter.json"), nativeAdapter);
   }
-  for (const [name, image] of Object.entries(images)) {
-    try {
-      imageIds[name] = (
-        await docker("image", "inspect", "--format", "{{.Id}}", image)
-      ).trim();
-    } catch (error) {
-      if (qualification || error.code !== "FIXTURE_COMMAND_FAILED") throw error;
-      await run("docker", ["pull", image], { timeout: 180000 });
-      imageIds[name] = (
-        await docker("image", "inspect", "--format", "{{.Id}}", image)
-      ).trim();
+  const measure = async (id, run) =>
+    typeof process !== "undefined" &&
+    process.env?.CI_TELEMETRY_DIR &&
+    typeof recordChildPhase === "function"
+      ? recordChildPhase(id, run)
+      : run();
+  await measure("container-start", async () => {
+    for (const [name, image] of Object.entries(images)) {
+      try {
+        imageIds[name] = (
+          await docker("image", "inspect", "--format", "{{.Id}}", image)
+        ).trim();
+      } catch (error) {
+        if (qualification || error.code !== "FIXTURE_COMMAND_FAILED")
+          throw error;
+        await run("docker", ["pull", image], { timeout: 180000 });
+        imageIds[name] = (
+          await docker("image", "inspect", "--format", "{{.Id}}", image)
+        ).trim();
+      }
+      if (qualification)
+        assert.equal(
+          imageIds[name],
+          image,
+          `verified runtime image drift: ${name}`,
+        );
     }
-    if (qualification)
-      assert.equal(
-        imageIds[name],
-        image,
-        `verified runtime image drift: ${name}`,
-      );
-  }
+  });
   if (qualification) {
     const bakedNginx = await docker(
       "run",
@@ -1769,20 +1779,28 @@ export async function verifyPrepared(resultDir, approvedSha) {
     currentKafkaArtifact.imageId,
     "prepared Kafka image ID drift",
   );
-  for (const [name, image] of Object.entries(manifest.images))
-    assert.equal(
-      (
-        await docker(
-          "image",
-          "inspect",
-          "--format",
-          "{{.Id}}",
-          name === "kafka" ? manifest.imageIds.kafka : image,
-        )
-      ).trim(),
-      manifest.imageIds[name],
-      `prepared image drift: ${name}`,
-    );
+  const measure = async (id, run) =>
+    typeof process !== "undefined" &&
+    process.env?.CI_TELEMETRY_DIR &&
+    typeof recordChildPhase === "function"
+      ? recordChildPhase(id, run)
+      : run();
+  await measure("service-ready", async () => {
+    for (const [name, image] of Object.entries(manifest.images))
+      assert.equal(
+        (
+          await docker(
+            "image",
+            "inspect",
+            "--format",
+            "{{.Id}}",
+            name === "kafka" ? manifest.imageIds.kafka : image,
+          )
+        ).trim(),
+        manifest.imageIds[name],
+        `prepared image drift: ${name}`,
+      );
+  });
   return {
     manifest,
     privateDir,
@@ -1925,9 +1943,17 @@ export async function erasePrivate(resultDir, { consumersStopped } = {}) {
           "realtime Kafka cleanup identity drift",
         );
       assert.equal(typeof manifest.kafkaSupplyChain.imported, "boolean");
-      await removeVerifiedGateImage({
-        target: "kafka",
-        image: { ...image, imported: manifest.kafkaSupplyChain.imported },
+      const measure = async (id, run) =>
+        typeof process !== "undefined" &&
+        process.env?.CI_TELEMETRY_DIR &&
+        typeof recordChildPhase === "function"
+          ? recordChildPhase(id, run)
+          : run();
+      await measure("container-cleanup", async () => {
+        await removeVerifiedGateImage({
+          target: "kafka",
+          image: { ...image, imported: manifest.kafkaSupplyChain.imported },
+        });
       });
     }
     preservePrivate = false;
