@@ -36,7 +36,12 @@
         }
       }
     ],
-    "forbiddenRuleTypes": ["creation", "update", "merge_queue"]
+    "forbiddenRuleTypes": [
+      "creation",
+      "update",
+      "merge_queue",
+      "required_linear_history"
+    ]
   },
   "requiredStatusCheck": {
     "context": "L1 Quality Gate",

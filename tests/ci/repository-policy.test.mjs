@@ -30,6 +30,12 @@ async function fixture(name) {
   });
 }
 
+async function mutatedValid(mutate) {
+  const state = await fixtureState("valid");
+  mutate(state);
+  return evaluateRepositoryPolicy({ policy, ...state, checkedAt: CHECKED_AT });
+}
+
 void test("policy accepts reference ruleset", async () => {
   const result = await fixture("valid");
   assert.equal(result.status, "pass");
@@ -45,29 +51,25 @@ void test("missing ruleset fails closed", async () => {
   );
 
   const reference = await fixture("valid");
-  const excluded = evaluateRepositoryPolicy({
-    policy,
-    checkedAt: CHECKED_AT,
-    rulesets: [
-      {
-        ...(await fixtureState("valid")).rulesets[0],
-        conditions: {
-          ref_name: {
-            include: ["refs/heads/develop"],
-            exclude: ["refs/heads/develop"],
-          },
-        },
-      },
-    ],
-    classicProtection: { protected: false },
-    workflowPermissions: policy.defaultWorkflowPermissions,
-    collaborators: [],
+  const excluded = await mutatedValid((state) => {
+    state.rulesets[0].conditions.ref_name.exclude = ["refs/heads/develop"];
+  });
+  const extraBranch = await mutatedValid((state) => {
+    state.rulesets[0].conditions.ref_name.include.push("~ALL");
+  });
+  const linearHistory = await mutatedValid((state) => {
+    state.rulesets[0].rules.push({
+      type: "required_linear_history",
+      parameters: {},
+    });
   });
   assert.equal(reference.status, "pass");
-  assert.equal(excluded.status, "fail");
-  assert.ok(
-    excluded.findings.some((finding) => finding.code === "RULESET_MISSING"),
-  );
+  for (const result of [excluded, extraBranch, linearHistory]) {
+    assert.equal(result.status, "fail");
+    assert.ok(
+      result.findings.some((finding) => finding.code === "RULESET_MISSING"),
+    );
+  }
 });
 
 void test("agent bypass rejected", async () => {
@@ -105,6 +107,16 @@ void test("review requirement enforced", async () => {
   assert.equal(result.status, "fail");
   assert.ok(
     result.findings.some((finding) => finding.code === "REVIEW_DISABLED"),
+  );
+
+  const extraApprovals = await mutatedValid((state) => {
+    state.rulesets[0].rules[2].parameters.required_approving_review_count = 2;
+  });
+  assert.equal(extraApprovals.status, "fail");
+  assert.ok(
+    extraApprovals.findings.some(
+      (finding) => finding.code === "REVIEW_DISABLED",
+    ),
   );
 });
 

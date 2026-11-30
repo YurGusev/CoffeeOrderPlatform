@@ -79,6 +79,7 @@ function findRuleset(rulesets, expected, defaultBranch) {
       : [];
     return (
       Array.isArray(include) &&
+      include.length === expectedInclude.length &&
       expectedInclude.every((ref) => include.includes(ref)) &&
       expectedInclude.every(
         (ref) =>
@@ -175,7 +176,7 @@ export function evaluateRepositoryPolicy(input) {
     const reviewCount = pullRequest.required_approving_review_count;
     const expectedReviewCount =
       expectedPullRequest.required_approving_review_count;
-    if (!Number.isInteger(reviewCount) || reviewCount < expectedReviewCount)
+    if (reviewCount !== expectedReviewCount)
       add("REVIEW_DISABLED", expectedReviewCount, reviewCount ?? null);
 
     const statusChecks = actualRules.required_status_checks ?? {};
