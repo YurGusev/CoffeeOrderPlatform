@@ -85,13 +85,14 @@ jobs:
             ' coffee-ci "$queued_at" "$wait_start_ns" "$queued_at_iso"
       - name: Upload telemetry
         if: always()
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: ci-telemetry-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ github.workspace }}/.ci-telemetry
           retention-days: 30
           include-hidden-files: true
-          if-no-files-found: ignore
+          if-no-files-found: warn
   telemetry:
     needs: check
     if: always()

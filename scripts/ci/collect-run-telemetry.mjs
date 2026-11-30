@@ -58,19 +58,72 @@ async function fetchJobs({ runId, repo, apiUrl, token }) {
   return (await response.json()).jobs ?? [];
 }
 
-function queueRecord(jobs, runId, env) {
-  const job = jobs.find(
-    (entry) => String(entry.run_id) === String(runId) && entry.name === "check",
-  );
-  if (!job?.created_at || !job.started_at) return null;
-  const durationMs = Math.max(
-    0,
-    Math.round(new Date(job.started_at) - new Date(job.created_at)),
-  );
+const QUEUE_MISSING_METRICS = [
+  "cpuUserMs",
+  "cpuSystemMs",
+  "peakRssBytes",
+  "ioReadBytes",
+  "ioWriteBytes",
+];
+
+function queueNotPerformed(runId, attempt, env, reason) {
   return validateRecord({
     schemaVersion: 1,
     recordType: "phase",
-    ...runContext(env),
+    ...runContext({
+      ...env,
+      GITHUB_RUN_ID: runId,
+      GITHUB_RUN_ATTEMPT: attempt,
+    }),
+    phaseId: "runner-queue",
+    parentPhaseId: null,
+    command: "runner-queue",
+    startedAt: null,
+    finishedAt: null,
+    durationMs: null,
+    exitCode: 0,
+    status: "not-performed",
+    metricKind: "proxy",
+    missingMetrics: ["duration"],
+    reason,
+  });
+}
+
+function queueRecord(jobs, runId, attempt, env) {
+  const job = jobs.find(
+    (entry) =>
+      String(entry.run_id) === String(runId) &&
+      entry.name === "check" &&
+      (entry.run_attempt === undefined ||
+        String(entry.run_attempt) === String(attempt)),
+  );
+  if (!job)
+    return queueNotPerformed(runId, attempt, env, "runner-queue-job-not-found");
+  if (!job.created_at || !job.started_at)
+    return queueNotPerformed(
+      runId,
+      attempt,
+      env,
+      "runner-queue-timestamps-missing",
+    );
+  const durationMs = Math.round(
+    new Date(job.started_at) - new Date(job.created_at),
+  );
+  if (!Number.isSafeInteger(durationMs) || durationMs < 0)
+    return queueNotPerformed(
+      runId,
+      attempt,
+      env,
+      "runner-queue-timestamps-invalid",
+    );
+  return validateRecord({
+    schemaVersion: 1,
+    recordType: "phase",
+    ...runContext({
+      ...env,
+      GITHUB_RUN_ID: runId,
+      GITHUB_RUN_ATTEMPT: attempt,
+    }),
     phaseId: "runner-queue",
     parentPhaseId: null,
     command: "runner-queue",
@@ -85,13 +138,7 @@ function queueRecord(jobs, runId, env) {
     exitCode: 0,
     status: "passed",
     metricKind: "proxy",
-    missingMetrics: [
-      "cpuUserMs",
-      "cpuSystemMs",
-      "peakRssBytes",
-      "ioReadBytes",
-      "ioWriteBytes",
-    ],
+    missingMetrics: QUEUE_MISSING_METRICS,
   });
 }
 
@@ -147,17 +194,44 @@ export async function collectRunTelemetry({
     );
   }
   const destination = join(output, "phases.ndjson");
+  let queue;
+  try {
+    const jobs = await jobsLoader({ runId, attempt, repo, apiUrl, token });
+    queue = queueRecord(jobs, runId, attempt, env);
+  } catch (error) {
+    process.stderr.write(
+      `ci telemetry: runner queue proxy skipped: ${error?.message ?? String(error)}\n`,
+    );
+    queue = queueNotPerformed(
+      runId,
+      attempt,
+      env,
+      "runner-queue-api-unavailable",
+    );
+  }
   if (reason) {
-    await writeAtomic(destination, [
-      {
-        schemaVersion: 1,
-        recordType: reason === "foreign-run" ? "rejected" : "absent",
-        ...context,
-        reason,
-        ...(reason === "foreign-run" ? { status: "rejected" } : {}),
-      },
-    ]);
-    return { status: reason, records: 0, output: destination };
+    const records =
+      reason === "foreign-run"
+        ? [
+            {
+              schemaVersion: 1,
+              recordType: "rejected",
+              ...context,
+              reason,
+              status: "rejected",
+            },
+          ]
+        : [
+            {
+              schemaVersion: 1,
+              recordType: "absent",
+              ...context,
+              reason,
+            },
+            queue,
+          ];
+    await writeAtomic(destination, records);
+    return { status: reason, records: records.length, output: destination };
   }
   const valid = [];
   for (const record of records) {
@@ -174,15 +248,7 @@ export async function collectRunTelemetry({
       .filter((record) => record.metricKind !== "proxy")
       .map((record) => record.phaseId),
   );
-  try {
-    const jobs = await jobsLoader({ runId, repo, apiUrl, token });
-    const proxy = queueRecord(jobs, runId, env);
-    if (proxy && !directIds.has(proxy.phaseId)) valid.push(proxy);
-  } catch (error) {
-    process.stderr.write(
-      `ci telemetry: runner queue proxy skipped: ${error?.message ?? String(error)}\n`,
-    );
-  }
+  if (!directIds.has(queue.phaseId)) valid.push(queue);
   await writeAtomic(destination, valid);
   return { status: "collected", records: valid.length, output: destination };
 }

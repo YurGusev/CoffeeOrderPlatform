@@ -93,10 +93,16 @@ void test("collector drops missing artifact and records a proxy queue phase", as
     fetchJobs: async () => [],
   });
   assert.equal(absent.status, "artifact-missing");
-  assert.match(
-    await readFile(absent.output, "utf8"),
-    /"reason":"artifact-missing"/u,
-  );
+  const absentRecords = (await readFile(absent.output, "utf8"))
+    .trim()
+    .split("\n")
+    .map(JSON.parse);
+  assert.match(absentRecords[0].reason, /artifact-missing/u);
+  assert.equal(absentRecords[1].phaseId, "runner-queue");
+  assert.equal(absentRecords[1].status, "not-performed");
+  assert.equal(absentRecords[1].durationMs, null);
+  assert.ok(absentRecords[1].missingMetrics.includes("duration"));
+  assert.equal(absentRecords[1].reason, "runner-queue-job-not-found");
 
   const artifact = join(dir, "artifact");
   await writeNdjson(join(artifact, "phases.ndjson"), [
@@ -148,6 +154,86 @@ void test("collector drops missing artifact and records a proxy queue phase", as
     records.find((record) => record.phaseId === "runner-queue").metricKind,
     "proxy",
   );
+});
+
+void test("collector obtains runner queue time without telemetry artifact", async (t) => {
+  const dir = await temporary("queue-without-artifact", t);
+  const result = await collectRunTelemetry({
+    artifactDir: join(dir, "missing"),
+    outputDir: join(dir, "output"),
+    runId: baseContext.runId,
+    attempt: 2,
+    repo: "YurGusev/CoffeeOrderPlatform",
+    fetchJobs: async () => [
+      {
+        run_id: Number(baseContext.runId),
+        run_attempt: 2,
+        name: "check",
+        created_at: "2026-11-30T09:00:00.000Z",
+        started_at: "2026-11-30T09:00:03.500Z",
+      },
+    ],
+  });
+  const records = (await readFile(result.output, "utf8"))
+    .trim()
+    .split("\n")
+    .map(JSON.parse);
+  const queue = records.find((record) => record.phaseId === "runner-queue");
+  assert.equal(queue.status, "passed");
+  assert.equal(queue.durationMs, 3500);
+  assert.equal(queue.attempt, 2);
+});
+
+void test("collector marks missing runner queue data explicitly instead of zero", async (t) => {
+  const dir = await temporary("queue-missing", t);
+  const output = join(dir, "output");
+  const result = await collectRunTelemetry({
+    artifactDir: join(dir, "missing"),
+    outputDir: output,
+    runId: baseContext.runId,
+    attempt: 1,
+    repo: "YurGusev/CoffeeOrderPlatform",
+    fetchJobs: async () => [
+      {
+        run_id: Number(baseContext.runId),
+        run_attempt: 2,
+        name: "check",
+        created_at: "2026-11-30T09:00:00.000Z",
+        started_at: "2026-11-30T09:00:03.500Z",
+      },
+    ],
+  });
+  const queue = (await readFile(result.output, "utf8"))
+    .trim()
+    .split("\n")
+    .map(JSON.parse)
+    .find((record) => record.phaseId === "runner-queue");
+  assert.equal(queue.status, "not-performed");
+  assert.equal(queue.durationMs, null);
+  assert.equal(queue.reason, "runner-queue-job-not-found");
+  assert.ok(queue.missingMetrics.includes("duration"));
+});
+
+void test("collector marks runner queue API failure explicitly", async (t) => {
+  const dir = await temporary("queue-api-failure", t);
+  const result = await collectRunTelemetry({
+    artifactDir: join(dir, "missing"),
+    outputDir: join(dir, "output"),
+    runId: baseContext.runId,
+    attempt: 1,
+    repo: "YurGusev/CoffeeOrderPlatform",
+    fetchJobs: async () => {
+      throw new Error("jobs API unavailable");
+    },
+  });
+  const queue = (await readFile(result.output, "utf8"))
+    .trim()
+    .split("\n")
+    .map(JSON.parse)
+    .find((record) => record.phaseId === "runner-queue");
+  assert.equal(queue.status, "not-performed");
+  assert.equal(queue.durationMs, null);
+  assert.equal(queue.reason, "runner-queue-api-unavailable");
 });
 
 void test("summary computes p50 and p90 from successful runs with valid durations", () => {
