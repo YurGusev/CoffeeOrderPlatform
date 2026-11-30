@@ -132,6 +132,9 @@ void test("collector drops missing artifact and records a proxy queue phase", as
       {
         run_id: Number(baseContext.runId),
         name: "check",
+        status: "completed",
+        conclusion: "success",
+        runner_id: 1000007424,
         created_at: "2026-11-30T09:00:00.000Z",
         started_at: "2026-11-30T09:00:03.500Z",
       },
@@ -169,6 +172,9 @@ void test("collector obtains runner queue time without telemetry artifact", asyn
         run_id: Number(baseContext.runId),
         run_attempt: 2,
         name: "check",
+        status: "completed",
+        conclusion: "success",
+        runner_id: 1000007424,
         created_at: "2026-11-30T09:00:00.000Z",
         started_at: "2026-11-30T09:00:03.500Z",
       },
@@ -198,6 +204,9 @@ void test("collector marks missing runner queue data explicitly instead of zero"
         run_id: Number(baseContext.runId),
         run_attempt: 2,
         name: "check",
+        status: "completed",
+        conclusion: "success",
+        runner_id: 1000007424,
         created_at: "2026-11-30T09:00:00.000Z",
         started_at: "2026-11-30T09:00:03.500Z",
       },
@@ -334,4 +343,66 @@ void test("sampler counts initial counters of newly observed children", async ()
   } finally {
     child.kill("SIGKILL");
   }
+});
+
+void test("collector marks skipped job without runner as not-performed", async (t) => {
+  const dir = await temporary("queue-skipped", t);
+  const result = await collectRunTelemetry({
+    artifactDir: join(dir, "missing"),
+    outputDir: join(dir, "output"),
+    runId: baseContext.runId,
+    attempt: 1,
+    repo: "YurGusev/CoffeeOrderPlatform",
+    fetchJobs: async () => [
+      {
+        run_id: Number(baseContext.runId),
+        run_attempt: 1,
+        name: "check",
+        status: "completed",
+        conclusion: "skipped",
+        runner_id: null,
+        created_at: "2026-11-30T17:19:18Z",
+        started_at: "2026-11-30T17:19:18Z",
+      },
+    ],
+  });
+  const queue = (await readFile(result.output, "utf8"))
+    .trim()
+    .split("\n")
+    .map(JSON.parse)
+    .find((record) => record.phaseId === "runner-queue");
+  assert.equal(queue.status, "not-performed");
+  assert.equal(queue.durationMs, null);
+  assert.equal(queue.reason, "runner-queue-job-skipped");
+  assert.ok(queue.missingMetrics.includes("duration"));
+});
+
+void test("collector keeps zero wait for an assigned runner", async (t) => {
+  const dir = await temporary("queue-zero-assigned", t);
+  const result = await collectRunTelemetry({
+    artifactDir: join(dir, "missing"),
+    outputDir: join(dir, "output"),
+    runId: baseContext.runId,
+    attempt: 1,
+    repo: "YurGusev/CoffeeOrderPlatform",
+    fetchJobs: async () => [
+      {
+        run_id: Number(baseContext.runId),
+        run_attempt: 1,
+        name: "check",
+        status: "completed",
+        conclusion: "success",
+        runner_id: 1000007424,
+        created_at: "2026-11-30T17:19:18Z",
+        started_at: "2026-11-30T17:19:18Z",
+      },
+    ],
+  });
+  const queue = (await readFile(result.output, "utf8"))
+    .trim()
+    .split("\n")
+    .map(JSON.parse)
+    .find((record) => record.phaseId === "runner-queue");
+  assert.equal(queue.status, "passed");
+  assert.equal(queue.durationMs, 0);
 });

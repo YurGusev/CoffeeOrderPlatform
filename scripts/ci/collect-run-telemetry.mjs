@@ -99,6 +99,15 @@ function queueRecord(jobs, runId, attempt, env) {
   );
   if (!job)
     return queueNotPerformed(runId, attempt, env, "runner-queue-job-not-found");
+  if (!job.runner_id)
+    return queueNotPerformed(
+      runId,
+      attempt,
+      env,
+      job.status === "skipped" || job.conclusion === "skipped"
+        ? "runner-queue-job-skipped"
+        : "runner-queue-runner-not-assigned",
+    );
   if (!job.created_at || !job.started_at)
     return queueNotPerformed(
       runId,
