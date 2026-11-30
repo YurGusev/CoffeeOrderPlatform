@@ -43,9 +43,9 @@ async function ndjsonFiles(dir) {
   );
 }
 
-async function fetchJobs({ runId, repo, apiUrl, token }) {
+export async function fetchJobs({ runId, attempt, repo, apiUrl, token }) {
   const response = await fetch(
-    `${apiUrl}/repos/${repo}/actions/runs/${runId}/jobs?per_page=100`,
+    `${apiUrl}/repos/${repo}/actions/runs/${runId}/attempts/${attempt}/jobs?per_page=100`,
     {
       headers: {
         accept: "application/vnd.github+json",
@@ -155,7 +155,7 @@ export async function collectRunTelemetry({
   artifactDir,
   outputDir,
   runId,
-  attempt,
+  attempt = 1,
   repo,
   apiUrl = API_URL,
   token = process.env.GITHUB_TOKEN,

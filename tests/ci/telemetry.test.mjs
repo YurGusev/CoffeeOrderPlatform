@@ -4,7 +4,10 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { collectRunTelemetry } from "../../scripts/ci/collect-run-telemetry.mjs";
+import {
+  collectRunTelemetry,
+  fetchJobs,
+} from "../../scripts/ci/collect-run-telemetry.mjs";
 import { createTreeSampler } from "../../scripts/ci/resource-sampler.mjs";
 import {
   appendRecord,
@@ -157,6 +160,32 @@ void test("collector drops missing artifact and records a proxy queue phase", as
     records.find((record) => record.phaseId === "runner-queue").metricKind,
     "proxy",
   );
+});
+
+void test("production jobs request scopes to the attempt", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, options) => {
+    calls.push({ url, headers: options.headers });
+    return { ok: true, json: async () => ({ jobs: [{ name: "check" }] }) };
+  };
+  try {
+    const jobs = await fetchJobs({
+      runId: "46471981589",
+      attempt: 2,
+      repo: "YurGusev/CoffeeOrderPlatform",
+      apiUrl: "https://api.github.test",
+      token: "token",
+    });
+    assert.equal(jobs.length, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  assert.equal(
+    calls[0].url,
+    "https://api.github.test/repos/YurGusev/CoffeeOrderPlatform/actions/runs/46471981589/attempts/2/jobs?per_page=100",
+  );
+  assert.equal(calls[0].headers.authorization, "Bearer token");
 });
 
 void test("collector obtains runner queue time without telemetry artifact", async (t) => {
