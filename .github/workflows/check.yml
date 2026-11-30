@@ -90,6 +90,7 @@ jobs:
           name: ci-telemetry-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ github.workspace }}/.ci-telemetry
           retention-days: 30
+          include-hidden-files: true
           if-no-files-found: ignore
   telemetry:
     needs: check
@@ -127,4 +128,5 @@ jobs:
           name: ci-telemetry-summary-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ github.workspace }}/.ci-telemetry/phases.ndjson
           retention-days: 30
+          include-hidden-files: true
           if-no-files-found: ignore
