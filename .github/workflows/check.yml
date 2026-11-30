@@ -114,7 +114,6 @@ jobs:
           path: ${{ runner.temp }}/ci-telemetry-input
       - name: Collect telemetry
         env:
-          GITHUB_TOKEN: ${{ github.token }}
           CI_TELEMETRY_DIR: ${{ github.workspace }}/.ci-telemetry
         run: |
           node scripts/ci/collect-run-telemetry.mjs \
