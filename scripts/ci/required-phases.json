@@ -1,0 +1,92 @@
+{
+  "schemaVersion": 1,
+  "workflow": "check",
+  "source": "package.json scripts.check",
+  "phases": [
+    {
+      "id": "authority:check",
+      "command": "pnpm authority:check",
+      "timeoutMs": 1800000
+    },
+    {
+      "id": "versions:check",
+      "command": "pnpm versions:check",
+      "timeoutMs": 1800000
+    },
+    {
+      "id": "compatibility:check",
+      "command": "pnpm compatibility:check",
+      "timeoutMs": 1800000
+    },
+    {
+      "id": "config:check",
+      "command": "pnpm config:check",
+      "timeoutMs": 1800000
+    },
+    {
+      "id": "contracts:lint",
+      "command": "pnpm contracts:lint",
+      "timeoutMs": 1800000
+    },
+    {
+      "id": "contracts:check-generated",
+      "command": "pnpm contracts:check-generated",
+      "timeoutMs": 1800000
+    },
+    {
+      "id": "contracts:breaking",
+      "command": "pnpm contracts:breaking",
+      "timeoutMs": 1800000
+    },
+    { "id": "typecheck", "command": "pnpm typecheck", "timeoutMs": 1800000 },
+    {
+      "id": "contracts:test",
+      "command": "pnpm contracts:test",
+      "timeoutMs": 1800000
+    },
+    {
+      "id": "architecture:check",
+      "command": "pnpm architecture:check",
+      "timeoutMs": 1800000
+    },
+    {
+      "id": "rule-parity:check",
+      "command": "pnpm rule-parity:check",
+      "timeoutMs": 1800000
+    },
+    {
+      "id": "matrix:sync:check",
+      "command": "pnpm matrix:sync:check",
+      "timeoutMs": 1800000
+    },
+    {
+      "id": "naming:check",
+      "command": "pnpm naming:check",
+      "timeoutMs": 1800000
+    },
+    {
+      "id": "format:check",
+      "command": "pnpm format:check",
+      "timeoutMs": 1800000
+    },
+    { "id": "lint", "command": "pnpm lint", "timeoutMs": 1800000 },
+    { "id": "web:build", "command": "pnpm web:build", "timeoutMs": 1800000 },
+    {
+      "id": "browser:bundle:check",
+      "command": "pnpm browser:bundle:check",
+      "timeoutMs": 1800000
+    },
+    { "id": "test:ui", "command": "pnpm test:ui", "timeoutMs": 1800000 },
+    {
+      "id": "test:web-foundation",
+      "command": "pnpm test:web-foundation",
+      "timeoutMs": 1800000
+    },
+    {
+      "id": "test:web-operator",
+      "command": "pnpm test:web-operator",
+      "timeoutMs": 1800000
+    },
+    { "id": "test", "command": "pnpm test", "timeoutMs": 1800000 }
+  ]
+}
