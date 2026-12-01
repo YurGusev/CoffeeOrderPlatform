@@ -34,11 +34,7 @@ export function CustomersPage(): ReactElement {
   const newCustomerButtonRef = useRef<HTMLButtonElement>(null);
   // Без запроса (или при неполных 2 символах) показываем список всех клиентов.
   const searchQuery = query.length >= 2 ? query : "";
-  const customers = useCustomerSearch(
-    session.actorRef,
-    searchQuery,
-    query.length === 1 ? undefined : cursor,
-  );
+  const customers = useCustomerSearch(session.actorRef, searchQuery, cursor);
   const createCustomer = useCreateCustomer(session.actorRef);
   const items = customers.data?.items ?? [];
   const customerAccessDenied =

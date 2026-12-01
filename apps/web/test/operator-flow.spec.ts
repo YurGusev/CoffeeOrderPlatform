@@ -3420,7 +3420,10 @@ async function serverValidationIsAssociated(
 
 async function routeSemantics(context: BrowserContext): Promise<void> {
   const page = await context.newPage();
-  const telemetry = await installCommonMocks(page, { catalogNextCursor: true });
+  const telemetry = await installCommonMocks(page, {
+    catalogNextCursor: true,
+    customerNextCursor: true,
+  });
   const requests: Array<{ method: string; url: URL }> = [];
   page.on("request", (request) =>
     requests.push({ method: request.method(), url: new URL(request.url()) }),
@@ -3436,6 +3439,27 @@ async function routeSemantics(context: BrowserContext): Promise<void> {
   await page.goto(`${origin}/app/customers`, { waitUntil: "networkidle" });
   await listResponse;
   await page.getByRole("heading", { name: "Иван Петров" }).waitFor();
+
+  // Односимвольный q не запускает поиск: показывается общий список, поэтому
+  // его пагинация должна использовать cursor list-режима.
+  await page.goto(`${origin}/app/customers?q=я`, { waitUntil: "networkidle" });
+  await page.getByRole("heading", { name: "Иван Петров" }).waitFor();
+  await page.getByRole("button", { name: "Следующая страница" }).click();
+  await expect(page).toHaveURL(
+    (url) =>
+      url.searchParams.get("q") === "я" &&
+      url.searchParams.get("cursor") === "customer-next-page",
+  );
+  await expect
+    .poll(() =>
+      requests.some(
+        (request) =>
+          request.url.pathname === "/api/client-v1/customers" &&
+          !request.url.searchParams.has("query") &&
+          request.url.searchParams.get("cursor") === "customer-next-page",
+      ),
+    )
+    .toBe(true);
 
   await page.goto(`${origin}/app/customers?q=%20иван%20`, {
     waitUntil: "networkidle",
