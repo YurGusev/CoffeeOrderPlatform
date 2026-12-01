@@ -1,0 +1,105 @@
+name: check-hosted
+
+# Второй путь исполнения полного `pnpm check` на стандартном GitHub-hosted
+# runner. Обязательный CI не переключается этим workflow: `check` на
+# `coffee-local` продолжает работать в прежнем режиме.
+on:
+  pull_request:
+    branches: [develop]
+  push:
+    branches: [develop]
+
+concurrency:
+  group: check-hosted-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CI_TELEMETRY_DIR: ${{ github.workspace }}/.ci-telemetry
+      CI_RUNNER_CLASS: github-hosted
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # pnpm contracts:breaking сравнивает контракты с origin/develop.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+      - name: Install npm and pnpm
+        run: |
+          npm install --global npm@11.19.0
+          npm install --global corepack@0.35.0
+          corepack enable
+          corepack prepare pnpm@11.24.0 --activate
+      - name: Install dependencies
+        run: node scripts/ci/phase.mjs --id install -- pnpm install --frozen-lockfile
+      - name: Install Chromium
+        run: pnpm exec playwright install --with-deps chromium
+      - name: Preflight
+        run: node scripts/ci/preflight-hosted.mjs --json-out "$CI_TELEMETRY_DIR/preflight.json"
+      - name: Full pnpm check
+        run: node scripts/ci/phase-runner.mjs --manifest scripts/ci/required-phases.json
+      - name: Hash build output
+        if: always()
+        run: node scripts/ci/hash-build-output.mjs --out "$CI_TELEMETRY_DIR/build-hashes.json"
+      - name: Upload telemetry
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-telemetry-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ github.workspace }}/.ci-telemetry
+          retention-days: 30
+          include-hidden-files: true
+          if-no-files-found: warn
+  telemetry:
+    needs: check
+    if: always()
+    continue-on-error: true
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+    env:
+      CI_TELEMETRY_DIR: ${{ github.workspace }}/.ci-telemetry
+      CI_RUNNER_CLASS: github-hosted
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Download telemetry artifact
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: ci-telemetry-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ci-telemetry-input
+      - name: Collect telemetry
+        run: |
+          node scripts/ci/collect-run-telemetry.mjs \
+            --run-id "${{ github.run_id }}" \
+            --attempt "${{ github.run_attempt }}" \
+            --repo "$GITHUB_REPOSITORY" \
+            --artifact "${{ runner.temp }}/ci-telemetry-input" \
+            --dir "$CI_TELEMETRY_DIR"
+      - name: Merge build hashes into summary
+        run: |
+          input="${{ runner.temp }}/ci-telemetry-input"
+          for file in build-hashes.json preflight.json; do
+            if [ -f "$input/$file" ]; then cp "$input/$file" "$CI_TELEMETRY_DIR/$file"; fi
+          done
+      - name: Upload collected telemetry
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-telemetry-summary-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ github.workspace }}/.ci-telemetry
+          retention-days: 30
+          include-hidden-files: true
+          if-no-files-found: ignore

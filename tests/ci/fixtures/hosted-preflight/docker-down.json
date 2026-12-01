@@ -1,0 +1,36 @@
+{
+  "expectedCode": "DOCKER_UNAVAILABLE",
+  "observed": {
+    "versions": {
+      "node": "26.8.1",
+      "npm": "11.19.0",
+      "pnpm": "11.24.0",
+      "corepack": "0.35.0",
+      "tsc": "7.0.2",
+      "oxlint": "1.80.0",
+      "docker": "unavailable",
+      "compose": "5.4.0"
+    },
+    "disk": {
+      "freeBytes": 12884901888,
+      "minimumBytes": 6442450944,
+      "path": "/home/runner/work/CoffeeOrderPlatform"
+    },
+    "docker": {
+      "exitCode": 1,
+      "version": "29.7.2"
+    },
+    "compose": {
+      "exitCode": 0,
+      "version": "5.4.0"
+    },
+    "chromium": {
+      "executablePath": "/home/runner/.cache/ms-playwright/chromium-1234/chrome-linux64/chrome",
+      "exists": true
+    },
+    "image": {
+      "reference": "postgres:17.11@sha256:2d2b8998d31037bf721cfdf764d76ba74171b4fab3431b7f72c27c56ddbdf9e3",
+      "exitCode": 0
+    }
+  }
+}

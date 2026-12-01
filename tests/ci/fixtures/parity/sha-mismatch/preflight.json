@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "status": "passed",
+  "code": null,
+  "detail": null,
+  "checkedAt": "2026-12-01T00:59:00.000Z",
+  "versions": {
+    "node": "26.8.1",
+    "npm": "11.19.0",
+    "pnpm": "11.24.0",
+    "corepack": "0.35.0",
+    "tsc": "7.0.2",
+    "oxlint": "1.80.0",
+    "docker": "29.7.2",
+    "compose": "5.4.0"
+  },
+  "expectations": {
+    "node": "26.8.1",
+    "npm": "11.19.0",
+    "pnpm": "11.24.0",
+    "corepack": "0.35.0",
+    "tsc": "7.0.2",
+    "oxlint": "1.80.0",
+    "minimumFreeBytes": 6442450944
+  }
+}
