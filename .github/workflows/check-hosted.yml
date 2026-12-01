@@ -34,10 +34,12 @@ jobs:
           node-version-file: .node-version
       - name: Install npm and pnpm
         run: |
-          npm install --global npm@11.19.0
-          npm install --global corepack@0.35.0
+          versions=$(node -e 'const v = require("./config/toolchain-versions.json"); console.log(v.npm, v.corepack, v.pnpm)')
+          read -r npm_version corepack_version pnpm_version <<< "$versions"
+          npm install --global "npm@$npm_version"
+          npm install --global "corepack@$corepack_version"
           corepack enable
-          corepack prepare pnpm@11.24.0 --activate
+          corepack prepare "pnpm@$pnpm_version" --activate
       - name: Install dependencies
         run: node scripts/ci/phase.mjs --id install -- pnpm install --frozen-lockfile
       - name: Install Chromium

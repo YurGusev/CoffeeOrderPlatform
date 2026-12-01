@@ -371,7 +371,24 @@ export async function compareParity(leftDir, rightDir) {
     }
   }
 
-  compareTestFiles(left, right, findings);
+  if (
+    testFileRecords(left).length === 0 ||
+    testFileRecords(right).length === 0
+  ) {
+    findings.push(
+      finding(
+        2,
+        "test-results-missing",
+        "both artifacts must contain test-file records",
+        {
+          left: testFileRecords(left).length,
+          right: testFileRecords(right).length,
+        },
+      ),
+    );
+  } else {
+    compareTestFiles(left, right, findings);
+  }
   compareBuildHashes(left, right, findings);
   compareEnvironment(left, right, findings);
 
