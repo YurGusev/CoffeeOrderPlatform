@@ -4,6 +4,7 @@ import { context, metrics, trace, SpanStatusCode } from "@opentelemetry/api";
 export const ORDERS_SPAN_NAMES = [
   "orders.http.create",
   "orders.http.get",
+  "orders.http.list",
   "orders.http.put",
   "orders.http.remove",
   "orders.http.confirm",
@@ -13,6 +14,7 @@ export const ORDERS_SPAN_NAMES = [
   "orders.use_case.remove",
   "orders.use_case.confirm",
   "orders.use_case.get",
+  "orders.use_case.list",
   "orders.use_case.reconcile",
   "orders.customer.order_input",
   "orders.pricing.verify",
@@ -22,6 +24,7 @@ export const ORDERS_SPAN_NAMES = [
   "orders.transaction.confirm",
   "orders.transaction.reconcile",
   "orders.transaction.get",
+  "orders.transaction.list",
   "orders.transaction.precheck",
   "orders.transaction.replay",
   "orders.outbox.insert",

@@ -18,9 +18,20 @@ PUT  /api/client-v1/orders/{orderRef}/items/{itemRef}
 DELETE /api/client-v1/orders/{orderRef}/items/{itemRef}
 POST /api/client-v1/orders/{orderRef}/commands/confirm
 POST /api/client-v1/orders/{orderRef}/commands/request-aroma-reconciliation
+GET  /api/client-v1/orders
 GET  /api/client-v1/orders/{orderRef}
 GET  /events
 ```
+
+`GET /api/client-v1/orders` — read-only операторский каталог. Возвращает
+страницу заказов от новых к старым с уникальным вторичным ключом `orderRef`;
+`cursor` привязан к фильтрам `status`, `createdFrom`, `createdTo`, `orderRef`,
+`customerRef`, `limit` 1..50 (по умолчанию 20). `createdFrom` включителен,
+`createdTo` исключителен; неверный курсор или фильтр — `400`. Строка содержит
+только `orderRef`, `createdAt`, `status`, customer snapshot и nullable
+`totalMinor`; контакты и внутренние поля не раскрываются. Сумма берётся из
+сохранённых `lineTotalMinor`, имя клиента — из order snapshot, без вызовов
+Customer и без N+1.
 
 `query` в `GET /api/client-v1/customers` необязателен: без него возвращается первая
 страница активных клиентов в порядке `display_name_search`, с тем же подписанным

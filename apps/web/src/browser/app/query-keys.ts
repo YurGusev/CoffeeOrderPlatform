@@ -11,4 +11,14 @@ export const queryKeys = {
   customersSearch: (input: Readonly<{ cursor?: string; q: string }>) =>
     ["customers", "search", { ...input, limit: 20 }] as const,
   orderDetail: (orderRef: string) => ["orders", "detail", orderRef] as const,
+  ordersList: (
+    input: Readonly<{
+      status?: string;
+      createdFrom?: string;
+      createdTo?: string;
+      orderRef?: string;
+      customerRef?: string;
+      cursor?: string;
+    }>,
+  ) => ["orders", "list", { ...input, limit: 20 }] as const,
 };

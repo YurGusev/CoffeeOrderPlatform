@@ -836,6 +836,7 @@ void test("Edge enforces every accepted client-v1 permission from the contract m
       "createOrderDraft",
     ],
     ["GET", "/api/client-v1/orders/order-1", "orders:read:any", "getOrderCard"],
+    ["GET", "/api/client-v1/orders", "orders:read:any", "listOrders"],
     [
       "PUT",
       "/api/client-v1/orders/order-1/items/item-1",

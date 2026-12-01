@@ -164,6 +164,19 @@ contracts:
       compatibility: additive,
     }
   - {
+      id: listOrders,
+      kind: http,
+      owner: orders,
+      operation: "GET /api/client-v1/orders",
+      statuses: [200, 400, 401, 403, 500],
+      audience: browser,
+      producers: [api-public],
+      consumers: [orders-service, web],
+      pii: customer-display-name,
+      secrets: forbidden,
+      compatibility: additive,
+    }
+  - {
       id: streamOrderInvalidations,
       kind: sse,
       owner: realtime,

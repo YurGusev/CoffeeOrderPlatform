@@ -15,6 +15,7 @@ import { useSession } from "./session.js";
 const links = [
   { label: "Клиенты", to: "/app/customers" },
   { label: "Каталог", to: "/app/catalog" },
+  { label: "Заказы", to: "/app/orders" },
   { label: "Новый заказ", to: "/app/orders/new" },
 ] as const;
 

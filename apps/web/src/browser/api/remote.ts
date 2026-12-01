@@ -13,7 +13,13 @@ import type {
   PricingQuoteResponse,
   ReconciliationAcceptedResponse,
 } from "@coffee-platform/generated-client-v1";
-import { api, ApiError, ProtocolError, SESSION_INVALIDATED } from "./client.js";
+import {
+  api,
+  ApiError,
+  ProtocolError,
+  SESSION_INVALIDATED,
+  type OrderListQuery,
+} from "./client.js";
 import {
   clearPendingIntents,
   dismissRecoveryDiscardedWarning,
@@ -181,6 +187,27 @@ export function useOrderCard(actorRef: string, orderRef: string) {
   return useQuery({
     ...orderCardQueryOptions(queryClient, actorRef, orderRef),
     enabled: /^ord_[0-9A-HJKMNP-TV-Z]{26}$/u.test(orderRef),
+  });
+}
+
+export function useOrderList(actorRef: string, input: OrderListQuery) {
+  const queryClient = useQueryClient();
+  const queryKey = queryKeys.ordersList(input);
+  return useQuery({
+    queryKey,
+    queryFn: async ({ signal }) => {
+      const session = captureApplicationSession(actorRef);
+      try {
+        const result = await api.listOrders(input, signal);
+        assertApplicationSession(session);
+        return result;
+      } catch (error) {
+        const previousError = queryClient.getQueryState(queryKey)?.error;
+        if (isForbiddenSearchError(previousError)) throw previousError;
+        throw error;
+      }
+    },
+    staleTime: 30_000,
   });
 }
 

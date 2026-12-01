@@ -8,6 +8,7 @@ import { CustomersPage } from "../routes/CustomersPage.js";
 import { CatalogPage } from "../routes/CatalogPage.js";
 import { NewOrderPage } from "../routes/NewOrderPage.js";
 import { OrderCardPage } from "../routes/OrderCardPage.js";
+import { OrdersPage } from "../routes/OrdersPage.js";
 import { NotFoundPage } from "../routes/NotFoundPage.js";
 
 export function App(): ReactElement {
@@ -24,6 +25,7 @@ export function App(): ReactElement {
               <Route element={<Navigate replace to="/app/customers" />} index />
               <Route element={<CustomersPage />} path="customers" />
               <Route element={<CatalogPage />} path="catalog" />
+              <Route element={<OrdersPage />} path="orders" />
               <Route element={<NewOrderPage />} path="orders/new" />
               <Route element={<OrderCardPage />} path="orders/:orderRef" />
             </Route>

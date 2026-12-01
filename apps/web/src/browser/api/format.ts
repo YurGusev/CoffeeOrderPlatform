@@ -1,3 +1,5 @@
+import { instantEpochMilliseconds } from "../../shared/time.js";
+
 export function formatMoney(minor: string, currency = "RUB"): string {
   try {
     const negative = minor.startsWith("-");
@@ -19,4 +21,18 @@ export function formatPrivatePhone(phone: string): string {
 export function compareDecimalVersion(left: string, right: string): number {
   if (left.length !== right.length) return left.length < right.length ? -1 : 1;
   return left === right ? 0 : left < right ? -1 : 1;
+}
+
+export function formatOrderCreatedAt(value: string): string {
+  try {
+    return new Intl.DateTimeFormat("ru-RU", {
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      month: "2-digit",
+      year: "numeric",
+    }).format(instantEpochMilliseconds(value));
+  } catch {
+    return value;
+  }
 }

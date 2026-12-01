@@ -13,6 +13,7 @@ import {
 const PERMISSION = {
   createOrderDraft: "orders:create",
   getOrderCard: "orders:read:any",
+  listOrders: "orders:read:any",
   upsertOrderItem: "orders:edit:any",
   removeOrderItem: "orders:edit:any",
   confirmOrder: "orders:confirm:any",

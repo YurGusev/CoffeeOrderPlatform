@@ -30,6 +30,7 @@ const runtimeSchemaSelection = {
       "OrderConfirmRequest",
       "ReconciliationRequest",
       "OrderCardResponse",
+      "OrderListResponse",
       "ReconciliationAcceptedResponse",
       "OrderRef",
       "ItemRef",

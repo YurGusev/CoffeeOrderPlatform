@@ -20,6 +20,7 @@ const port = Number(process.env.WEB_OPERATOR_PORT ?? "4175");
 const origin = `http://localhost:${port}`;
 const customerRef = "cus_01ARZ3NDEKTSV4RRFFQ69G5FAV";
 const orderRef = "ord_01ARZ3NDEKTSV4RRFFQ69G5FAV";
+const confirmedOrderRef = "ord_01ARZ3NDEKTSV4RRFFQ69G5FAW";
 const productRef = "prd_01ARZ3NDEKTSV4RRFFQ69G5FAV";
 const variantRef = "var_01ARZ3NDEKTSV4RRFFQ69G5FAV";
 const quoteRef = "prq_01ARZ3NDEKTSV4RRFFQ69G5FAV";
@@ -238,6 +239,8 @@ async function installCommonMocks(
     malformedCustomers?: boolean;
     orderNotFound?: boolean;
     orderUnavailable?: boolean;
+    orderListNextCursor?: boolean;
+    forbiddenOrders?: boolean;
     orderFailureOnRefetch?: 403 | 404 | 503;
     orderFailureSequence?: readonly (403 | 404 | 503 | "divergent-200")[];
     orderRefetchUnavailableAfterConflict?: boolean;
@@ -520,6 +523,52 @@ async function installCommonMocks(
         );
       }
       return fulfillJson(route, customerResponse(), 201);
+    }
+    if (url.pathname === "/api/client-v1/orders" && method === "GET") {
+      if (options.forbiddenOrders)
+        return fulfillJson(
+          route,
+          {
+            type: "about:blank",
+            title: "Forbidden",
+            status: 403,
+            code: "AUTHORIZATION_FORBIDDEN",
+            detail: "Actor cannot read orders",
+            instance: url.pathname,
+            correlationId: "00000000-0000-4000-8000-000000000017",
+            errors: [],
+          },
+          403,
+        );
+      const rows = [
+        {
+          orderRef,
+          createdAt: "2026-09-28T12:00:00.000000Z",
+          status: "Draft",
+          customer: { customerRef, displayName: "Иван Петров" },
+          totalMinor: null,
+        },
+        {
+          orderRef: confirmedOrderRef,
+          createdAt: "2026-09-27T12:00:00.000000Z",
+          status: "Confirmed",
+          customer: { customerRef, displayName: "Иван Петров" },
+          totalMinor: "50000",
+        },
+      ];
+      const status = url.searchParams.get("status");
+      const exactOrderRef = url.searchParams.get("orderRef");
+      return fulfillJson(route, {
+        items: rows
+          .filter((row) => status === null || row.status === status)
+          .filter(
+            (row) => exactOrderRef === null || row.orderRef === exactOrderRef,
+          ),
+        nextCursor:
+          options.orderListNextCursor && !url.searchParams.has("cursor")
+            ? "orders-next-page"
+            : null,
+      });
     }
     if (url.pathname === "/api/client-v1/orders/drafts" && method === "POST") {
       draftAttempt += 1;
@@ -3418,6 +3467,80 @@ async function serverValidationIsAssociated(
   await page.close();
 }
 
+async function ordersCatalogFiltersAndCardReturn(
+  context: BrowserContext,
+): Promise<void> {
+  const page = await context.newPage();
+  await installCommonMocks(page, { orderListNextCursor: true });
+  const requests: URL[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.pathname === "/api/client-v1/orders") requests.push(url);
+  });
+  await page.goto(`${origin}/app/orders`, { waitUntil: "networkidle" });
+  await page.getByRole("heading", { name: "Заказы", exact: true }).waitFor();
+  await page.getByRole("link", { name: orderRef }).waitFor();
+  await page.getByText("500,00 ₽", { exact: true }).waitFor();
+  assert.equal(requests[0]?.searchParams.get("limit"), "20");
+  assert.equal(requests[0]?.searchParams.has("status"), false);
+
+  await page.getByLabel("Статус заказа").selectOption("Confirmed");
+  await expect(page).toHaveURL(
+    (url) =>
+      url.searchParams.get("status") === "Confirmed" &&
+      !url.searchParams.has("cursor"),
+  );
+  await expect
+    .poll(() =>
+      requests.some(
+        (request) => request.searchParams.get("status") === "Confirmed",
+      ),
+    )
+    .toBe(true);
+  await page.getByRole("link", { name: confirmedOrderRef }).waitFor();
+  assert.equal(await page.getByRole("link", { name: orderRef }).count(), 0);
+
+  await page
+    .getByRole("textbox", { name: "Номер заказа" })
+    .fill(confirmedOrderRef);
+  await page.getByRole("button", { name: "Найти", exact: true }).click();
+  await expect(page).toHaveURL(
+    (url) =>
+      url.searchParams.get("orderRef") === confirmedOrderRef &&
+      url.searchParams.get("status") === "Confirmed",
+  );
+
+  await page.getByRole("button", { name: "Сбросить фильтры" }).click();
+  await expect(page).toHaveURL(
+    (url) =>
+      !url.searchParams.has("status") && !url.searchParams.has("orderRef"),
+  );
+  await page.getByRole("link", { name: orderRef }).waitFor();
+  await page.getByRole("button", { name: "Следующая страница" }).click();
+  await expect(page).toHaveURL(
+    (url) => url.searchParams.get("cursor") === "orders-next-page",
+  );
+
+  await page.getByRole("link", { name: orderRef }).click();
+  await page.getByText("Иван Петров", { exact: true }).first().waitFor();
+  await page.goBack();
+  await expect(page).toHaveURL(
+    (url) => url.searchParams.get("cursor") === "orders-next-page",
+  );
+  await page.getByRole("link", { name: orderRef }).waitFor();
+  await page.close();
+
+  const forbidden = await context.newPage();
+  await installCommonMocks(forbidden, { forbiddenOrders: true });
+  await forbidden.goto(`${origin}/app/orders`, { waitUntil: "networkidle" });
+  await forbidden.getByText("Недостаточно прав", { exact: true }).waitFor();
+  assert.equal(
+    await forbidden.getByRole("link", { name: orderRef }).count(),
+    0,
+  );
+  await forbidden.close();
+}
+
 async function routeSemantics(context: BrowserContext): Promise<void> {
   const page = await context.newPage();
   const telemetry = await installCommonMocks(page, {
@@ -5267,6 +5390,7 @@ async function main(): Promise<void> {
       await happyPath(context);
     if (["all", "routes"].includes(group)) {
       await orderRouteDialogsResetOnBrowserBack(context);
+      await ordersCatalogFiltersAndCardReturn(context);
       await routeSemantics(context);
       await missingOrderUsesRouteRecovery(context);
       await fatalOrderRefetchHidesCachedCard(context);
@@ -5396,6 +5520,7 @@ export async function runServedBrowser(
     for (const [route, heading] of [
       ["/app/customers", "Клиенты"],
       ["/app/catalog", "Поиск товаров"],
+      ["/app/orders", "Заказы"],
       ["/app/orders/new", "Новый заказ"],
       [`/app/orders/${orderRef}`, "Иван Петров"],
     ]) {

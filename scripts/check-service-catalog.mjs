@@ -22,9 +22,9 @@ const RUNTIME_FIELDS = new Set([
   "transportMode",
 ]);
 const CATALOG_DIGEST =
-  "eabea2349a79d4b44601005c7ec9022e9c9ce017ee79135e3f3876d18daac6f5";
+  "b0d0116cd4488f88d7f9bd499431438ddc86d14f54789c4cf0fabc81d01b8d34";
 const INTERACTIONS_DIGEST =
-  "42633863b46b731c558561478a6be4ec4e79415e369eeab720f85876c48df7ad";
+  "53ab19f1ef7dd2dadddaeb8748c63744e510be754a396b7184354a91c9391bfc";
 
 function fail(rule, message) {
   const error = new Error(`${rule} ${message}`);

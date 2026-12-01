@@ -93,7 +93,8 @@
         "DELETE /api/client-v1/orders/{orderRef}/items/{itemRef}",
         "POST /api/client-v1/orders/{orderRef}/commands/confirm",
         "POST /api/client-v1/orders/{orderRef}/commands/request-aroma-reconciliation",
-        "GET /api/client-v1/orders/{orderRef}"
+        "GET /api/client-v1/orders/{orderRef}",
+        "GET /api/client-v1/orders"
       ],
       "incomingEvents": [],
       "schedules": [],
@@ -321,7 +322,8 @@
         "DELETE /api/client-v1/orders/{orderRef}/items/{itemRef}",
         "POST /api/client-v1/orders/{orderRef}/commands/confirm",
         "POST /api/client-v1/orders/{orderRef}/commands/request-aroma-reconciliation",
-        "GET /api/client-v1/orders/{orderRef}"
+        "GET /api/client-v1/orders/{orderRef}",
+        "GET /api/client-v1/orders"
       ],
       "incomingEvents": [],
       "schedules": [],

@@ -14,6 +14,21 @@ import { checkInternalApiReady } from "../../apps/orders-service/dist/infrastruc
 const orderRef = "ord_01ARZ3NDEKTSV4RRFFQ69G5FAV";
 const itemRef = "itm_01ARZ3NDEKTSV4RRFFQ69G5FAV";
 const cid = randomUUID();
+const orderPage = {
+  items: [
+    {
+      orderRef,
+      createdAt: "2026-09-01T10:15:00.000000Z",
+      status: "Draft",
+      customer: {
+        customerRef: "cus_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        displayName: "Ada",
+      },
+      totalMinor: null,
+    },
+  ],
+  nextCursor: null,
+};
 const card = {
   orderRef,
   version: "1",
@@ -83,6 +98,11 @@ function setup(t, permission = "orders:create", overrides = {}) {
             calls.push(["getCard", ...args]);
             if (overrides.getCardError) throw overrides.getCardError;
             return overrides.getCardResult ?? card;
+          },
+          async listOrders(...args) {
+            calls.push(["listOrders", ...args]);
+            if (overrides.listOrdersError) throw overrides.listOrdersError;
+            return overrides.listOrdersResult ?? orderPage;
           },
           async createDraft(...args) {
             calls.push(["createDraft", ...args]);
@@ -840,6 +860,76 @@ void test("DELETE validates version only for normal commands and rejects replay-
   );
   assert.equal(calls[1][1].expectedVersion, "1");
 });
+void test("orders list route parses filters and returns one page", async (t) => {
+  const { app, calls } = await setup(t, "orders:read:any");
+  const response = await app.inject({
+    method: "GET",
+    url: "/api/client-v1/orders?status=Draft&limit=2&orderRef=ord_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+    headers: headers(),
+  });
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(response.json(), orderPage);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][0], "listOrders");
+  assert.deepEqual(calls[0][1], { status: "Draft", orderRef });
+  assert.equal(calls[0][2], null);
+  assert.equal(calls[0][3], 2);
+  assert.equal(typeof calls[0][4], "string");
+});
+
+void test("orders list route rejects invalid filters, cursor and permission", async (t) => {
+  const { app, calls } = await setup(t, "orders:read:any");
+  const unknown = await app.inject({
+    method: "GET",
+    url: "/api/client-v1/orders?unknown=1",
+    headers: headers(),
+  });
+  assert.equal(unknown.statusCode, 400);
+  assert.equal(unknown.json().code, "VALIDATION_FAILED");
+  const malformedCursor = await app.inject({
+    method: "GET",
+    url: "/api/client-v1/orders?cursor=not-a-cursor",
+    headers: headers(),
+  });
+  assert.equal(malformedCursor.statusCode, 400);
+  assert.equal(malformedCursor.json().code, "INVALID_CURSOR");
+  assert.equal(calls.length, 0);
+  const denied = await setup(t, "orders:create");
+  const forbidden = await denied.app.inject({
+    method: "GET",
+    url: "/api/client-v1/orders",
+    headers: headers(),
+  });
+  assert.equal(forbidden.statusCode, 403);
+  assert.equal(denied.calls.length, 0);
+});
+
+void test("orders list route rejects a cursor bound to another filter", async (t) => {
+  const { app } = await setup(t, "orders:read:any");
+  const first = await app.inject({
+    method: "GET",
+    url: "/api/client-v1/orders?status=Draft",
+    headers: headers(),
+  });
+  assert.equal(first.statusCode, 200);
+  const cursor = Buffer.from(
+    JSON.stringify({
+      createdAt: "2026-09-01T10:15:00.000000Z",
+      filterHash: "a".repeat(43),
+      orderRef,
+      v: 1,
+    }),
+    "utf8",
+  ).toString("base64url");
+  const mismatched = await app.inject({
+    method: "GET",
+    url: `/api/client-v1/orders?status=Confirmed&cursor=${cursor}`,
+    headers: headers(),
+  });
+  assert.equal(mismatched.statusCode, 400);
+  assert.equal(mismatched.json().code, "INVALID_CURSOR");
+});
+
 void test("different actor permission failure cannot reach bodyless replay lookup", async (t) => {
   const { app, calls } = await setup(t, "orders:read:any");
   const response = await app.inject({

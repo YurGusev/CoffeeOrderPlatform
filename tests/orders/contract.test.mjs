@@ -5,8 +5,10 @@ import {
   isItemRef,
   isOrderCardResponse,
   isOrderConfirmRequest,
+  isCustomerRef,
   isOrderDraftCreateRequest,
   isOrderItemPutRequest,
+  isOrderListResponse,
   isOrderRef,
   isOrdersIdempotencyKey,
   isOrdersProblem,
@@ -26,6 +28,52 @@ const refs = {
   variant: "var_01ARZ3NDEKTSV4RRFFQ69G5FAV",
   quote: "prq_01ARZ3NDEKTSV4RRFFQ69G5FAV",
 };
+
+void test("validates the read-only orders list response with closed rows", () => {
+  const page = {
+    items: [
+      {
+        orderRef: refs.order,
+        createdAt: "2026-09-01T10:15:00.000000Z",
+        status: "Draft",
+        customer: {
+          customerRef: refs.customer,
+          displayName: "Ada",
+        },
+        totalMinor: null,
+      },
+    ],
+    nextCursor: null,
+  };
+  assert.equal(isOrderListResponse(page), true);
+  assert.equal(isCustomerRef(refs.customer), true);
+  assert.equal(isCustomerRef("cus_invalid"), false);
+  assert.equal(
+    isOrderListResponse({
+      ...page,
+      items: [{ ...page.items[0], phone: "+79999994567" }],
+    }),
+    false,
+  );
+  assert.equal(
+    isOrderListResponse({
+      ...page,
+      items: [{ ...page.items[0], totalMinor: "12.5" }],
+    }),
+    false,
+  );
+  assert.equal(
+    isOrderListResponse({
+      ...page,
+      items: [{ ...page.items[0], customer: { customerRef: refs.customer } }],
+    }),
+    false,
+  );
+  assert.equal(
+    isOrderListResponse({ ...page, nextCursor: "x".repeat(513) }),
+    false,
+  );
+});
 
 void test("validates all Orders command bodies with closed object shapes", () => {
   assert.equal(isOrderDraftCreateRequest({ customerRef: refs.customer }), true);
