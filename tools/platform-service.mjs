@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { isIPv4 } from "node:net";
 import { execFileSync } from "node:child_process";
 import {
   createHash,
@@ -627,7 +628,22 @@ export async function captureLocalFrontend({
         "RECOVERY_REQUIRED: asset container ownership is unknown",
       );
     owned = true;
-    run(["cp", `${id}:/etc/nginx/nginx.conf`, join(releaseDir, "nginx.conf")]);
+    const nginxArchive = execFileSync(
+      "docker",
+      ["cp", `${id}:/etc/nginx/nginx.conf`, "-"],
+      {
+        cwd: root,
+        timeout: 120_000,
+      },
+    );
+    const nginxConfig = execFileSync("tar", ["-xOf", "-", "nginx.conf"], {
+      input: nginxArchive,
+      timeout: 30_000,
+    });
+    await writeFile(join(releaseDir, "nginx.conf"), nginxConfig, {
+      flag: "wx",
+      mode: 0o400,
+    });
     const assetFile = join(releaseDir, "browser-assets.tar");
     const fd = openSync(assetFile, "wx", 0o600);
     try {
@@ -721,9 +737,17 @@ export async function startLocalRuntime({
 } = {}) {
   const contextFile = env.COFFEE_LAUNCH_CONTEXT_FILE;
   const expectedServerIdentity = env.COFFEE_DB_EXPECTED_SERVER_IDENTITY;
-  if (!contextFile || !/^\d{10,30}$/u.test(expectedServerIdentity ?? ""))
+  const localImagesFile = env.COFFEE_LOCAL_IMAGES_FILE;
+  if (localImagesFile && resolve(localImagesFile) !== localImagesFile)
+    throw new Error("local image manifest path must be absolute");
+  if (contextFile && localImagesFile)
+    throw new Error("choose either launch context or local image manifest");
+  if (
+    (!contextFile && !localImagesFile) ||
+    !/^\d{10,30}$/u.test(expectedServerIdentity ?? "")
+  )
     throw new Error(
-      "launch context and approved PostgreSQL identity are required",
+      "launch context or local image manifest, and approved PostgreSQL identity are required",
     );
   const run = (args) =>
     execFileSync("docker", args, {
@@ -731,13 +755,25 @@ export async function startLocalRuntime({
       encoding: "utf8",
       timeout: 120_000,
     });
+  const adminHost = localImagesFile
+    ? run([
+        "inspect",
+        "--format",
+        '{{(index .NetworkSettings.Networks "coffee_postgres_data").IPAddress}}',
+        "coffee_postgres",
+      ]).trim()
+    : undefined;
+  if (localImagesFile && !isIPv4(adminHost))
+    throw new Error(
+      "PostgreSQL must have an IPv4 address on coffee_postgres_data",
+    );
   const git = (args) =>
     execFileSync("git", args, {
       cwd: root,
       encoding: "utf8",
       timeout: 30_000,
     }).trim();
-  if (git(["status", "--porcelain", "--untracked-files=all"]))
+  if (contextFile && git(["status", "--porcelain", "--untracked-files=all"]))
     throw new Error("source checkout must be clean before starting a release");
   const refs = JSON.parse(
     await readFile(join(root, "config/toolchain-versions.json"), "utf8"),
@@ -765,26 +801,57 @@ export async function startLocalRuntime({
   const { loadPlatformConfig } = await import("../scripts/config-lib.mjs");
   const bootstrap = await import("./config-bootstrap/index.mjs");
   const smoke = await import("./compose-smoke.mjs");
-  const active = await validateLaunchContext(contextFile);
+  const active = contextFile ? await validateLaunchContext(contextFile) : null;
+  const sourceSha = git(["rev-parse", "HEAD"]);
   if (
-    active.candidateRoot !== root ||
-    active.context.candidateSha !== git(["rev-parse", "HEAD"])
+    active &&
+    (active.candidateRoot !== root || active.context.candidateSha !== sourceSha)
   )
     throw new Error("launch context does not bind the current source checkout");
   const sourceConfig = await loadPlatformConfig(root);
   const projected = bootstrap.projectLocalRuntimeConfig(sourceConfig);
-  const runtimeImages = await readVerifiedRuntimeImages({ contextFile });
-  const kafkaProof = await loadVerifiedGateImage({
-    target: "kafka",
-    contextFile,
-    loadImage: false,
-  });
-  const keycloakProof = await loadVerifiedGateImage({
-    target: "keycloak",
-    contextFile,
-    loadImage: false,
-  });
-  const before = await inspectLocalRuntime({ root });
+  const localImages = localImagesFile
+    ? JSON.parse(await readFile(localImagesFile, "utf8"))
+    : null;
+  const catalog = JSON.parse(
+    await readFile(join(root, "config/service-catalog.json"), "utf8"),
+  );
+  const services = [
+    ...new Set([...catalog.runtimes.map(({ name }) => name), "edge-nginx"]),
+  ];
+  const imageServices = [...services, "kafka", "keycloak"];
+  if (
+    localImagesFile &&
+    (!localImages ||
+      Object.keys(localImages).length !== imageServices.length ||
+      imageServices.some(
+        (name) => !/^sha256:[a-f0-9]{64}$/u.test(localImages[name] ?? ""),
+      ))
+  )
+    throw new Error(
+      "local image manifest must pin exactly the runtime, Kafka and Keycloak image IDs",
+    );
+  const runtimeImages = localImagesFile
+    ? services.map((service) => ({ service, imageId: localImages[service] }))
+    : await readVerifiedRuntimeImages({ contextFile });
+  const infrastructureImage = (target, loadImage) =>
+    localImagesFile
+      ? { imageId: localImages[target] }
+      : loadVerifiedGateImage({ target, contextFile, loadImage });
+  const kafkaProof = await infrastructureImage("kafka", false);
+  const keycloakProof = await infrastructureImage("keycloak", false);
+  if (localImagesFile) {
+    for (const name of imageServices) {
+      if (
+        inspectDockerImage(run, localImages[name])?.imageId !==
+        localImages[name]
+      )
+        throw new Error(`local image unavailable: ${name}`);
+    }
+  }
+  const inspectStartup = () =>
+    inspectLocalRuntime({ root, includeObservability: !localImagesFile });
+  const before = await inspectStartup();
   if (
     before
       .filter((entry) => OBSERVABILITY.includes(entry.service))
@@ -860,12 +927,7 @@ export async function startLocalRuntime({
         `RECOVERY_REQUIRED: volume ${volumeName} has foreign consumers`,
       );
   }
-  const catalog = JSON.parse(
-    await readFile(join(root, "config/service-catalog.json"), "utf8"),
-  );
-  const runtimes = catalog.runtimes
-    .map((entry) => entry.name)
-    .filter((name) => name !== "edge-nginx");
+  const runtimes = services.filter((name) => name !== "edge-nginx");
   const missing = [];
   for (const image of runtimeImages) {
     const actual = inspectDockerImage(run, image.imageId);
@@ -873,6 +935,8 @@ export async function startLocalRuntime({
     else if (actual.imageId !== image.imageId)
       throw new Error("image ID mismatch");
   }
+  if (localImagesFile && missing.length)
+    throw new Error(`local images unavailable: ${missing.join(", ")}`);
   if (missing.length) {
     const temporary = await mkdtemp(join(tmpdir(), "coffee-local-build-"));
     try {
@@ -880,7 +944,7 @@ export async function startLocalRuntime({
         await import("./security-scan.mjs");
       const snapshot = await createBuildInputSnapshot({
         candidateRoot: root,
-        candidateSha: active.context.candidateSha,
+        candidateSha: sourceSha,
         temporary,
       });
       await verifyBuildInputSnapshot(snapshot);
@@ -914,18 +978,10 @@ export async function startLocalRuntime({
       await rm(temporary, { recursive: true, force: true });
     }
   }
-  const kafka = await loadVerifiedGateImage({
-    target: "kafka",
-    contextFile,
-    loadImage: true,
-  });
+  const kafka = await infrastructureImage("kafka", true);
   if (kafka.imageId !== kafkaProof.imageId)
     throw new Error("Kafka image binding changed");
-  const keycloak = await loadVerifiedGateImage({
-    target: "keycloak",
-    contextFile,
-    loadImage: true,
-  });
+  const keycloak = await infrastructureImage("keycloak", true);
   if (keycloak.imageId !== keycloakProof.imageId)
     throw new Error("Keycloak image binding changed");
   const { dump } = await import("js-yaml");
@@ -934,7 +990,7 @@ export async function startLocalRuntime({
   const encryptedSecretsSha256 = createHash("sha256")
     .update(await readFile(join(root, "secrets/platform.secrets.sops.yaml")))
     .digest("hex");
-  const releaseId = `${active.context.candidateSha}-${configSha256.slice(0, 16)}-${encryptedSecretsSha256.slice(0, 12)}`;
+  const releaseId = `${sourceSha}-${configSha256.slice(0, 16)}-${encryptedSecretsSha256.slice(0, 12)}`;
   if (env.COFFEE_LOCAL_RELEASE_ID && env.COFFEE_LOCAL_RELEASE_ID !== releaseId)
     throw new Error(
       "RECOVERY_REQUIRED: requested local release differs from the approved unit",
@@ -945,7 +1001,7 @@ export async function startLocalRuntime({
   const configPath = join(releaseDir, "platform.yaml");
   const secretsDir = join("/dev/shm", `coffee-platform-local-${releaseId}`);
   const identity = {
-    sourceSha: active.context.candidateSha,
+    sourceSha,
     configSha256,
     encryptedSecretsSha256,
     runtimeImages,
@@ -1169,17 +1225,27 @@ export async function startLocalRuntime({
       await bootstrap.provisionLocalIdentityDatabase({
         root,
         expectedServerIdentity,
+        adminHost,
         requireExisting: retirement.stage === "retired",
         expectedDatabaseOid: retirement.databaseOid,
         env: bootstrapEnv,
       });
-      const composeEnv = { ...env, COFFEE_COMPOSE_SECRETS_DIR: secretsDir };
+      const composeEnv = { ...env };
+      delete composeEnv.COFFEE_COMPOSE_SECRETS_DIR;
+      const composeEnvFile = join(secretsDir, "compose.env");
+      await writeFile(
+        composeEnvFile,
+        `COFFEE_COMPOSE_SECRETS_DIR=${secretsDir}\n`,
+        { flag: "wx", mode: 0o400 },
+      );
       delete composeEnv.COFFEE_LAUNCH_CONTEXT_FILE;
       const compose = (...args) =>
         execFileSync(
           "docker",
           [
             "compose",
+            "--env-file",
+            composeEnvFile,
             "--project-name",
             PROJECT,
             "--project-directory",
@@ -1242,6 +1308,7 @@ export async function startLocalRuntime({
       await bootstrap.provisionLocalBusinessDatabases({
         root,
         expectedServerIdentity,
+        adminHost,
         env: bootstrapEnv,
         databaseProofService: smoke.databaseProofService,
         proofDatabaseOptions: smoke.proofDatabaseOptions,
@@ -1269,7 +1336,7 @@ export async function startLocalRuntime({
             `${projected.localIdentity.realm}-realm.json`,
           ),
         );
-      const after = await inspectLocalRuntime({ root });
+      const after = await inspectStartup();
       if (
         after.some(
           (entry) =>
@@ -1281,29 +1348,31 @@ export async function startLocalRuntime({
         throw new Error(
           "RECOVERY_REQUIRED: runtime or observability readiness is not confirmed",
         );
-      runObservabilityDependency("refresh", {
-        input: JSON.stringify({
-          expectedRuntimes: after.filter((entry) =>
-            [...runtimes, "edge-nginx"].includes(entry.service),
-          ),
-        }),
-        timeout: 900_000,
-      });
-      const refreshed = await inspectLocalRuntime({ root });
-      if (
-        refreshed.some(
-          (entry) =>
-            !isLocalRuntimeReady(entry) ||
-            (!OBSERVABILITY.includes(entry.service) &&
-              !after.some(
-                (prior) =>
-                  prior.service === entry.service &&
-                  prior.containerId === entry.containerId &&
-                  prior.imageId === entry.imageId,
-              )),
+      if (!localImagesFile) {
+        runObservabilityDependency("refresh", {
+          input: JSON.stringify({
+            expectedRuntimes: after.filter((entry) =>
+              [...runtimes, "edge-nginx"].includes(entry.service),
+            ),
+          }),
+          timeout: 900_000,
+        });
+        const refreshed = await inspectStartup();
+        if (
+          refreshed.some(
+            (entry) =>
+              !isLocalRuntimeReady(entry) ||
+              (!OBSERVABILITY.includes(entry.service) &&
+                !after.some(
+                  (prior) =>
+                    prior.service === entry.service &&
+                    prior.containerId === entry.containerId &&
+                    prior.imageId === entry.imageId,
+                )),
+          )
         )
-      )
-        throw new Error("RECOVERY_REQUIRED: Collector refresh is not ready");
+          throw new Error("RECOVERY_REQUIRED: Collector refresh is not ready");
+      }
       return {
         releaseDir,
         sourceSha: metadata.sourceSha,
@@ -1476,7 +1545,7 @@ export async function recoverLocalIdentity({
 } = {}) {
   const bootstrap = await import("./config-bootstrap/index.mjs");
   const { loadPlatformConfig } = await import("../scripts/config-lib.mjs");
-  const status = await inspectLocalRuntime({ root });
+  const status = await inspectLocalRuntime({ root, env });
   if (status.some((entry) => !isLocalRuntimeReady(entry)))
     throw new Error("RECOVERY_REQUIRED: runtime is not healthy");
   const keycloak = status.find((entry) => entry.service === "keycloak");
@@ -1652,7 +1721,7 @@ export async function recoverLocalIdentity({
     ],
     { cwd: root, env: composeEnv, stdio: "inherit", timeout: 300_000 },
   );
-  const after = await inspectLocalRuntime({ root });
+  const after = await inspectLocalRuntime({ root, env });
   const next = after.find((entry) => entry.service === "keycloak");
   const nextRows = JSON.parse(docker(["inspect", next.containerId]));
   if (
@@ -1684,6 +1753,7 @@ export async function recoverLocalIdentity({
 /** Report only resources owned by this exact release directory. */
 export async function inspectLocalRuntime({
   root = ROOT,
+  env = process.env,
   run = (args) =>
     execFileSync("docker", args, {
       encoding: "utf8",
@@ -1702,6 +1772,8 @@ export async function inspectLocalRuntime({
       { encoding: "utf8", timeout: TELEMETRY_UNIT_QUERY_TIMEOUT_MS },
     ).trim(),
   inspectTelemetry,
+  includeObservability = !env.COFFEE_LOCAL_IMAGES_FILE ||
+    Boolean(env.COFFEE_LAUNCH_CONTEXT_FILE),
 } = {}) {
   const catalog = JSON.parse(
     await readFile(join(root, "config/service-catalog.json"), "utf8"),
@@ -1757,6 +1829,7 @@ export async function inspectLocalRuntime({
       health: item.State?.Health?.Status ?? "unknown",
     });
   }
+  if (!includeObservability) return result;
   const observabilityRoot = await telemetryRoot();
   if (!observabilityRoot || resolve(observabilityRoot) !== observabilityRoot)
     throw new Error("observability release directory is unavailable");

@@ -91,6 +91,7 @@
     "ui:build": "pnpm --filter @coffee-platform/ui build",
     "web:build": "pnpm typecheck && pnpm ui:build && pnpm --filter @coffee-platform/web build:browser",
     "dev:browser": "pnpm --filter @coffee-platform/web dev:browser",
+    "dev:ui": "pnpm ui:build && pnpm dev:browser --host 127.0.0.1 --port 5173 --strictPort",
     "browser:bundle:check": "node scripts/check-browser-bundle.mjs",
     "test:ui": "vitest run --config packages/platform-ui/vitest.config.ts",
     "test:web-foundation": "node --experimental-strip-types apps/web/test/ui-foundation.spec.ts",

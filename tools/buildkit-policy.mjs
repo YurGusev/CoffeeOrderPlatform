@@ -97,8 +97,8 @@ export async function verifyBuildkitPolicy(expected, runDocker) {
   ]);
   // Buildx переписывает порядок полей и кавычки TOML при копировании config.
   const worker = toml
-    .split(/(?=^\[)/mu)
-    .find((block) => block.startsWith("[worker.oci]\n"));
+    .split(/(?=^[ \t]*\[)/mu)
+    .find((block) => /^[ \t]*\[worker\.oci\][ \t]*\r?\n/u.test(block));
   const normalize = (lines) =>
     lines
       .map((line) => line.replace(/[\s'"]/gu, ""))

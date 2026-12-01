@@ -102,7 +102,7 @@ async function issueCertificate(
     [
       `subjectAltName=URI:spiffe://coffee-platform/${environment}/${service},DNS:${service}.${environment}.svc.coffee-platform.internal`,
       "extendedKeyUsage=serverAuth,clientAuth",
-      "keyUsage=digitalSignature,keyEncipherment",
+      "keyUsage=digitalSignature",
       "basicConstraints=critical,CA:FALSE",
       "",
     ].join("\n"),
@@ -112,7 +112,7 @@ async function issueCertificate(
     "req",
     "-new",
     "-newkey",
-    "rsa:2048",
+    "ed25519",
     "-nodes",
     "-keyout",
     `${prefix}.key`,
