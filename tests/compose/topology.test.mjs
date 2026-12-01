@@ -940,7 +940,16 @@ void test("local release captures frontend from the verified image and cleans on
     return "";
   };
   t.mock.method(childProcess, "execFileSync", (command, args, options) => {
+    if (command === "tar") {
+      assert.deepEqual(args, ["-xOf", "-", "nginx.conf"]);
+      assert.equal(String(options.input), "nginx-config-archive");
+      return "nginx-config";
+    }
     assert.equal(command, "docker");
+    if (args[1].endsWith(":/etc/nginx/nginx.conf")) {
+      assert.deepEqual(args, ["cp", `${id}:/etc/nginx/nginx.conf`, "-"]);
+      return Buffer.from("nginx-config-archive");
+    }
     assert.deepEqual(args, ["cp", `${id}:/usr/share/nginx/html`, "-"]);
     if (failCopy) throw new Error("copy failed");
     writeSync(options.stdio[1], "browser-tar");
@@ -963,6 +972,10 @@ void test("local release captures frontend from the verified image and cleans on
     );
     assert.equal(
       (await stat(join(releaseDir, "browser-assets.tar"))).mode & 0o777,
+      0o400,
+    );
+    assert.equal(
+      (await stat(join(releaseDir, "nginx.conf"))).mode & 0o777,
       0o400,
     );
     assert.deepEqual(calls.at(-1), ["rm", id]);

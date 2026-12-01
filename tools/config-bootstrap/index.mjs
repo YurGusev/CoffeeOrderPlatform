@@ -1187,6 +1187,7 @@ export async function provisionLocalIdentityDatabase({
   requireExisting = false,
   expectedDatabaseOid,
   env = process.env,
+  adminHost,
 } = {}) {
   const config = await loadPlatformConfig(
     root,
@@ -1212,7 +1213,7 @@ export async function provisionLocalIdentityDatabase({
     target.adminPassword === secrets.identity?.databasePassword
   )
     fail("CONFIG-IDENTITY-DATABASE", "bootstrap credential is missing");
-  const adminClient = await openMigrationAdminClient(target);
+  const adminClient = await openMigrationAdminClient({ ...target, adminHost });
   const { Client } = await import("pg");
   let stage = "identity-connect";
   try {
@@ -1265,6 +1266,7 @@ export async function provisionLocalBusinessDatabases({
   databaseProofService,
   proofDatabaseOptions,
   externalOwnerMigrations,
+  adminHost,
 } = {}) {
   const configPath = env.COFFEE_CONFIG_FILE
     ? resolve(env.COFFEE_CONFIG_FILE)
@@ -1311,7 +1313,11 @@ export async function provisionLocalBusinessDatabases({
   const { applyMigrations } =
     await import("../../packages/platform-migrations/dist/index.js");
   const { Client } = await import("pg");
-  const adminClient = await openMigrationAdminClient({ config, adminPassword });
+  const adminClient = await openMigrationAdminClient({
+    config,
+    adminPassword,
+    adminHost,
+  });
   let serverAddress;
   const connectAdmin = async (database) => {
     const client = new Client({
@@ -3503,7 +3509,7 @@ async function openMigrationAdminClient(
     fail("CONFIG-MIGRATIONS-PG-DEPENDENCY", "pg dependency is unavailable"),
   );
   return new Client({
-    host: target.config.postgres.host,
+    host: target.adminHost ?? target.config.postgres.host,
     port: target.config.postgres.port,
     database: "postgres",
     user: target.config.postgres.bootstrapUsername,

@@ -218,6 +218,30 @@ Grafana Explore, datasource `loki`, по запросу
 `{service_name="coffee-platform-maintenance"}`. Это не alert episode и не push.
 Перед включением timer необходимо проверить реальную доставку и отображение.
 
+### Ручной запуск с готовыми локальными образами
+
+Для одного доверенного стенда `start` принимает абсолютный путь
+`COFFEE_LOCAL_IMAGES_FILE` вместо `COFFEE_LAUNCH_CONTEXT_FILE`. JSON — объект,
+ключи которого ровно совпадают с именами `runtimes` из
+`config/service-catalog.json` плюс `edge-nginx`, `kafka` и `keycloak` (каждое
+имя один раз). Значения — локальные ID образов `sha256:<64 hex>`, полученные
+через `docker image inspect --format '{{.Id}}' IMAGE` после загрузки готовых
+образов. Манифест не содержит секретов. При отсутствии образов команда
+останавливается, не собирая их и не подставляя другие теги.
+
+```sh
+unset COFFEE_LAUNCH_CONTEXT_FILE
+export COFFEE_LOCAL_IMAGES_FILE=/absolute/path/to/images.json
+export COFFEE_DB_EXPECTED_SERVER_IDENTITY='<approved system identifier>'
+export SOPS_AGE_KEY_FILE=/absolute/path/to/age-key
+node tools/platform-service.mjs start
+```
+
+Режим не выполняет релизную аттестацию образов: оператор доверяет источнику
+готовых образов. PostgreSQL, секреты, readiness и защита Kafka не меняются. Отдельный стек наблюдаемости
+не обязателен в ручном режиме; сохраняются ограниченные Docker-логи. `install` и обслуживание systemd по-прежнему используют
+релизный workflow с launch context.
+
 ### Постоянный локальный запуск
 
 Контроллер работает из чистого detached checkout
