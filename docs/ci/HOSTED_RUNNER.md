@@ -107,7 +107,7 @@ Docker зависит от образа hosted runner. Фактические в
 
 | Артефакт | Содержимое |
 |---|---|
-| `ci-telemetry-<run-id>-<attempt>` | `phases.ndjson` фаз `install`, `resource-wait`, 21 фазы `pnpm check`, `cleanup`, `build-hashes.json`, `preflight.json` |
+| `ci-telemetry-<run-id>-<attempt>` | `phases.ndjson`, `runner.ndjson`, `tests.ndjson`, `build-hashes.json`, `preflight.json` |
 | `ci-telemetry-summary-<run-id>-<attempt>` | `phases.ndjson` с добавленной записью `runner-queue`, `build-hashes.json`, `preflight.json` |
 
 `build-hashes.json` содержит отсортированные записи `{project, file, sha256}`
@@ -115,8 +115,9 @@ Docker зависит от образа hosted runner. Фактические в
 артефакт не пишутся, поэтому одинаковый исходный код и toolchain дают
 одинаковый файл.
 
-`phases.ndjson` содержит записи фаз и записей `test-file` с числом тестов,
-`pass` и `fail` по каждому файлу. Сборщик телеметрии не получает токен: для
+`phases.ndjson` содержит записи фаз; `tests.ndjson` — записи `test-file` с
+числом тестов, `pass`, `fail`, `skipped` и `todo` по каждому файлу;
+`runner.ndjson` — прокси-запись `resource-wait`. Сборщик телеметрии не получает токен: для
 публичного репозитория запрос runner-queue выполняется без него, а при
 недоступности API запись `runner-queue` помечается `status: "not-performed"`
 с причиной. Это не заменяет результат проверки и не ослабляет `config:check`.
@@ -133,10 +134,12 @@ Docker зависит от образа hosted runner. Фактические в
   список фаз не входят;
 - `exitCode` каждой фазы совпадает;
 - присутствуют записи `install`, `runner-queue`, `resource-wait`, `cleanup`;
+  отсутствующая вспомогательная запись фиксируется как `auxiliary-unmeasured`
+  и не отменяет функциональный паритет, дубликат делает пару несопоставимой;
   разный статус `resource-wait` расхождением не считается;
-- множество тестовых файлов и число `tests`, `pass`, `fail` по каждому файлу
-  совпадает; отсутствие записей `test-file` в любом артефакте делает пару
-  несопоставимой;
+- множество тестовых файлов и число `tests`, `pass`, `fail`, `skipped`, `todo`
+  по каждому файлу совпадает; отсутствие записей `test-file` в любом артефакте
+  делает пару несопоставимой;
 - `build-hashes.json` совпадает по каждому проекту;
 - отсутствие результата обязательной проверки не допускается.
 
@@ -146,7 +149,7 @@ Docker зависит от образа hosted runner. Фактические в
 |---|---|
 | `0` | эквивалентно |
 | `1` | расхождение результата |
-| `2` | несопоставимо: разный candidate SHA, отсутствует обязательная запись или артефакт, неполная цепочка фаз, различаются версии Docker/Compose |
+| `2` | несопоставимо: разный candidate SHA, отсутствует обязательный артефакт, дубликат вспомогательной записи, неполная цепочка фаз, различаются версии Docker/Compose |
 
 Код `2` не считается успехом. Если в артефактах нет `preflight.json`
 (например, у прогона `check` на `coffee-local`), сравнение версий окружения
@@ -154,48 +157,26 @@ Docker зависит от образа hosted runner. Фактические в
 
 ### 6.1. Подготовка каталогов
 
-Для hosted-прогона достаточно сводного артефакта:
-
-```bash
-gh run download <hosted-run-id> \
-  -n ci-telemetry-summary-<hosted-run-id>-<attempt> \
-  -D .ci-telemetry/hosted
-```
-
-Сводный артефакт `check` на `coffee-local` содержит только `phases.ndjson`:
-`check.yml` по §7 не изменяется и не запускает `hash-build-output.mjs`.
-Поэтому хеши локального прогона собираются на `coffee-local` в том же checkout
-и SHA, где прошёл `check`, пока каталоги `dist` не удалены:
-
-```bash
-# на coffee-local, в checkout того же SHA сразу после успешного check
-node scripts/ci/hash-build-output.mjs --out .ci-telemetry/local-build-hashes.json
-
-# на машине сравнения: скачать сводный локальный артефакт и добавить хеши
-gh run download <local-run-id> \
-  -n ci-telemetry-summary-<local-run-id>-<attempt> \
-  -D .ci-telemetry/local
-cp <путь-с-coffee-local>/.ci-telemetry/local-build-hashes.json \
-  .ci-telemetry/local/build-hashes.json
-node scripts/ci/compare-parity.mjs \
-  --left .ci-telemetry/local --right .ci-telemetry/hosted
-```
-
-Если сравнение выполняется на самом `coffee-local`, команды объединяются в
-одном checkout:
+`compare-parity.mjs` читает `phases.ndjson` и, если они есть рядом,
+`runner.ndjson` и `tests.ndjson`. Поэтому можно сравнивать raw-артефакты
+напрямую: они содержат фазы, тестовые файлы, хеши сборки и `preflight.json`.
+Запись `runner-queue` есть только в сводном артефакте; её отсутствие в raw
+фиксируется как `auxiliary-unmeasured` и не отменяет функциональный паритет.
 
 ```bash
 gh run download <local-run-id> \
-  -n ci-telemetry-summary-<local-run-id>-<attempt> \
+  -n ci-telemetry-<local-run-id>-<attempt> \
   -D .ci-telemetry/local
-node scripts/ci/hash-build-output.mjs \
-  --out .ci-telemetry/local/build-hashes.json
 gh run download <hosted-run-id> \
-  -n ci-telemetry-summary-<hosted-run-id>-<attempt> \
+  -n ci-telemetry-<hosted-run-id>-<attempt> \
   -D .ci-telemetry/hosted
 node scripts/ci/compare-parity.mjs \
   --left .ci-telemetry/local --right .ci-telemetry/hosted
 ```
+
+Сводный артефакт `ci-telemetry-summary-<run-id>-<attempt>` тоже подходит: в
+нём `phases.ndjson` уже содержит `runner-queue`, а хеши и preflight скопированы
+из raw.
 
 ### 6.2. Пара с одинаковым падением
 
