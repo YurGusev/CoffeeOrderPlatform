@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "algorithm": "sha256",
+  "entries": [
+    {
+      "project": "apps/web",
+      "file": "dist/browser/index.html",
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "project": "apps/web",
+      "file": "dist/browser/main.js",
+      "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    {
+      "project": "packages/platform-ui",
+      "file": "dist/index.js",
+      "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    }
+  ]
+}

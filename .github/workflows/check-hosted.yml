@@ -1,0 +1,229 @@
+name: check-hosted
+
+# Второй путь исполнения полного `pnpm check` на стандартном GitHub-hosted
+# runner. Обязательный CI не переключается этим workflow: `check` на
+# `coffee-local` продолжает работать в прежнем режиме.
+on:
+  pull_request:
+    branches: [develop]
+  push:
+    branches: [develop]
+
+concurrency:
+  group: check-hosted-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CI: "true"
+      CI_TELEMETRY_DIR: ${{ github.workspace }}/.ci-telemetry
+      CI_RUNNER_CLASS: github-hosted
+      CI_PREFIX: /opt/coffee-ci
+      CI_USER: coffee
+      CI_USER_HOME: /home/coffee
+      PLAYWRIGHT_BROWSERS_PATH: /opt/ms-playwright
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # pnpm contracts:breaking сравнивает контракты с origin/develop.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+      - name: Install npm and pnpm
+        run: |
+          versions=$(node -e 'const v = require("./config/toolchain-versions.json"); console.log(v.npm, v.corepack, v.pnpm)')
+          read -r npm_version corepack_version pnpm_version <<< "$versions"
+          sudo install -d -m 0755 -o "$(id -u)" -g "$(id -g)" "$CI_PREFIX"
+          npm install --global --prefix "$CI_PREFIX" \
+            "npm@$npm_version" "corepack@$corepack_version"
+          export COREPACK_HOME="$CI_PREFIX/corepack"
+          "$CI_PREFIX/bin/corepack" enable --install-directory "$CI_PREFIX/bin" pnpm
+          "$CI_PREFIX/bin/corepack" prepare "pnpm@$pnpm_version" --activate
+          sudo chmod -R a+rX "$CI_PREFIX"
+          echo "$CI_PREFIX/bin" >> "$GITHUB_PATH"
+          echo "COREPACK_HOME=$COREPACK_HOME" >> "$GITHUB_ENV"
+      - name: Install age
+        run: |
+          age_version=$(node -p 'require("./config/toolchain-versions.json").age')
+          archive="age-v${age_version}-linux-amd64.tar.gz"
+          curl -fsSLo "/tmp/$archive" \
+            "https://github.com/FiloSottile/age/releases/download/v${age_version}/$archive"
+          mkdir -p /tmp/age-release
+          tar -xzf "/tmp/$archive" -C /tmp/age-release --strip-components=1
+          sudo install -m 0755 /tmp/age-release/age \
+            /tmp/age-release/age-keygen /usr/local/bin/
+          age --version
+          age-keygen --version
+      - name: Prepare uid 1000
+        run: |
+          # Browser-контейнер работает как 1000:1000 и получает fixture home
+          # через bind mount. Поэтому проверка выполняется пользователем uid
+          # 1000, а не runner с другим uid.
+          if getent passwd 1000 >/dev/null; then
+            user=$(getent passwd 1000 | cut -d: -f1)
+            home=$(getent passwd 1000 | cut -d: -f6)
+            gid=$(getent passwd 1000 | cut -d: -f4)
+            echo "CI_USER=$user" >> "$GITHUB_ENV"
+            echo "CI_USER_HOME=$home" >> "$GITHUB_ENV"
+          else
+            if getent group 1000 >/dev/null; then
+              sudo useradd --uid 1000 --gid 1000 --create-home \
+                --shell /bin/bash "$CI_USER"
+            else
+              sudo useradd --uid 1000 --user-group --create-home \
+                --shell /bin/bash "$CI_USER"
+            fi
+          fi
+          user=${user:-$CI_USER}
+          gid=${gid:-1000}
+          home=${home:-$CI_USER_HOME}
+          sudo install -d -m 0755 -o 1000 -g "$gid" "$home"
+          for dir in /home/runner /home/runner/work \
+            "$(dirname "$GITHUB_WORKSPACE")"; do
+            if [ -d "$dir" ]; then sudo chmod a+rx "$dir"; fi
+          done
+          sudo usermod -aG docker "$user"
+          sudo chown -R 1000:"$gid" "$GITHUB_WORKSPACE"
+      - name: Install dependencies
+        run: |
+          sudo -u "$CI_USER" -H env \
+            HOME="$CI_USER_HOME" USER="$CI_USER" LOGNAME="$CI_USER" \
+            PATH="$CI_PREFIX/bin:$(dirname "$(command -v node)"):/usr/local/bin:/usr/bin:/bin" \
+            COREPACK_HOME="$COREPACK_HOME" \
+            CI="$CI" \
+            CI_TELEMETRY_DIR="$CI_TELEMETRY_DIR" \
+            CI_RUNNER_CLASS="$CI_RUNNER_CLASS" \
+            PLAYWRIGHT_BROWSERS_PATH="$PLAYWRIGHT_BROWSERS_PATH" \
+            GITHUB_WORKSPACE="$GITHUB_WORKSPACE" \
+            GITHUB_RUN_ID="$GITHUB_RUN_ID" \
+            GITHUB_RUN_ATTEMPT="$GITHUB_RUN_ATTEMPT" \
+            GITHUB_SHA="$GITHUB_SHA" \
+            GITHUB_WORKFLOW="$GITHUB_WORKFLOW" \
+            GITHUB_JOB="$GITHUB_JOB" \
+            bash -euo pipefail -c \
+            'cd "$GITHUB_WORKSPACE"; exec node scripts/ci/phase.mjs --id install -- pnpm install --frozen-lockfile'
+      - name: Install Chromium
+        run: |
+          sudo install -d -m 0755 "$PLAYWRIGHT_BROWSERS_PATH"
+          sudo env CI="$CI" \
+            PLAYWRIGHT_BROWSERS_PATH="$PLAYWRIGHT_BROWSERS_PATH" \
+            PATH="$(dirname "$(command -v node)"):/usr/local/bin:/usr/bin:/bin" \
+            node node_modules/playwright/cli.js install --with-deps chromium
+          sudo chmod -R a+rX "$PLAYWRIGHT_BROWSERS_PATH"
+      - name: Preflight
+        run: |
+          sudo -u "$CI_USER" -H env \
+            HOME="$CI_USER_HOME" USER="$CI_USER" LOGNAME="$CI_USER" \
+            PATH="$CI_PREFIX/bin:$(dirname "$(command -v node)"):/usr/local/bin:/usr/bin:/bin" \
+            COREPACK_HOME="$COREPACK_HOME" \
+            CI="$CI" \
+            CI_TELEMETRY_DIR="$CI_TELEMETRY_DIR" \
+            CI_RUNNER_CLASS="$CI_RUNNER_CLASS" \
+            PLAYWRIGHT_BROWSERS_PATH="$PLAYWRIGHT_BROWSERS_PATH" \
+            GITHUB_WORKSPACE="$GITHUB_WORKSPACE" \
+            GITHUB_RUN_ID="$GITHUB_RUN_ID" \
+            GITHUB_RUN_ATTEMPT="$GITHUB_RUN_ATTEMPT" \
+            GITHUB_SHA="$GITHUB_SHA" \
+            GITHUB_WORKFLOW="$GITHUB_WORKFLOW" \
+            GITHUB_JOB="$GITHUB_JOB" \
+            bash -euo pipefail -c \
+            'cd "$GITHUB_WORKSPACE"; exec node scripts/ci/preflight-hosted.mjs --json-out "$CI_TELEMETRY_DIR/preflight.json"'
+      - name: Full pnpm check
+        run: |
+          sudo -u "$CI_USER" -H env \
+            HOME="$CI_USER_HOME" USER="$CI_USER" LOGNAME="$CI_USER" \
+            PATH="$CI_PREFIX/bin:$(dirname "$(command -v node)"):/usr/local/bin:/usr/bin:/bin" \
+            COREPACK_HOME="$COREPACK_HOME" \
+            CI="$CI" \
+            CI_TELEMETRY_DIR="$CI_TELEMETRY_DIR" \
+            CI_RUNNER_CLASS="$CI_RUNNER_CLASS" \
+            PLAYWRIGHT_BROWSERS_PATH="$PLAYWRIGHT_BROWSERS_PATH" \
+            GITHUB_WORKSPACE="$GITHUB_WORKSPACE" \
+            GITHUB_RUN_ID="$GITHUB_RUN_ID" \
+            GITHUB_RUN_ATTEMPT="$GITHUB_RUN_ATTEMPT" \
+            GITHUB_SHA="$GITHUB_SHA" \
+            GITHUB_WORKFLOW="$GITHUB_WORKFLOW" \
+            GITHUB_JOB="$GITHUB_JOB" \
+            bash -euo pipefail -c \
+            'cd "$GITHUB_WORKSPACE"; exec node scripts/ci/phase-runner.mjs --manifest scripts/ci/required-phases.json'
+      - name: Hash build output
+        if: always()
+        run: |
+          sudo -u "$CI_USER" -H env \
+            HOME="$CI_USER_HOME" USER="$CI_USER" LOGNAME="$CI_USER" \
+            PATH="$CI_PREFIX/bin:$(dirname "$(command -v node)"):/usr/local/bin:/usr/bin:/bin" \
+            COREPACK_HOME="$COREPACK_HOME" \
+            CI="$CI" \
+            CI_TELEMETRY_DIR="$CI_TELEMETRY_DIR" \
+            CI_RUNNER_CLASS="$CI_RUNNER_CLASS" \
+            GITHUB_WORKSPACE="$GITHUB_WORKSPACE" \
+            bash -euo pipefail -c \
+            'cd "$GITHUB_WORKSPACE"; exec node scripts/ci/hash-build-output.mjs --out "$CI_TELEMETRY_DIR/build-hashes.json"'
+      - name: Make telemetry readable
+        if: always()
+        run: |
+          if [ -d "$CI_TELEMETRY_DIR" ]; then
+            sudo chmod -R a+rX "$CI_TELEMETRY_DIR"
+          fi
+      - name: Upload telemetry
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-telemetry-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ github.workspace }}/.ci-telemetry
+          retention-days: 30
+          include-hidden-files: true
+          if-no-files-found: warn
+  telemetry:
+    needs: check
+    if: always()
+    continue-on-error: true
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+    env:
+      CI_TELEMETRY_DIR: ${{ github.workspace }}/.ci-telemetry
+      CI_RUNNER_CLASS: github-hosted
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Download telemetry artifact
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: ci-telemetry-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ci-telemetry-input
+      - name: Collect telemetry
+        run: |
+          node scripts/ci/collect-run-telemetry.mjs \
+            --run-id "${{ github.run_id }}" \
+            --attempt "${{ github.run_attempt }}" \
+            --repo "$GITHUB_REPOSITORY" \
+            --artifact "${{ runner.temp }}/ci-telemetry-input" \
+            --dir "$CI_TELEMETRY_DIR"
+      - name: Merge build hashes into summary
+        run: |
+          input="${{ runner.temp }}/ci-telemetry-input"
+          for file in build-hashes.json preflight.json; do
+            if [ -f "$input/$file" ]; then cp "$input/$file" "$CI_TELEMETRY_DIR/$file"; fi
+          done
+      - name: Upload collected telemetry
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-telemetry-summary-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ github.workspace }}/.ci-telemetry
+          retention-days: 30
+          include-hidden-files: true
+          if-no-files-found: ignore

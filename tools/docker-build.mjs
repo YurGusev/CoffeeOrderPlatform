@@ -44,12 +44,19 @@ function detectedMtu() {
   }
 }
 
-function ensureNetwork(mtu) {
-  const inspect = spawnSync("docker", ["network", "inspect", NETWORK], {
+function inspectNetwork() {
+  return spawnSync("docker", ["network", "inspect", NETWORK], {
     encoding: "utf8",
   });
+}
+
+function ensureNetwork(mtu) {
+  let inspect = inspectNetwork();
   if (inspect.status !== 0) {
-    execFileSync(
+    // Параллельные сборки могут создать сеть между inspect и create; в этом
+    // случае create завершается ошибкой, а повторный inspect подтверждает
+    // существование сети. Параметры проверяются всегда, независимо от гонки.
+    const create = spawnSync(
       "docker",
       [
         "network",
@@ -62,7 +69,9 @@ function ensureNetwork(mtu) {
       ],
       { stdio: "inherit" },
     );
-    return;
+    inspect = inspectNetwork();
+    if (create.status !== 0 && inspect.status !== 0)
+      throw new Error(`Не удалось создать Docker network ${NETWORK}`);
   }
   const current = JSON.parse(inspect.stdout)[0]?.Options?.[
     "com.docker.network.driver.mtu"
@@ -87,13 +96,22 @@ async function ensureBuilder() {
     await readFile(policy.registryCaFile);
     const directory = await mkdtemp(join(tmpdir(), "coffee-buildkit-policy-"));
     const path = join(directory, "buildkitd.toml");
+    let created = 0;
     try {
       await writeFile(path, buildkit.toml, { mode: 0o600 });
-      execFileSync("docker", buildkit.createArguments(path), {
+      const create = spawnSync("docker", buildkit.createArguments(path), {
         stdio: "inherit",
       });
+      created = create.status ?? 1;
     } finally {
       await rm(directory, { recursive: true, force: true });
+    }
+    if (created !== 0) {
+      const retry = spawnSync("docker", ["buildx", "inspect", BUILDER], {
+        encoding: "utf8",
+      });
+      if (retry.status !== 0)
+        throw new Error("Не удалось создать BuildKit builder");
     }
   }
   await verifyBuildkitPolicy(buildkit, (args) => output("docker", args));
