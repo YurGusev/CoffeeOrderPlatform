@@ -1,3 +1,6 @@
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { compareParity } from "../../scripts/ci/compare-parity.mjs";
@@ -72,4 +75,43 @@ void test("test count difference fails", async () => {
         entry.code === "test-count" && entry.file === "tests/a.test.mjs",
     ),
   );
+});
+
+void test("split telemetry matches without measured runner overhead", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "coffee-parity-"));
+  try {
+    const records = (
+      await readFile(join(fixture("base"), "phases.ndjson"), "utf8")
+    )
+      .trim()
+      .split("\n")
+      .map(JSON.parse);
+    const tests = records.filter((r) => r.recordType === "test-file");
+    const phases = records.filter(
+      (r) => r.recordType === "phase" && r.phaseId !== "runner-queue",
+    );
+    const ndjson = (rows) =>
+      rows.map((row) => JSON.stringify(row)).join("\n") + "\n";
+    await writeFile(join(dir, "phases.ndjson"), ndjson(phases));
+    await writeFile(join(dir, "tests.ndjson"), ndjson(tests));
+    await writeFile(
+      join(dir, "build-hashes.json"),
+      await readFile(join(fixture("base"), "build-hashes.json")),
+    );
+    const report = await compareParity(fixture("base"), dir);
+    assert.equal(report.status, "equivalent");
+    assert.ok(
+      report.findings.some(
+        (f) =>
+          f.code === "auxiliary-unmeasured" && f.phaseId === "runner-queue",
+      ),
+    );
+    await writeFile(join(dir, "tests.ndjson"), ndjson([]));
+    assert.equal(
+      (await compareParity(fixture("base"), dir)).status,
+      "incomparable",
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

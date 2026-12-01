@@ -47,6 +47,15 @@ async function readArtifact(dir) {
   try {
     const lines = (await readFile(path, "utf8")).split("\n").filter(Boolean);
     const phases = lines.map((line) => JSON.parse(line));
+    for (const name of ["runner.ndjson", "tests.ndjson"]) {
+      const file = join(dir, name);
+      if (!existsSync(file)) continue;
+      for (const line of (await readFile(file, "utf8"))
+        .split("\n")
+        .filter(Boolean)) {
+        phases.push(JSON.parse(line));
+      }
+    }
     return {
       dir,
       phases,
@@ -104,7 +113,7 @@ function compareTestFiles(left, right, findings) {
       );
       continue;
     }
-    for (const key of ["tests", "pass", "fail"]) {
+    for (const key of ["tests", "pass", "fail", "skipped", "todo"]) {
       if (leftRecord[key] !== rightRecord[key])
         findings.push(
           finding(
@@ -282,15 +291,25 @@ export async function compareParity(leftDir, rightDir) {
     const [name, records] = side;
     for (const phaseId of AUXILIARY_PHASES) {
       const matches = records.filter((record) => record.phaseId === phaseId);
-      if (matches.length !== 1)
+      if (matches.length === 0) {
+        findings.push(
+          finding(
+            0,
+            "auxiliary-unmeasured",
+            `${name}: ${phaseId} was not measured`,
+            { side: name, phaseId },
+          ),
+        );
+      } else if (matches.length > 1) {
         findings.push(
           finding(
             2,
-            "mandatory-record-missing",
+            "auxiliary-record-duplicate",
             `${name}: expected one ${phaseId} record, got ${matches.length}`,
             { side: name, phaseId },
           ),
         );
+      }
     }
   }
 
