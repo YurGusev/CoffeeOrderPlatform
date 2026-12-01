@@ -39,12 +39,12 @@ Job `check` выполняет шаги:
 3. Установка `npm`, `corepack` и `pnpm` с версиями из
    `config/toolchain-versions.json`.
 4. Установка `age` и `age-keygen` версии `1.3.2` из release-архива.
-5. `pnpm exec playwright install --with-deps chromium`.
-6. Создание локального пользователя uid 1000 и запуск проверки от него:
+5. Создание локального пользователя uid 1000 и запуск проверки от него:
    browser-контейнер работает как `1000:1000`, поэтому fixture home создаётся
    тестом от uid 1000 с mode `0700` и каноническим realpath; preflight
    фиксирует фактический uid/gid.
-7. `pnpm install --frozen-lockfile` с записью фазы `install`.
+6. `pnpm install --frozen-lockfile` с записью фазы `install`.
+7. Установка Chromium и его системных зависимостей в общий каталог.
 8. `scripts/ci/preflight-hosted.mjs`.
 9. `scripts/ci/phase-runner.mjs --manifest scripts/ci/required-phases.json`.
 10. `scripts/ci/hash-build-output.mjs`.

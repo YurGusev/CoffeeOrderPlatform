@@ -21,6 +21,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
+      CI: "true"
       CI_TELEMETRY_DIR: ${{ github.workspace }}/.ci-telemetry
       CI_RUNNER_CLASS: github-hosted
       CI_PREFIX: /opt/coffee-ci
@@ -61,11 +62,6 @@ jobs:
             /tmp/age-release/age-keygen /usr/local/bin/
           age --version
           age-keygen --version
-      - name: Install Chromium
-        run: |
-          sudo install -d -m 0755 -o "$(id -u)" -g "$(id -g)" "$PLAYWRIGHT_BROWSERS_PATH"
-          pnpm exec playwright install --with-deps chromium
-          sudo chmod -R a+rX "$PLAYWRIGHT_BROWSERS_PATH"
       - name: Prepare uid 1000
         run: |
           # Browser-контейнер работает как 1000:1000 и получает fixture home
@@ -102,6 +98,7 @@ jobs:
             HOME="$CI_USER_HOME" USER="$CI_USER" LOGNAME="$CI_USER" \
             PATH="$CI_PREFIX/bin:$(dirname "$(command -v node)"):/usr/local/bin:/usr/bin:/bin" \
             COREPACK_HOME="$COREPACK_HOME" \
+            CI="$CI" \
             CI_TELEMETRY_DIR="$CI_TELEMETRY_DIR" \
             CI_RUNNER_CLASS="$CI_RUNNER_CLASS" \
             PLAYWRIGHT_BROWSERS_PATH="$PLAYWRIGHT_BROWSERS_PATH" \
@@ -113,12 +110,21 @@ jobs:
             GITHUB_JOB="$GITHUB_JOB" \
             bash -euo pipefail -c \
             'cd "$GITHUB_WORKSPACE"; exec node scripts/ci/phase.mjs --id install -- pnpm install --frozen-lockfile'
+      - name: Install Chromium
+        run: |
+          sudo install -d -m 0755 "$PLAYWRIGHT_BROWSERS_PATH"
+          sudo env CI="$CI" \
+            PLAYWRIGHT_BROWSERS_PATH="$PLAYWRIGHT_BROWSERS_PATH" \
+            PATH="$(dirname "$(command -v node)"):/usr/local/bin:/usr/bin:/bin" \
+            node node_modules/playwright/cli.js install --with-deps chromium
+          sudo chmod -R a+rX "$PLAYWRIGHT_BROWSERS_PATH"
       - name: Preflight
         run: |
           sudo -u "$CI_USER" -H env \
             HOME="$CI_USER_HOME" USER="$CI_USER" LOGNAME="$CI_USER" \
             PATH="$CI_PREFIX/bin:$(dirname "$(command -v node)"):/usr/local/bin:/usr/bin:/bin" \
             COREPACK_HOME="$COREPACK_HOME" \
+            CI="$CI" \
             CI_TELEMETRY_DIR="$CI_TELEMETRY_DIR" \
             CI_RUNNER_CLASS="$CI_RUNNER_CLASS" \
             PLAYWRIGHT_BROWSERS_PATH="$PLAYWRIGHT_BROWSERS_PATH" \
@@ -136,6 +142,7 @@ jobs:
             HOME="$CI_USER_HOME" USER="$CI_USER" LOGNAME="$CI_USER" \
             PATH="$CI_PREFIX/bin:$(dirname "$(command -v node)"):/usr/local/bin:/usr/bin:/bin" \
             COREPACK_HOME="$COREPACK_HOME" \
+            CI="$CI" \
             CI_TELEMETRY_DIR="$CI_TELEMETRY_DIR" \
             CI_RUNNER_CLASS="$CI_RUNNER_CLASS" \
             PLAYWRIGHT_BROWSERS_PATH="$PLAYWRIGHT_BROWSERS_PATH" \
@@ -154,9 +161,9 @@ jobs:
             HOME="$CI_USER_HOME" USER="$CI_USER" LOGNAME="$CI_USER" \
             PATH="$CI_PREFIX/bin:$(dirname "$(command -v node)"):/usr/local/bin:/usr/bin:/bin" \
             COREPACK_HOME="$COREPACK_HOME" \
+            CI="$CI" \
             CI_TELEMETRY_DIR="$CI_TELEMETRY_DIR" \
             CI_RUNNER_CLASS="$CI_RUNNER_CLASS" \
-            PLAYWRIGHT_BROWSERS_PATH="$PLAYWRIGHT_BROWSERS_PATH" \
             GITHUB_WORKSPACE="$GITHUB_WORKSPACE" \
             bash -euo pipefail -c \
             'cd "$GITHUB_WORKSPACE"; exec node scripts/ci/hash-build-output.mjs --out "$CI_TELEMETRY_DIR/build-hashes.json"'
