@@ -206,6 +206,10 @@ jobs:
           name: ci-telemetry-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/ci-telemetry-input
       - name: Collect telemetry
+        env:
+          # actions: read достаточно для runner-queue proxy; это стандартный
+          # read-only токен запуска, а не repository secret.
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           node scripts/ci/collect-run-telemetry.mjs \
             --run-id "${{ github.run_id }}" \
