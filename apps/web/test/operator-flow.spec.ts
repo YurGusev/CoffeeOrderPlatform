@@ -5080,8 +5080,10 @@ async function realtimeScenarios(
       await page.getByText("версия представления 9", { exact: false }).count(),
       0,
     );
+    // Экран клиентов после смены actor показывает список, поэтому карточку
+    // заказа проверяем по её собственному заголовку состава.
     assert.equal(
-      await page.getByRole("heading", { name: "Иван Петров" }).count(),
+      await page.getByRole("heading", { name: "Состав заказа" }).count(),
       0,
     );
     await page.getByRole("button", { name: "Выйти", exact: true }).click();
