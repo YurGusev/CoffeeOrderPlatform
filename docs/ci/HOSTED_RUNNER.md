@@ -114,9 +114,10 @@ Docker зависит от образа hosted runner. Фактические в
 сравнивает два артефакта для одного candidate SHA:
 
 - `sha` совпадает;
-- упорядоченный список 21 фазы `pnpm check` совпадает; вложенные записи
-  инструментированных `pnpm`-скриптов (`parentPhaseId != null`) относятся к
-  внутренним замерам и в список фаз не входят;
+- упорядоченный список 21 фазы `pnpm check` совпадает с обязательной цепочкой
+  `scripts/ci/required-phases.json`; вложенные записи инструментированных
+  `pnpm`-скриптов (`parentPhaseId != null`) относятся к внутренним замерам и в
+  список фаз не входят;
 - `exitCode` каждой фазы совпадает;
 - присутствуют записи `install`, `runner-queue`, `resource-wait`, `cleanup`;
   разный статус `resource-wait` расхождением не считается;
@@ -131,7 +132,7 @@ Docker зависит от образа hosted runner. Фактические в
 |---|---|
 | `0` | эквивалентно |
 | `1` | расхождение результата |
-| `2` | несопоставимо: разный candidate SHA, отсутствует обязательная запись или артефакт, различаются версии Docker/Compose |
+| `2` | несопоставимо: разный candidate SHA, отсутствует обязательная запись или артефакт, неполная цепочка фаз, различаются версии Docker/Compose |
 
 Код `2` не считается успехом. Если в артефактах нет `preflight.json`
 (например, у прогона `check` на `coffee-local`), сравнение версий окружения
@@ -147,17 +148,37 @@ gh run download <hosted-run-id> \
   -D .ci-telemetry/hosted
 ```
 
-Сводный артефакт `check` на `coffee-local` содержит только `phases.ndjson`.
-`build-hashes.json` находится в несводном артефакте:
+Сводный артефакт `check` на `coffee-local` содержит только `phases.ndjson`:
+`check.yml` по §7 не изменяется и не запускает `hash-build-output.mjs`.
+Поэтому хеши локального прогона собираются на `coffee-local` в том же checkout
+и SHA, где прошёл `check`, пока каталоги `dist` не удалены:
+
+```bash
+# на coffee-local, в checkout того же SHA сразу после успешного check
+node scripts/ci/hash-build-output.mjs --out .ci-telemetry/local-build-hashes.json
+
+# на машине сравнения: скачать сводный локальный артефакт и добавить хеши
+gh run download <local-run-id> \
+  -n ci-telemetry-summary-<local-run-id>-<attempt> \
+  -D .ci-telemetry/local
+cp <путь-с-coffee-local>/.ci-telemetry/local-build-hashes.json \
+  .ci-telemetry/local/build-hashes.json
+node scripts/ci/compare-parity.mjs \
+  --left .ci-telemetry/local --right .ci-telemetry/hosted
+```
+
+Если сравнение выполняется на самом `coffee-local`, команды объединяются в
+одном checkout:
 
 ```bash
 gh run download <local-run-id> \
   -n ci-telemetry-summary-<local-run-id>-<attempt> \
   -D .ci-telemetry/local
-gh run download <local-run-id> \
-  -n ci-telemetry-<local-run-id>-<attempt> \
-  -D .ci-telemetry/local-raw
-cp .ci-telemetry/local-raw/build-hashes.json .ci-telemetry/local/
+node scripts/ci/hash-build-output.mjs \
+  --out .ci-telemetry/local/build-hashes.json
+gh run download <hosted-run-id> \
+  -n ci-telemetry-summary-<hosted-run-id>-<attempt> \
+  -D .ci-telemetry/hosted
 node scripts/ci/compare-parity.mjs \
   --left .ci-telemetry/local --right .ci-telemetry/hosted
 ```

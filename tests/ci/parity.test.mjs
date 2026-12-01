@@ -52,6 +52,15 @@ void test("missing phase fails", async () => {
     report.findings.some((entry) => entry.code === "phase-list"),
     "report names the phase list difference",
   );
+  const identicalIncomplete = await compareParity(
+    fixture("missing-phase"),
+    fixture("missing-phase"),
+  );
+  assert.equal(
+    identicalIncomplete.exitCode,
+    2,
+    "two equally incomplete artifacts are incomparable",
+  );
 });
 
 void test("test count difference fails", async () => {

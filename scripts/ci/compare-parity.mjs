@@ -22,6 +22,11 @@ const AUXILIARY_PHASES = new Set([
 
 const ENVIRONMENT_VERSIONS = ["docker", "compose"];
 
+// scripts.check остаётся authority; манифест Phase Runner повторяет его порядок.
+const REQUIRED_PHASES = JSON.parse(
+  await readFile(new URL("./required-phases.json", import.meta.url), "utf8"),
+).phases.map((phase) => phase.id);
+
 function compareStrings(left, right) {
   return left < right ? -1 : left > right ? 1 : 0;
 }
@@ -297,12 +302,22 @@ export async function compareParity(leftDir, rightDir) {
   );
   const leftIds = leftPhases.map((record) => record.phaseId);
   const rightIds = rightPhases.map((record) => record.phaseId);
+  const expectedIds = REQUIRED_PHASES.join("\u0000");
   if (leftIds.join("\u0000") !== rightIds.join("\u0000")) {
     findings.push(
       finding(1, "phase-list", "ordered phase list differs", {
         left: leftIds,
         right: rightIds,
       }),
+    );
+  } else if (leftIds.join("\u0000") !== expectedIds) {
+    findings.push(
+      finding(
+        2,
+        "phase-chain-incomplete",
+        "both artifacts differ from the required scripts.check phase chain",
+        { expected: REQUIRED_PHASES, actual: leftIds },
+      ),
     );
   } else {
     for (const [index, phaseId] of leftIds.entries()) {
