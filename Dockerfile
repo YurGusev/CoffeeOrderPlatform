@@ -108,6 +108,8 @@ COPY config/node26-compatibility-matrix.json \
   config/node26-compatibility-matrix.schema.json \
   config/toolchain-versions.json ./config/
 COPY scripts/check-node26-compatibility.mjs ./scripts/check-node26-compatibility.mjs
+# Проверка типов делегирует в scripts/ci/phase.mjs.
+COPY scripts/ci ./scripts/ci
 
 RUN node scripts/check-node26-compatibility.mjs \
   && pnpm exec tsc -b packages/platform-runtime/tsconfig.json --pretty false \

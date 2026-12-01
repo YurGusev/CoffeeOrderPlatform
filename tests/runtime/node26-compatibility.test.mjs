@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import {
+  access,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -163,6 +170,25 @@ void [result, request, numeric, invalid, missing];
     { cwd: root, encoding: "utf8" },
   );
   assert.equal(compile.status, 0, compile.stdout || compile.stderr);
+});
+
+void test("Dockerfile ships the CI phase runner that pnpm typecheck requires", async () => {
+  const root = fileURLToPath(new URL("../../", import.meta.url));
+  const dockerfile = await readFile(join(root, "Dockerfile"), "utf8");
+  const manifest = JSON.parse(
+    await readFile(join(root, "package.json"), "utf8"),
+  );
+  const runner = /scripts\/(ci\/[\w./-]+\.mjs)/u.exec(
+    manifest.scripts.typecheck,
+  );
+  assert.ok(runner, "typecheck must delegate to a runner under scripts/ci");
+  await access(join(root, "scripts", runner[1]));
+  assert.match(dockerfile, /COPY scripts\/ci \.\/scripts\/ci/u);
+  assert.ok(
+    dockerfile.indexOf("COPY scripts/ci ./scripts/ci") <
+      dockerfile.indexOf("pnpm typecheck"),
+    "the CI phase runner must be present before typecheck runs",
+  );
 });
 
 void test("host compatibility gate defers only the Docker-built native addon", () => {
