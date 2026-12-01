@@ -1262,7 +1262,9 @@ export function registerPublicRoutes(
             "Request validation failed",
           ),
         );
-      const query = decodedQuery.query;
+      // Отсутствующий query форвардится в customer-service пустой строкой:
+      // там он означает режим «список всех активных клиентов».
+      const query = decodedQuery.query ?? "";
       const limit = decodedQuery.limit ?? 20;
       const cursor = decodedQuery.cursor;
       try {
@@ -1937,7 +1939,7 @@ export function createHttpCustomerClient(
       ),
     search: (query, limit, cursor, requestContext) => {
       const params = new URLSearchParams({
-        query,
+        ...(query.length === 0 ? {} : { query }),
         limit: String(limit),
         ...(cursor === undefined ? {} : { cursor }),
       });

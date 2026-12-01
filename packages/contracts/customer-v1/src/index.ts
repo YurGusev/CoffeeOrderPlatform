@@ -77,7 +77,6 @@ export const customerContractSchemas: CustomerRuntimeSchemas = Object.freeze({
   problem: clientV1Schemas.ProblemDetails,
   searchQuery: {
     type: "object",
-    required: ["query"],
     additionalProperties: false,
     properties: {
       query: clientV1ParameterSchemas.CustomerQuery,
@@ -135,13 +134,13 @@ export function isCustomerSearchResponse(
 
 export function isCustomerSearchQuery(
   value: unknown,
-): value is Readonly<{ query: string; limit?: number; cursor?: string }> {
+): value is Readonly<{ query?: string; limit?: number; cursor?: string }> {
   return validateSearchQuery(value) as boolean;
 }
 
 export function decodeCustomerSearchQuery(
   value: unknown,
-): Readonly<{ query: string; limit?: number; cursor?: string }> | undefined {
+): Readonly<{ query?: string; limit?: number; cursor?: string }> | undefined {
   if (value === null || typeof value !== "object" || Array.isArray(value))
     return undefined;
   const raw = value as Record<string, unknown>;
@@ -149,7 +148,8 @@ export function decodeCustomerSearchQuery(
     Object.keys(raw).some((key) => !["query", "limit", "cursor"].includes(key))
   )
     return undefined;
-  if (typeof raw["query"] !== "string") return undefined;
+  if (raw["query"] !== undefined && typeof raw["query"] !== "string")
+    return undefined;
   const limitValue = raw["limit"];
   const limit =
     limitValue === undefined
@@ -162,7 +162,7 @@ export function decodeCustomerSearchQuery(
   if (raw["cursor"] !== undefined && typeof raw["cursor"] !== "string")
     return undefined;
   const decoded = {
-    query: raw["query"],
+    ...(raw["query"] === undefined ? {} : { query: raw["query"] }),
     ...(limit === undefined ? {} : { limit }),
     ...(raw["cursor"] === undefined ? {} : { cursor: raw["cursor"] }),
   };

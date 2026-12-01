@@ -83,7 +83,7 @@ export type CustomerOrderInput = Readonly<{
   state: CustomerStatus;
 }>;
 
-export type CustomerSearchMode = "phone" | "email" | "name";
+export type CustomerSearchMode = "phone" | "email" | "name" | "list";
 export type CustomerSearch = Readonly<{
   mode: CustomerSearchMode;
   value: string;
@@ -209,6 +209,9 @@ export function normalizeCustomerCreate(
 
 export function normalizeSearchQuery(value: string): CustomerSearch {
   const query = normalizedWhitespace(value);
+  // Пустой запрос означает список всех активных клиентов; queryHash остаётся
+  // стабильным (sha256 от пустой строки), чтобы курсор list-режима валидировался.
+  if (query.length === 0) return search("list", "");
   if (query.length < 2 || query.length > 200)
     invalid("query length must be between 2 and 200");
   const phone = parsePhoneNumberFromString(query, "RU");

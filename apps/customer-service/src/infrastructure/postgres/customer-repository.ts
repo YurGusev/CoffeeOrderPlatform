@@ -162,6 +162,7 @@ export class CustomerRepository {
     SearchRow,
     readonly SqlScalar[]
   >;
+  private readonly listActive: OwnerStatement<SearchRow, readonly SqlScalar[]>;
   private readonly readOrderInput: OwnerStatement<
     OrderInputRow,
     readonly SqlScalar[]
@@ -243,6 +244,16 @@ export class CustomerRepository {
         AND ($2::varchar IS NULL OR (display_name_search, customer_ref) > ($2::varchar, $3::varchar))
       ORDER BY display_name_search ASC, customer_ref ASC
       LIMIT $4`,
+    );
+    this.listActive = defineStatement(
+      database,
+      `
+      SELECT customer_ref, version::text, display_name, display_name_search, phone_e164, email_normalized
+      FROM customer.customers
+      WHERE status = 'Active'
+        AND ($1::varchar IS NULL OR (display_name_search, customer_ref) > ($1::varchar, $2::varchar))
+      ORDER BY display_name_search ASC, customer_ref ASC
+      LIMIT $3`,
     );
     this.readOrderInput = defineStatement(
       database,
@@ -360,26 +371,28 @@ export class CustomerRepository {
     const name = cursor?.name ?? null;
     const customerRef = cursor?.customerRef ?? null;
     const result =
-      mode === "name"
-        ? await this.searchByName(transaction, [
-            value,
-            name,
-            customerRef,
-            limit,
-          ])
-        : mode === "phone"
-          ? await this.searchByPhone(transaction, [
+      mode === "list"
+        ? await this.listActive(transaction, [name, customerRef, limit])
+        : mode === "name"
+          ? await this.searchByName(transaction, [
               value,
               name,
               customerRef,
               limit,
             ])
-          : await this.searchByEmail(transaction, [
-              value,
-              name,
-              customerRef,
-              limit,
-            ]);
+          : mode === "phone"
+            ? await this.searchByPhone(transaction, [
+                value,
+                name,
+                customerRef,
+                limit,
+              ])
+            : await this.searchByEmail(transaction, [
+                value,
+                name,
+                customerRef,
+                limit,
+              ]);
     return result.rows.map(searchRow);
   }
 

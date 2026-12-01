@@ -3420,13 +3420,46 @@ async function serverValidationIsAssociated(
 
 async function routeSemantics(context: BrowserContext): Promise<void> {
   const page = await context.newPage();
-  const telemetry = await installCommonMocks(page, { catalogNextCursor: true });
+  const telemetry = await installCommonMocks(page, {
+    catalogNextCursor: true,
+    customerNextCursor: true,
+  });
   const requests: Array<{ method: string; url: URL }> = [];
   page.on("request", (request) =>
     requests.push({ method: request.method(), url: new URL(request.url()) }),
   );
+  const listResponse = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return (
+      url.pathname === "/api/client-v1/customers" &&
+      !url.searchParams.has("query") &&
+      response.status() === 200
+    );
+  });
   await page.goto(`${origin}/app/customers`, { waitUntil: "networkidle" });
-  await page.getByRole("heading", { name: "Начните поиск клиента" }).waitFor();
+  await listResponse;
+  await page.getByRole("heading", { name: "Иван Петров" }).waitFor();
+
+  // Односимвольный q не запускает поиск: показывается общий список, поэтому
+  // его пагинация должна использовать cursor list-режима.
+  await page.goto(`${origin}/app/customers?q=я`, { waitUntil: "networkidle" });
+  await page.getByRole("heading", { name: "Иван Петров" }).waitFor();
+  await page.getByRole("button", { name: "Следующая страница" }).click();
+  await expect(page).toHaveURL(
+    (url) =>
+      url.searchParams.get("q") === "я" &&
+      url.searchParams.get("cursor") === "customer-next-page",
+  );
+  await expect
+    .poll(() =>
+      requests.some(
+        (request) =>
+          request.url.pathname === "/api/client-v1/customers" &&
+          !request.url.searchParams.has("query") &&
+          request.url.searchParams.get("cursor") === "customer-next-page",
+      ),
+    )
+    .toBe(true);
 
   await page.goto(`${origin}/app/customers?q=%20иван%20`, {
     waitUntil: "networkidle",
@@ -5071,8 +5104,10 @@ async function realtimeScenarios(
       await page.getByText("версия представления 9", { exact: false }).count(),
       0,
     );
+    // Экран клиентов после смены actor показывает список, поэтому карточку
+    // заказа проверяем по её собственному заголовку состава.
     assert.equal(
-      await page.getByRole("heading", { name: "Иван Петров" }).count(),
+      await page.getByRole("heading", { name: "Состав заказа" }).count(),
       0,
     );
     await page.getByRole("button", { name: "Выйти", exact: true }).click();

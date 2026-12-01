@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import test from "node:test";
 import {
   escapeLikePrefix,
@@ -67,6 +67,15 @@ void test("Customer search selects contact modes and rejects malformed query bou
   assert.equal(name.mode, "name");
   assert.equal(name.value, "café bar");
   assert.equal(escapeLikePrefix(String.raw`a\_%`), String.raw`a\\\_\%`);
+
+  const list = normalizeSearchQuery("");
+  assert.equal(list.mode, "list");
+  assert.equal(list.value, "");
+  assert.equal(
+    list.queryHash,
+    createHash("sha256").update("", "utf8").digest("hex"),
+  );
+  assert.deepEqual(normalizeSearchQuery(" \t\u2003 "), list);
 
   for (const invalid of ["x", "q".repeat(201), "@invalid"]) {
     assert.throws(() => normalizeSearchQuery(invalid), {

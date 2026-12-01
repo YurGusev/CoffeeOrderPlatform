@@ -32,7 +32,9 @@ export function CustomersPage(): ReactElement {
   const phoneRef = useRef<HTMLInputElement>(null);
   const emailRef = useRef<HTMLInputElement>(null);
   const newCustomerButtonRef = useRef<HTMLButtonElement>(null);
-  const customers = useCustomerSearch(session.actorRef, query, cursor);
+  // Без запроса (или при неполных 2 символах) показываем список всех клиентов.
+  const searchQuery = query.length >= 2 ? query : "";
+  const customers = useCustomerSearch(session.actorRef, searchQuery, cursor);
   const createCustomer = useCreateCustomer(session.actorRef);
   const items = customers.data?.items ?? [];
   const customerAccessDenied =
@@ -158,15 +160,7 @@ export function CustomersPage(): ReactElement {
             Введите не менее двух символов.
           </Alert>
         ) : null}
-        {query.length === 0 ? (
-          <Empty
-            description="Введите имя, телефон или email — поиск начнётся через 300 мс после ввода."
-            title="Начните поиск клиента"
-          />
-        ) : null}
-        {customers.isPending && query.length >= 2 ? (
-          <Loading label="Ищем клиентов" />
-        ) : null}
+        {customers.isPending ? <Loading label="Ищем клиентов" /> : null}
         {customers.isError ? (
           <ProblemAlert
             error={customers.error}
@@ -177,8 +171,12 @@ export function CustomersPage(): ReactElement {
         ) : null}
         {customers.isSuccess && items.length === 0 ? (
           <Empty
-            description="Измените запрос или создайте клиента."
-            title="Клиенты не найдены"
+            description={
+              searchQuery
+                ? "Измените запрос или создайте клиента."
+                : "Создайте клиента, чтобы оформить первый заказ."
+            }
+            title={searchQuery ? "Клиенты не найдены" : "Клиентов пока нет"}
           />
         ) : null}
         <div className="result-list">
@@ -210,9 +208,11 @@ export function CustomersPage(): ReactElement {
         </div>
         {!customerAccessDenied && customers.data?.nextCursor ? (
           <Button
-            onPress={() =>
-              setParams({ q: query, cursor: customers.data.nextCursor ?? "" })
-            }
+            onPress={() => {
+              const next = new URLSearchParams(params);
+              next.set("cursor", customers.data?.nextCursor ?? "");
+              setParams(next);
+            }}
             variant="quiet"
           >
             Следующая страница

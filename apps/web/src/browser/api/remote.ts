@@ -104,7 +104,8 @@ export function useCustomerSearch(
     ...(cursor ? { cursor } : {}),
   });
   return useQuery({
-    enabled: q.trim().length >= 2,
+    // Пустой запрос — это list-режим: первая страница клиентов без фильтра.
+    enabled: q.trim().length === 0 || q.trim().length >= 2,
     queryFn: async ({ signal }) => {
       const session = captureApplicationSession(actorRef);
       try {
