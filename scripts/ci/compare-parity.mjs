@@ -54,7 +54,11 @@ async function readArtifact(dir) {
 }
 
 function phaseRecords(artifact) {
-  return artifact.phases.filter((record) => record?.recordType === "phase");
+  // Вложенные записи инструментированных pnpm-скриптов имеют parentPhaseId и
+  // не входят в 21 фазу scripts.check.
+  return artifact.phases.filter(
+    (record) => record?.recordType === "phase" && record.parentPhaseId === null,
+  );
 }
 
 function candidateShas(records) {
