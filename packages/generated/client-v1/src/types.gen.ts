@@ -537,6 +537,9 @@ export type ReplayOnly = true;
  */
 export type IfMatchVersion = IdentifiersV1SchemaVersion;
 
+/**
+ * Необязательный фильтр по имени, телефону или email; при передаче — от 2 до 200 символов после нормализации. Без параметра возвращается список активных клиентов.
+ */
 export type CustomerQuery = string;
 
 /**
@@ -570,8 +573,11 @@ export type SearchCustomersData = {
     traceparent?: MoneyVersionTimeV1SchemaTraceparent;
   };
   path?: never;
-  query: {
-    query: string;
+  query?: {
+    /**
+     * Необязательный фильтр по имени, телефону или email; при передаче — от 2 до 200 символов после нормализации. Без параметра возвращается список активных клиентов.
+     */
+    query?: string;
     limit?: number;
     cursor?: string;
   };

@@ -76,7 +76,10 @@ Node runtime или provider code. Package-owned inline SVG icons огранич
 
 - URL state: `q` и optional opaque `cursor`;
 - форма поиска: label «Поиск клиента», submit, query 2..200;
-- initial state не вызывает API до 2 символов и показывает инструкцию;
+- при открытии без `q` экран запрашивает первую страницу активных клиентов и
+  сразу показывает список; поисковый запрос выполняется от 2 символов;
+- пустые ответы различаются: «Клиентов пока нет» для list-режима и
+  «Клиенты не найдены» для поиска;
 - result row показывает только server response и кнопку «Выбрать»;
 - «Выбрать» ведёт на `/app/orders/new?customerRef=<ref>`;
 - создание открывает dialog с точными Customer fields; успешный POST закрывает

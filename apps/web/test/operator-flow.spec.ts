@@ -3425,8 +3425,17 @@ async function routeSemantics(context: BrowserContext): Promise<void> {
   page.on("request", (request) =>
     requests.push({ method: request.method(), url: new URL(request.url()) }),
   );
+  const listResponse = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return (
+      url.pathname === "/api/client-v1/customers" &&
+      !url.searchParams.has("query") &&
+      response.status() === 200
+    );
+  });
   await page.goto(`${origin}/app/customers`, { waitUntil: "networkidle" });
-  await page.getByRole("heading", { name: "Начните поиск клиента" }).waitFor();
+  await listResponse;
+  await page.getByRole("heading", { name: "Иван Петров" }).waitFor();
 
   await page.goto(`${origin}/app/customers?q=%20иван%20`, {
     waitUntil: "networkidle",

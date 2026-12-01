@@ -706,7 +706,9 @@ export function registerCustomerRoutes(
             "Request validation failed",
           ),
         );
-      const query = decodedQuery.query;
+      // Отсутствующий query означает list-режим: домен трактует пустую строку
+      // как список всех активных клиентов.
+      const query = decodedQuery.query ?? "";
       const limit = decodedQuery.limit ?? 20;
       const cursor = decodedQuery.cursor;
       const context = withActor(runtimeContext(request, 1_000), claims.sub);

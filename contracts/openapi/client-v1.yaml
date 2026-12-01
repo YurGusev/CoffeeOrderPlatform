@@ -158,7 +158,7 @@ paths:
     get:
       tags: [customers]
       operationId: searchCustomers
-      summary: Search active customers
+      summary: Search or list active customers
       x-permission: customer:read
       x-owner: customer-service
       x-audience: api-public
@@ -936,7 +936,8 @@ components:
     CustomerQuery:
       name: query
       in: query
-      required: true
+      required: false
+      description: Необязательный фильтр по имени, телефону или email; при передаче — от 2 до 200 символов после нормализации. Без параметра возвращается список активных клиентов.
       schema:
         type: string
         minLength: 2

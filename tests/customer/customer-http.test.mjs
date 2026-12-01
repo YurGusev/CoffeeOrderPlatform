@@ -745,6 +745,132 @@ void test("Customer search decodes limits and paginates a Unicode cursor through
   assert.equal(secondBody.nextCursor, null);
 });
 
+void test("Customer list mode pages all active customers without a query parameter", async (t) => {
+  const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+  const signer = createEd25519CustomerCursorSigner(privateKey, publicKey);
+  const secondRef = "cus_01ARZ3NDEKTSV4RRFFQ69G5FAW";
+  const rows = [
+    {
+      customerRef,
+      version: "1",
+      displayName: "Алиса",
+      name: "алиса",
+      phoneE164: "+79991234567",
+      emailNormalized: null,
+    },
+    {
+      customerRef: secondRef,
+      version: "1",
+      displayName: "Борис",
+      name: "борис",
+      phoneE164: null,
+      emailNormalized: "b@example.test",
+    },
+  ];
+  const searches = [];
+  const store = {
+    search: async (search, cursor, limit) => {
+      searches.push({ mode: search.mode, value: search.value, cursor });
+      const found =
+        cursor === null
+          ? 0
+          : rows.findIndex(
+              (row) =>
+                row.name > cursor.name ||
+                (row.name === cursor.name &&
+                  row.customerRef > cursor.customerRef),
+            );
+      const start = found === -1 ? rows.length : found;
+      return rows.slice(start, start + limit);
+    },
+  };
+  const app = await runtime(t, (value) =>
+    registerCustomerRoutes(value, {
+      verifyTransport: () => true,
+      verifyPublicDelegation: (_token, operationId) => claims(operationId),
+      verifyInternalDelegation: () => ({
+        ...claims("getCustomerOrderInput"),
+        iss: "api-internal",
+        aud: "customer-service",
+        originalCaller: "orders-service",
+      }),
+      owner: {
+        ...customerAdapters({ create: 0, replay: 0 }).owner,
+        search: async ({ query, limit, cursor: nextCursor }) => ({
+          status: 200,
+          body: await searchCustomers(
+            store,
+            {
+              query,
+              limit,
+              ...(nextCursor === undefined ? {} : { cursor: nextCursor }),
+            },
+            signer,
+          ),
+        }),
+      },
+    }),
+  );
+
+  const first = await app.inject({
+    method: "GET",
+    url: "/api/client-v1/customers?limit=1",
+    headers: { "x-actor-context": "signed-test" },
+  });
+  assert.equal(first.statusCode, 200);
+  const firstBody = first.json();
+  assert.deepEqual(
+    firstBody.items.map((item) => item.displayName),
+    ["Алиса"],
+  );
+  assert.deepEqual(searches[0], {
+    mode: "list",
+    value: "",
+    cursor: null,
+  });
+  const listSearch = normalizeSearchQuery("");
+  const decoded = decodeCustomerCursor(
+    firstBody.nextCursor,
+    listSearch,
+    signer,
+  );
+  assert.equal(decoded.queryHash, listSearch.queryHash);
+  assert.equal(decoded.name, "алиса");
+  assert.equal(decoded.customerRef, customerRef);
+
+  const second = await app.inject({
+    method: "GET",
+    url: `/api/client-v1/customers?limit=1&cursor=${encodeURIComponent(firstBody.nextCursor)}`,
+    headers: { "x-actor-context": "signed-test" },
+  });
+  assert.equal(second.statusCode, 200);
+  const secondBody = second.json();
+  assert.deepEqual(
+    secondBody.items.map((item) => item.displayName),
+    ["Борис"],
+  );
+  assert.equal(secondBody.nextCursor, null);
+
+  const foreignCursor = encodeCustomerCursor(
+    {
+      v: 1,
+      queryHash: normalizeSearchQuery("тест").queryHash,
+      name: "алиса",
+      customerRef,
+    },
+    signer,
+  );
+  assertProblem(
+    await app.inject({
+      method: "GET",
+      url: `/api/client-v1/customers?limit=1&cursor=${encodeURIComponent(foreignCursor)}`,
+      headers: { "x-actor-context": "signed-test" },
+    }),
+    400,
+    "INVALID_CURSOR",
+  );
+});
+
 void test("Customer and api-public decode default/explicit limits and reject duplicate or out-of-range values", async (t) => {
   const customerLimits = [];
   const customerApp = await runtime(t, (value) =>
@@ -860,9 +986,20 @@ void test("Customer and api-public decode default/explicit limits and reject dup
     ).statusCode,
     200,
   );
+  assert.equal(
+    (
+      await publicApp.inject({
+        method: "GET",
+        url: "/api/client-v1/customers",
+        headers: { "x-actor-context": "signed-edge-context" },
+      })
+    ).statusCode,
+    200,
+  );
   assert.deepEqual(forwarded, [
     "/api/client-v1/customers?query=test&limit=20",
     "/api/client-v1/customers?query=test&limit=20",
+    "/api/client-v1/customers?limit=20",
   ]);
   assertProblem(
     await publicApp.inject({

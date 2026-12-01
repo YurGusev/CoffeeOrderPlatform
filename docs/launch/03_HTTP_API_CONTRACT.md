@@ -22,6 +22,11 @@ GET  /api/client-v1/orders/{orderRef}
 GET  /events
 ```
 
+`query` в `GET /api/client-v1/customers` необязателен: без него возвращается первая
+страница активных клиентов в порядке `display_name_search`, с тем же подписанным
+cursor и `limit` по умолчанию 20. Переданный `query` по-прежнему ограничен
+2..200 символами и ищет по имени, телефону и email.
+
 Поиск Catalog маршрутизируется через `api-public` в `catalog-service`: API-root
 проверяет actor/delegation и контракт, а owner читает только active projection
 под `coffee_catalog_api_ro`. Неверный подписанный cursor возвращает
