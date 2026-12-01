@@ -36,13 +36,19 @@ Job `check` выполняет шаги:
 
 1. `actions/checkout@v4`, `fetch-depth: 0`, `persist-credentials: false`.
 2. `actions/setup-node@v4` с `node-version-file: .node-version`.
-3. Установка `npm@11.19.0`, `corepack@0.35.0` и `pnpm@11.24.0`.
-4. `pnpm install --frozen-lockfile` с записью фазы `install`.
+3. Установка `npm`, `corepack` и `pnpm` с версиями из
+   `config/toolchain-versions.json`.
+4. Установка `age` и `age-keygen` версии `1.3.2` из release-архива.
 5. `pnpm exec playwright install --with-deps chromium`.
-6. `scripts/ci/preflight-hosted.mjs`.
-7. `scripts/ci/phase-runner.mjs --manifest scripts/ci/required-phases.json`.
-8. `scripts/ci/hash-build-output.mjs`.
-9. Публикация артефакта телеметрии `if: always()`.
+6. Создание локального пользователя uid 1000 и запуск проверки от него:
+   browser-контейнер работает как `1000:1000`, поэтому fixture home создаётся
+   тестом от uid 1000 с mode `0700` и каноническим realpath; preflight
+   фиксирует фактический uid/gid.
+7. `pnpm install --frozen-lockfile` с записью фазы `install`.
+8. `scripts/ci/preflight-hosted.mjs`.
+9. `scripts/ci/phase-runner.mjs --manifest scripts/ci/required-phases.json`.
+10. `scripts/ci/hash-build-output.mjs`.
+11. Публикация артефакта телеметрии `if: always()`.
 
 Job `telemetry` (`needs: check`, `if: always()`,
 `continue-on-error: true`) собирает `runner-queue` через
@@ -61,6 +67,7 @@ Job `telemetry` (`needs: check`, `if: always()`,
 | TypeScript (`tsc`) | `config/toolchain-versions.json` | `7.0.2` |
 | oxlint | `config/toolchain-versions.json` | `1.80.0` |
 | Playwright / Chromium | `config/toolchain-versions.json` | `1.62.1` |
+| age / age-keygen | `config/toolchain-versions.json` | `1.3.2` |
 
 `preflight-hosted.mjs` сверяет запущенные `node`, `npm`, `pnpm`, `corepack`,
 `tsc` и `oxlint` с этим BOM. Версии Docker и Docker Compose не сравниваются с
@@ -81,14 +88,17 @@ Docker зависит от образа hosted runner. Фактические в
 | версия `corepack` не равна BOM | `COREPACK_VERSION_MISMATCH` |
 | версия `tsc` не равна BOM | `TSC_VERSION_MISMATCH` |
 | версия `oxlint` не равна BOM | `OXLINT_VERSION_MISMATCH` |
+| версия `age` не равна BOM | `AGE_VERSION_MISMATCH` |
+| версия `age-keygen` не равна BOM | `AGE_KEYGEN_VERSION_MISMATCH` |
+| эффективный uid не равен 1000 (требование browser-контейнера) | `HOSTED_UID_MISMATCH` |
 | свободно менее 6 ГиБ на разделе рабочей директории | `HOSTED_DISK_INSUFFICIENT` |
 | `docker info` завершился с ненулевым кодом | `DOCKER_UNAVAILABLE` |
 | `docker compose version` завершился с ненулевым кодом | `COMPOSE_UNAVAILABLE` |
 | `chromium.executablePath()` указывает на отсутствующий файл | `CHROMIUM_MISSING` |
 | `docker pull` образа из `postgresFixtureImage` завершился с ненулевым кодом | `IMAGE_PULL_FAILED` |
 
-При успехе печатается `PREFLIGHT:OK`. Фактические версии, свободное место,
-путь к Chromium и результат загрузки образа записываются в
+При успехе печатается `PREFLIGHT:OK`. Фактические версии, uid/gid, свободное
+место, путь к Chromium и результат загрузки образа записываются в
 `.ci-telemetry/preflight.json`. Preflight также пишет запись `resource-wait`
 со `status: "not-performed"` и причиной `no-shared-resource`: на hosted runner
 общий `flock` `coffee-local` не используется.
@@ -202,7 +212,14 @@ node scripts/ci/compare-parity.mjs \
 (Issue 04), не меняя `check.yml` и owner-only ограничения. Обратный порядок
 запрещён: сначала не должно возникнуть окна без обязательной проверки.
 
-## 8. Ограничения
+## 8. Идемпотентность Docker-инфраструктуры
+
+`tools/docker-build.mjs` проверяет сеть BuildKit и builder после возможной
+гонки: параллельный тест может создать их между `inspect` и `create`. Повторный
+`inspect` подтверждает результат, а MTU сети и политика builder проверяются
+независимо от того, кто создал объект.
+
+## 9. Ограничения
 
 - Платные Larger runners не подключаются: `runs-on` содержит только
   `ubuntu-24.04`.
@@ -212,7 +229,7 @@ node scripts/ci/compare-parity.mjs \
 - Ограничения исходящего трафика hosted VM не заявляются: проверяются только
   закреплённые тестовые образы и пакеты из lockfile.
 
-## 9. Откат
+## 10. Откат
 
 До переключения обязательного CI откат — `git revert <merge-sha>` в ветке от
 `origin/develop`: удаляются только новые файлы `check-hosted.yml`,

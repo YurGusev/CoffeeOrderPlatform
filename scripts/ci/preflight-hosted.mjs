@@ -26,6 +26,9 @@ export const PREFLIGHT_CODES = Object.freeze([
   "COREPACK_VERSION_MISMATCH",
   "TSC_VERSION_MISMATCH",
   "OXLINT_VERSION_MISMATCH",
+  "AGE_VERSION_MISMATCH",
+  "AGE_KEYGEN_VERSION_MISMATCH",
+  "HOSTED_UID_MISMATCH",
   "HOSTED_DISK_INSUFFICIENT",
   "DOCKER_UNAVAILABLE",
   "COMPOSE_UNAVAILABLE",
@@ -40,12 +43,16 @@ export const VERSION_CHECKS = Object.freeze([
   ["corepack", "COREPACK_VERSION_MISMATCH"],
   ["tsc", "TSC_VERSION_MISMATCH"],
   ["oxlint", "OXLINT_VERSION_MISMATCH"],
+  ["age", "AGE_VERSION_MISMATCH"],
+  ["age-keygen", "AGE_KEYGEN_VERSION_MISMATCH"],
 ]);
 
 const VERSION_PATTERN = /\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?/u;
 
 function expectedVersion(bom, key) {
-  return key === "tsc" ? bom.typescript : bom[key];
+  if (key === "tsc") return bom.typescript;
+  if (key === "age-keygen") return bom.age;
+  return bom[key];
 }
 
 /**
@@ -61,6 +68,11 @@ export function evaluatePreflight({ observed, bom }) {
         detail: `${key}: expected ${expected}, got ${observed.versions[key]}`,
       };
   }
+  if (observed.identity.uid !== 1000)
+    return {
+      code: "HOSTED_UID_MISMATCH",
+      detail: `browser fixture requires uid 1000, got ${observed.identity.uid}`,
+    };
   if (observed.disk.freeBytes < MINIMUM_FREE_BYTES)
     return {
       code: "HOSTED_DISK_INSUFFICIENT",
@@ -132,12 +144,15 @@ export function collectObserved({ root, bom, run = spawnSync }) {
       corepack: readVersion("corepack", ["--version"], run),
       tsc: readVersion("pnpm", ["exec", "tsc", "--version"], run),
       oxlint: readVersion("pnpm", ["exec", "oxlint", "--version"], run),
+      age: readVersion("age", ["--version"], run),
+      "age-keygen": readVersion("age-keygen", ["--version"], run),
       docker: dockerVersion,
       compose:
         composeVersion.status === 0
           ? lastVersion(composeVersion.stdout ?? "")
           : "unavailable",
     },
+    identity: { uid: process.getuid(), gid: process.getgid() },
     disk: readDisk(root),
     docker: { exitCode: dockerInfo.status ?? 1, version: dockerVersion },
     compose: {
@@ -172,6 +187,7 @@ function preflightReport({ observed, bom, outcome, checkedAt }) {
     detail: outcome.detail,
     checkedAt,
     versions: observed.versions,
+    identity: observed.identity,
     disk: observed.disk,
     docker: observed.docker,
     compose: observed.compose,
@@ -184,6 +200,9 @@ function preflightReport({ observed, bom, outcome, checkedAt }) {
       corepack: bom.corepack,
       tsc: bom.typescript,
       oxlint: bom.oxlint,
+      age: bom.age,
+      ageKeygen: bom.age,
+      uid: 1000,
       minimumFreeBytes: MINIMUM_FREE_BYTES,
     },
   };

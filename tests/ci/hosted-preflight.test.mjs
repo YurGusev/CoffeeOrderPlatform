@@ -44,6 +44,21 @@ void test("chromium must exist", async () => {
   assert.equal((await outcome("chromium-missing")).code, "CHROMIUM_MISSING");
 });
 
+void test("age must match bom", async () => {
+  assert.equal((await outcome("age-mismatch")).code, "AGE_VERSION_MISMATCH");
+});
+
+void test("age-keygen must match bom", async () => {
+  assert.equal(
+    (await outcome("age-keygen-mismatch")).code,
+    "AGE_KEYGEN_VERSION_MISMATCH",
+  );
+});
+
+void test("hosted runner must use the browser fixture uid", async () => {
+  assert.equal((await outcome("uid-mismatch")).code, "HOSTED_UID_MISMATCH");
+});
+
 void test("pinned image must pull", async () => {
   assert.equal((await outcome("image-pull-failed")).code, "IMAGE_PULL_FAILED");
 });
