@@ -1545,7 +1545,7 @@ export async function recoverLocalIdentity({
 } = {}) {
   const bootstrap = await import("./config-bootstrap/index.mjs");
   const { loadPlatformConfig } = await import("../scripts/config-lib.mjs");
-  const status = await inspectLocalRuntime({ root });
+  const status = await inspectLocalRuntime({ root, env });
   if (status.some((entry) => !isLocalRuntimeReady(entry)))
     throw new Error("RECOVERY_REQUIRED: runtime is not healthy");
   const keycloak = status.find((entry) => entry.service === "keycloak");
@@ -1721,7 +1721,7 @@ export async function recoverLocalIdentity({
     ],
     { cwd: root, env: composeEnv, stdio: "inherit", timeout: 300_000 },
   );
-  const after = await inspectLocalRuntime({ root });
+  const after = await inspectLocalRuntime({ root, env });
   const next = after.find((entry) => entry.service === "keycloak");
   const nextRows = JSON.parse(docker(["inspect", next.containerId]));
   if (
@@ -1753,6 +1753,7 @@ export async function recoverLocalIdentity({
 /** Report only resources owned by this exact release directory. */
 export async function inspectLocalRuntime({
   root = ROOT,
+  env = process.env,
   run = (args) =>
     execFileSync("docker", args, {
       encoding: "utf8",
@@ -1771,7 +1772,8 @@ export async function inspectLocalRuntime({
       { encoding: "utf8", timeout: TELEMETRY_UNIT_QUERY_TIMEOUT_MS },
     ).trim(),
   inspectTelemetry,
-  includeObservability = true,
+  includeObservability = !env.COFFEE_LOCAL_IMAGES_FILE ||
+    Boolean(env.COFFEE_LAUNCH_CONTEXT_FILE),
 } = {}) {
   const catalog = JSON.parse(
     await readFile(join(root, "config/service-catalog.json"), "utf8"),

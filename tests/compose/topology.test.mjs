@@ -1494,6 +1494,17 @@ void test("local runtime status admits only one container owned by its release",
     },
   );
   assert.equal(status.filter((entry) => entry.status === "missing").length, 22);
+  const manualStatus = await inspectLocalRuntime({
+    root: REPO_ROOT,
+    run,
+    env: { COFFEE_LOCAL_IMAGES_FILE: "/local/images.json" },
+    telemetryRoot: () => assert.fail("manual mode must not query telemetry"),
+  });
+  assert.deepEqual(manualStatus[0], status[0]);
+  assert.equal(
+    manualStatus.find((entry) => entry.service === "kafka").status,
+    "missing",
+  );
   const telemetryId = "c".repeat(64);
   const sinkId = "d".repeat(64);
   const telemetryStatus = await inspectLocalRuntime({
