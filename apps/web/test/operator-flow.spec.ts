@@ -3471,6 +3471,9 @@ async function ordersCatalogFiltersAndCardReturn(
   context: BrowserContext,
 ): Promise<void> {
   const page = await context.newPage();
+  await page.addInitScript(() => {
+    Reflect.deleteProperty(globalThis, "Temporal");
+  });
   await installCommonMocks(page, { orderListNextCursor: true });
   const requests: URL[] = [];
   page.on("request", (request) => {
@@ -3483,6 +3486,11 @@ async function ordersCatalogFiltersAndCardReturn(
   await page.getByText("500,00 ₽", { exact: true }).waitFor();
   assert.equal(requests[0]?.searchParams.get("limit"), "20");
   assert.equal(requests[0]?.searchParams.has("status"), false);
+
+  await page.getByLabel("Создан по (UTC)").fill("2026-12-31");
+  await expect
+    .poll(() => requests.at(-1)?.searchParams.get("createdTo"))
+    .toBe("2027-01-01T00:00:00.000000Z");
 
   await page.getByLabel("Статус заказа").selectOption("Confirmed");
   await expect(page).toHaveURL(

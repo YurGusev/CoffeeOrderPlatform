@@ -9,14 +9,7 @@ import { useOrderList } from "../api/remote.js";
 import { PageHeader } from "../app/PageHeader.js";
 import { useSession } from "../app/session.js";
 
-declare const Temporal: {
-  PlainDate: {
-    from: (value: string) => {
-      add: (duration: { days: number }) => { toString: () => string };
-      toString: () => string;
-    };
-  };
-};
+import { nextUtcCalendarDay } from "../../shared/time.js";
 
 type OrderSummary = OrderListResponse["items"][number];
 
@@ -36,13 +29,8 @@ function dayStart(value: string | undefined): string | undefined {
 }
 
 function dayAfter(value: string | undefined): string | undefined {
-  if (value === undefined || !/^\d{4}-\d{2}-\d{2}$/u.test(value))
-    return undefined;
-  try {
-    return `${Temporal.PlainDate.from(value).add({ days: 1 }).toString()}T00:00:00.000000Z`;
-  } catch {
-    return undefined;
-  }
+  const next = value === undefined ? undefined : nextUtcCalendarDay(value);
+  return next === undefined ? undefined : `${next}T00:00:00.000000Z`;
 }
 
 function OrderRow({ order }: Readonly<{ order: OrderSummary }>): ReactElement {
