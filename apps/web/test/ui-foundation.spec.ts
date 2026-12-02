@@ -240,7 +240,9 @@ async function testProductionShell(context: BrowserContext): Promise<void> {
     route.fulfill({
       body: JSON.stringify({
         actorRef: "operator-foundation",
-        expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+        expiresAt: Temporal.Now.instant()
+          .add({ hours: 1 })
+          .toString({ smallestUnit: "millisecond" }),
       }),
       contentType: "application/json",
       status: 200,
@@ -563,7 +565,9 @@ async function testShellWithBlockedSessionStorage(
     route.fulfill({
       body: JSON.stringify({
         actorRef: "operator-storage-blocked",
-        expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+        expiresAt: Temporal.Now.instant()
+          .add({ hours: 1 })
+          .toString({ smallestUnit: "millisecond" }),
       }),
       contentType: "application/json",
       status: 200,
