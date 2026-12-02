@@ -45,9 +45,12 @@ function item(n, name) {
     sourceOfferKeyHash: hash(n + 200),
     displayName: name,
     ...(n === 1007
-      ? { categoryName: "Чай" }
+      ? {
+          categoryName: "Чай",
+          categoryCode: "chai-i-zielionyi-kofie-v-mieshkakh",
+        }
       : n === 1008
-        ? { categoryName: "Кофе" }
+        ? { categoryName: "Кофе", categoryCode: "kofe" }
         : {}),
     unit: "piece",
     supplierUnitMinor: "123",
@@ -523,10 +526,21 @@ void test(
                 : row.displayName === "Coffee new"
                   ? "Кофе"
                   : undefined;
+            const expectedCategoryCode =
+              row.displayName === "Coffee replay"
+                ? "chai-i-zielionyi-kofie-v-mieshkakh"
+                : row.displayName === "Coffee new"
+                  ? "kofe"
+                  : undefined;
             assert.equal(row.categoryName, expectedCategory);
+            assert.equal(row.categoryCode, expectedCategoryCode);
             assert.equal(
               Object.hasOwn(row, "categoryName"),
               expectedCategory !== undefined,
+            );
+            assert.equal(
+              Object.hasOwn(row, "categoryCode"),
+              expectedCategoryCode !== undefined,
             );
           }
           assert.equal(
@@ -536,6 +550,27 @@ void test(
               )
             ).rows[0].category_name,
             "Кофе",
+          );
+          assert.equal(
+            (
+              await adminClient.query(
+                "SELECT category_code FROM catalog.active_products WHERE display_name='Coffee new'",
+              )
+            ).rows[0].category_code,
+            "kofe",
+          );
+          const categoryFiltered = await app.inject({
+            method: "GET",
+            url: "/api/client-v1/catalog/products?query=coffee&categoryCode=kofe&limit=50",
+            headers: { "x-actor-context": "deterministic-test-token" },
+          });
+          assert.equal(categoryFiltered.statusCode, 200, categoryFiltered.body);
+          assert.deepEqual(
+            categoryFiltered
+              .json()
+              .items.map((row) => row.displayName)
+              .sort(),
+            ["Coffee new"],
           );
           assert.deepEqual(
             finalPage.items.map((row) => row.displayName).sort(),
