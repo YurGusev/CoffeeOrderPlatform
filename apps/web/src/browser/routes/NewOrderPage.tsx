@@ -137,6 +137,10 @@ export function NewOrderPage(): ReactElement {
   const [query, setQuery] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
   const [cursor, setCursor] = useState<string>();
+  const [loadedProducts, setLoadedProducts] = useState<CatalogProductSummary[]>(
+    [],
+  );
+  const loadedPageKey = useRef<string | undefined>(undefined);
   const [lines, setLines] = useState<StagedLine[]>([]);
   const [draftRef, setDraftRef] = useState<string>();
   const [phase, setPhase] = useState<"idle" | "creating" | "applying">("idle");
@@ -169,10 +173,11 @@ export function NewOrderPage(): ReactElement {
   const customerLabel =
     selectedCustomerName ??
     (validCustomerRef ? `Клиент ${customerRef}` : "Не выбран");
-  const products = (catalog.data?.items ?? []).filter(
+  const products = loadedProducts.filter(
     (product) =>
       product.availability === "Available" && product.mappingAvailable,
   );
+  const pageKey = `${searchQuery}\u0000${cursor ?? ""}`;
   const missingSelectedProduct =
     Boolean(productRefParam && variantRefParam) &&
     !routeSelectedProduct &&
@@ -207,7 +212,16 @@ export function NewOrderPage(): ReactElement {
 
   useEffect(() => {
     setCursor(undefined);
+    loadedPageKey.current = undefined;
+    setLoadedProducts([]);
   }, [searchQuery]);
+
+  useEffect(() => {
+    if (!catalog.data || loadedPageKey.current === pageKey) return;
+    const page = catalog.data.items;
+    loadedPageKey.current = pageKey;
+    setLoadedProducts((current) => (cursor ? [...current, ...page] : page));
+  }, [catalog.data, cursor, pageKey]);
 
   useEffect(() => {
     if (!productRefParam || !variantRefParam) return;
