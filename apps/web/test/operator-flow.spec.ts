@@ -1548,6 +1548,15 @@ async function newOrderComposer(context: BrowserContext): Promise<void> {
   await expect(
     page.getByRole("textbox", { name: "Количество Капучино" }),
   ).toHaveValue("2");
+  await page.setViewportSize({ width: 375, height: 812 });
+  const cardOverflow = await page.evaluate(() => ({
+    clientWidth: document.documentElement.clientWidth,
+    scrollWidth: document.documentElement.scrollWidth,
+  }));
+  assert.ok(
+    cardOverflow.scrollWidth <= cardOverflow.clientWidth + 1,
+    `Карточка с позицией переполняет 375px: ${JSON.stringify(cardOverflow)}`,
+  );
   await page.close();
 }
 
