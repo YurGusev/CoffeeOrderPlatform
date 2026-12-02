@@ -37,6 +37,7 @@ async function assertFontSourceIdentity(): Promise<void> {
   );
   const tokens = await readFile(
     resolve(repoRoot, "packages/platform-ui/src/styles/tokens.css"),
+    "utf8",
   );
   const globalStyles = await readFile(
     resolve(repoRoot, "packages/platform-ui/src/styles/global.css"),
@@ -166,15 +167,24 @@ async function assertNoOverflow(page: Page, width: number): Promise<void> {
   );
 }
 
-async function assertFoundationTokens(page: Page): Promise<void> {
+async function assertFoundationTokens(
+  page: Page,
+  expected = {
+    bodyFontSize: "14px",
+    buttonFontSize: "14px",
+    buttonRadius: "8px",
+  },
+): Promise<void> {
   const tokens = await page.evaluate(() => {
     const button = document.querySelector<HTMLElement>('[data-slot="button"]');
     if (!button) throw new Error("foundation button is missing");
     const rootStyles = getComputedStyle(document.documentElement);
-    const bodyStyles = getComputedStyle(document.body);
+    const typographyElement =
+      document.querySelector<HTMLElement>(".operator-shell") ?? document.body;
+    const pageStyles = getComputedStyle(typographyElement);
     const buttonStyles = getComputedStyle(button);
     return {
-      bodyFontSize: bodyStyles.fontSize,
+      bodyFontSize: pageStyles.fontSize,
       buttonFontSize: buttonStyles.fontSize,
       buttonRadius: buttonStyles.borderRadius,
       rootFontSize: rootStyles.fontSize,
@@ -187,17 +197,17 @@ async function assertFoundationTokens(page: Page): Promise<void> {
   );
   assert.equal(
     tokens.bodyFontSize,
-    "14px",
+    expected.bodyFontSize,
     `unexpected body typography: ${JSON.stringify(tokens)}`,
   );
   assert.equal(
     tokens.buttonFontSize,
-    "14px",
+    expected.buttonFontSize,
     `unexpected standard button typography: ${JSON.stringify(tokens)}`,
   );
   assert.equal(
     tokens.buttonRadius,
-    "8px",
+    expected.buttonRadius,
     `unexpected control radius: ${JSON.stringify(tokens)}`,
   );
 }
@@ -230,7 +240,9 @@ async function testProductionShell(context: BrowserContext): Promise<void> {
     route.fulfill({
       body: JSON.stringify({
         actorRef: "operator-foundation",
-        expiresAt: Temporal.Now.instant().add({ hours: 1 }).toString(),
+        expiresAt: Temporal.Now.instant()
+          .add({ hours: 1 })
+          .toString({ smallestUnit: "millisecond" }),
       }),
       contentType: "application/json",
       status: 200,
@@ -238,7 +250,75 @@ async function testProductionShell(context: BrowserContext): Promise<void> {
   );
   await page.route("**/api/client-v1/customers**", (route) =>
     route.fulfill({
+      body: JSON.stringify({
+        items: [
+          {
+            customerRef: "cus_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+            version: "1",
+            displayName: "Иван Петров",
+            phone: "+799****4567",
+          },
+        ],
+        nextCursor: null,
+      }),
+      contentType: "application/json",
+      status: 200,
+    }),
+  );
+  await page.route("**/api/client-v1/catalog/products**", (route) =>
+    route.fulfill({
       body: JSON.stringify({ items: [], nextCursor: null }),
+      contentType: "application/json",
+      status: 200,
+    }),
+  );
+  await page.route("**/api/client-v1/orders**", (route) =>
+    route.fulfill({
+      body: JSON.stringify({ items: [], nextCursor: null }),
+      contentType: "application/json",
+      status: 200,
+    }),
+  );
+  const orderRef = "ord_01ARZ3NDEKTSV4RRFFQ69G5FAV";
+  await page.route(`**/api/client-v1/orders/${orderRef}`, (route) =>
+    route.fulfill({
+      body: JSON.stringify({
+        allowedActions: ["edit-items", "confirm"],
+        aroma: {
+          blockers: [],
+          desiredRevision: "0",
+          observedRevision: "0",
+          state: "NotRequested",
+        },
+        customer: {
+          customerRef: "cus_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+          displayName: "Иван Петров",
+        },
+        items: [
+          {
+            displayName: "Капучино",
+            itemRef: "itm_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+            linePosition: 1,
+            lineTotalMinor: "50000",
+            productRef: "prd_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+            quantity: "2",
+            quoteLineNumber: 1,
+            quoteRef: "prq_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+            unit: "piece",
+            unitMinor: "25000",
+            variantRef: "var_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+          },
+        ],
+        orderRef,
+        pricing: {
+          currency: "RUB",
+          quoteProofs: [],
+          totalMinor: "50000",
+        },
+        projectionVersion: "1",
+        status: "Draft",
+        version: "1",
+      }),
       contentType: "application/json",
       status: 200,
     }),
@@ -255,14 +335,25 @@ async function testProductionShell(context: BrowserContext): Promise<void> {
   );
   assert.equal(
     await page
+      .locator(".app-navigation")
       .getByRole("link", { name: "Клиенты" })
-      .first()
       .getAttribute("aria-current"),
     "page",
   );
-  assert.equal(await page.getByRole("link", { name: "Каталог" }).count(), 1);
+  assert.equal(await page.getByRole("link", { name: "Товары" }).count(), 1);
+  assert.equal(await page.getByRole("link", { name: "Каталог" }).count(), 0);
+  assert.equal(await page.locator(".operator-sidebar").count(), 0);
+  assert.equal(
+    await page.getByText("operator-foundation", { exact: true }).count(),
+    1,
+  );
+  assert.equal(await page.getByRole("button", { name: "Выйти" }).count(), 1);
   await assertNoCriticalA11y(page, "production operator shell");
-  await assertFoundationTokens(page);
+  await assertFoundationTokens(page, {
+    bodyFontSize: "13px",
+    buttonFontSize: "12px",
+    buttonRadius: "100px",
+  });
 
   const fontState = await page.evaluate(async () => {
     await document.fonts.ready;
@@ -285,25 +376,226 @@ async function testProductionShell(context: BrowserContext): Promise<void> {
     signals.fontRequests.length >= 2,
     "production shell did not request both local variable font families",
   );
-  await page.setViewportSize({ width: 1024, height: 600 });
-  const desktopSidebar = await page.locator(".operator-sidebar").boundingBox();
+  const shell = page.locator(".operator-shell");
+  const density = page.getByRole("group", { name: "Плотность реестров" });
+  const standardCardHeight = (await page.locator(".result-card").boundingBox())
+    ?.height;
+  assert.ok(standardCardHeight, "customer registry row is missing");
+  await density.getByRole("button", { name: "Плотная" }).click();
+  assert.equal(await shell.getAttribute("data-density"), "tight");
+  assert.equal(
+    await density
+      .getByRole("button", { name: "Плотная" })
+      .getAttribute("aria-pressed"),
+    "true",
+  );
+  const tightCardHeight = (await page.locator(".result-card").boundingBox())
+    ?.height;
   assert.ok(
-    desktopSidebar && Math.abs(desktopSidebar.width - 226) <= 1,
-    `1024px desktop sidebar is missing or not 226px: ${JSON.stringify(desktopSidebar)}`,
+    tightCardHeight && tightCardHeight < standardCardHeight,
+    `tight density did not compact registry rows: ${JSON.stringify({ standardCardHeight, tightCardHeight })}`,
   );
-  await page.setViewportSize({ width: 1023, height: 600 });
+
   assert.equal(
-    await page.locator(".operator-sidebar").isVisible(),
-    false,
-    "below 1024px desktop boundary the sidebar should be hidden",
+    await page.evaluate(() =>
+      window.sessionStorage.getItem("coffee-platform.registry-density"),
+    ),
+    "tight",
   );
+  await page.getByRole("link", { name: "Заказы", exact: true }).click();
+  await page.getByRole("heading", { name: "Заказы", exact: true }).waitFor();
+  assert.equal(await shell.getAttribute("data-density"), "tight");
+  await page.getByRole("link", { name: "Товары", exact: true }).click();
+  await page.getByRole("heading", { name: "Поиск товаров" }).waitFor();
+  assert.equal(await shell.getAttribute("data-density"), "tight");
+  await page.getByRole("link", { name: "Клиенты", exact: true }).click();
+  await page.getByRole("heading", { name: "Клиенты", exact: true }).waitFor();
+  assert.equal(await shell.getAttribute("data-density"), "tight");
+
+  const search = page.getByRole("textbox", { name: "Поиск клиента" });
   assert.equal(
-    await page.locator(".mobile-nav").isVisible(),
+    await page.locator('[data-registry-search="true"]').count(),
+    1,
+    "registry search field is not explicitly marked",
+  );
+  const customersHeading = page.getByRole("heading", {
+    name: "Клиенты",
+    exact: true,
+  });
+  await customersHeading.focus();
+  await page.keyboard.press("Control+k");
+  assert.equal(
+    await search.evaluate((element) => document.activeElement === element),
     true,
-    "mobile navigation is missing below the desktop boundary",
+    "Ctrl K did not focus the active registry search",
   );
-  for (const width of [375, 768, 1280]) await assertNoOverflow(page, width);
+  await customersHeading.focus();
+  await page.keyboard.press("Meta+k");
+  assert.equal(
+    await search.evaluate((element) => document.activeElement === element),
+    true,
+    "Meta K did not focus the active registry search",
+  );
+  assert.equal(await page.getByText("Ctrl K", { exact: true }).count(), 1);
+
+  await page.getByRole("link", { name: "Заказы", exact: true }).click();
+  await page.getByRole("heading", { name: "Заказы", exact: true }).waitFor();
+  await page.setViewportSize({ width: 800, height: 900 });
+  const orderFilterBounds = await page
+    .locator(".orders-filters")
+    .evaluate((element) => {
+      const viewport = document.documentElement.clientWidth;
+      const rightEdges = [...element.children].map(
+        (child) => child.getBoundingClientRect().right,
+      );
+      return {
+        maxRight: Math.max(...rightEdges),
+        viewport,
+      };
+    });
+  assert.ok(
+    orderFilterBounds.maxRight <= orderFilterBounds.viewport + 1,
+    `orders filters are clipped at 800px: ${JSON.stringify(orderFilterBounds)}`,
+  );
+
+  await page.goto(`http://127.0.0.1:${productionPort}/app/orders/${orderRef}`, {
+    waitUntil: "networkidle",
+  });
+  await page
+    .getByRole("heading", { name: "Иван Петров", exact: true })
+    .waitFor();
+  const quantity = page.getByRole("textbox", {
+    name: "Количество Капучино",
+  });
+  const orderHeading = page.getByRole("heading", {
+    name: "Иван Петров",
+    exact: true,
+  });
+  await orderHeading.focus();
+  await page.keyboard.press("Control+k");
+  assert.equal(
+    await quantity.evaluate((element) => document.activeElement === element),
+    false,
+    "Ctrl K focused an unrelated editable order field",
+  );
+  assert.equal(
+    await orderHeading.evaluate(
+      (element) => document.activeElement === element,
+    ),
+    true,
+    "Ctrl K moved focus on a route without a registry search",
+  );
+  await page.keyboard.press("Meta+k");
+  assert.equal(
+    await orderHeading.evaluate(
+      (element) => document.activeElement === element,
+    ),
+    true,
+    "Meta K moved focus on a route without a registry search",
+  );
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const desktopNav = await page.locator(".app-navigation").boundingBox();
+  assert.ok(
+    desktopNav && desktopNav.y < 100,
+    `desktop navigation is not in the header: ${JSON.stringify(desktopNav)}`,
+  );
+  await page.setViewportSize({ width: 800, height: 900 });
+  const tabletNav = await page.locator(".app-navigation").boundingBox();
+  assert.ok(
+    tabletNav && tabletNav.y < 100,
+    `800px navigation is not in the header: ${JSON.stringify(tabletNav)}`,
+  );
+  const tabletSessionBadge = page.getByText("СЕССИЯ АКТИВНА", {
+    exact: true,
+  });
+  assert.equal(
+    await tabletSessionBadge.isVisible(),
+    false,
+    "session badge remains visible in the compact 800px header",
+  );
+  await page.setViewportSize({ width: 375, height: 812 });
+  const mobileNav = await page.locator(".app-navigation").boundingBox();
+  assert.ok(
+    mobileNav && mobileNav.y + mobileNav.height > 740,
+    `mobile navigation is not fixed at the bottom: ${JSON.stringify(mobileNav)}`,
+  );
+  assert.equal(
+    await page.getByText("СЕССИЯ АКТИВНА", { exact: true }).isVisible(),
+    false,
+    "session badge remains visible in the compact 375px header",
+  );
+  for (const width of [375, 800, 1440]) await assertNoOverflow(page, width);
+
+  await page.goto(`http://127.0.0.1:${productionPort}/missing-route`, {
+    waitUntil: "networkidle",
+  });
+  const notFoundHeading = page.getByRole("heading", {
+    name: "Маршрут не найден",
+    exact: true,
+  });
+  await notFoundHeading.waitFor();
+  assert.equal(
+    await notFoundHeading.evaluate(
+      (element) => document.activeElement === element,
+    ),
+    true,
+    "NotFoundPage heading did not receive focus",
+  );
+
   assertPageSignals(signals, "production shell");
+  await page.close();
+}
+
+async function testShellWithBlockedSessionStorage(
+  context: BrowserContext,
+): Promise<void> {
+  const page = await context.newPage();
+  const signals = observePage(page);
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "sessionStorage", {
+      configurable: true,
+      get() {
+        throw new DOMException("Session storage is blocked", "SecurityError");
+      },
+    });
+  });
+  await page.route("**/events", (route) => route.fulfill({ status: 204 }));
+  await page.route("**/auth/session", (route) =>
+    route.fulfill({
+      body: JSON.stringify({
+        actorRef: "operator-storage-blocked",
+        expiresAt: Temporal.Now.instant()
+          .add({ hours: 1 })
+          .toString({ smallestUnit: "millisecond" }),
+      }),
+      contentType: "application/json",
+      status: 200,
+    }),
+  );
+  await page.route("**/api/client-v1/customers**", (route) =>
+    route.fulfill({
+      body: JSON.stringify({
+        items: [
+          {
+            customerRef: "cus_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+            version: "1",
+            displayName: "Иван Петров",
+            phone: "+799****4567",
+          },
+        ],
+        nextCursor: null,
+      }),
+      contentType: "application/json",
+      status: 200,
+    }),
+  );
+  await page.goto(`http://127.0.0.1:${productionPort}/`, {
+    waitUntil: "networkidle",
+  });
+  await page.getByRole("heading", { name: "Клиенты" }).waitFor();
+  assert.equal(await page.locator(".operator-shell").count(), 1);
+  assertPageSignals(signals, "blocked session storage shell");
   await page.close();
 }
 
@@ -515,6 +807,7 @@ async function main(): Promise<void> {
       viewport: { width: 1280, height: 900 },
     });
     await testProductionShell(context);
+    await testShellWithBlockedSessionStorage(context);
     await testScenarioFixture(context);
   } finally {
     await context?.close();

@@ -1,6 +1,30 @@
 :root {
   color-scheme: dark;
 
+  /* Aurora Glass 4.7 primitives. */
+  --cos-aurora-canvas: #101525;
+  --cos-aurora-surface-solid: #1c2336;
+  --cos-aurora-surface-panel: rgb(255 255 255 / 0.043);
+  --cos-aurora-surface-elevated: rgb(41 53 74 / 0.94);
+  --cos-aurora-table-header: rgb(32 43 64 / 0.96);
+  --cos-aurora-rail: rgb(31 42 64 / 0.74);
+  --cos-aurora-ink: #f2f5ff;
+  --cos-aurora-muted: #b9c5dc;
+  --cos-aurora-accent: #a9d8ff;
+  --cos-aurora-primary: #c6e8ff;
+  --cos-aurora-primary-ink: #132235;
+  --cos-aurora-success: #92e0bb;
+  --cos-aurora-warning: #ffd39e;
+  --cos-aurora-neutral: #bdc9df;
+  --cos-aurora-danger: #ffb0bd;
+  --cos-aurora-border: rgb(255 255 255 / 0.125);
+  --cos-aurora-border-strong: rgb(255 255 255 / 0.188);
+  --cos-aurora-soft: rgb(255 255 255 / 0.063);
+  --cos-aurora-selection: rgb(255 255 255 / 0.098);
+  --cos-aurora-canvas-glow-top: #24566d;
+  --cos-aurora-canvas-glow-side: #493564;
+  --cos-aurora-canvas-glow-bottom: #1d4b52;
+
   /*
    * Primitive palette
    *
