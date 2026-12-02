@@ -59,6 +59,7 @@ export type CatalogExportFailureCode =
 export type NormalizedCatalogOffer = Readonly<{
   displayName: string;
   categoryName?: string;
+  categoryCode?: string;
   unit: CatalogUnit;
   supplierUnitMinor: string;
   currency: "RUB";
@@ -524,6 +525,13 @@ function validateNormalizedOffer(
   )
     throw invalid("normalized offer categoryName is invalid");
   if (
+    value["categoryCode"] !== undefined &&
+    (typeof value["categoryCode"] !== "string" ||
+      !/^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(value["categoryCode"]) ||
+      value["categoryCode"].length > 100)
+  )
+    throw invalid("normalized offer categoryCode is invalid");
+  if (
     value["unit"] !== "piece" &&
     value["unit"] !== "gram" &&
     value["unit"] !== "kilogram"
@@ -689,6 +697,9 @@ function outputItem(
     ...(offer.categoryName === undefined
       ? {}
       : { categoryName: offer.categoryName }),
+    ...(offer.categoryCode === undefined
+      ? {}
+      : { categoryCode: offer.categoryCode }),
     unit: offer.unit,
     supplierUnitMinor: offer.supplierUnitMinor,
     currency: offer.currency,

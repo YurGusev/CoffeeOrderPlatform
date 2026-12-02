@@ -45,9 +45,12 @@ function item(n, name) {
     sourceOfferKeyHash: hash(n + 200),
     displayName: name,
     ...(n === 1007
-      ? { categoryName: "Чай" }
+      ? {
+          categoryName: "Чай",
+          categoryCode: "chai-i-zielionyi-kofie-v-mieshkakh",
+        }
       : n === 1008
-        ? { categoryName: "Кофе" }
+        ? { categoryName: "Кофе", categoryCode: "kofe" }
         : {}),
     unit: "piece",
     supplierUnitMinor: "123",
@@ -157,6 +160,7 @@ async function migrate(adminClient) {
     "0009_active_snapshot_freshness",
     "0011_active_catalog_category",
     "0012_active_supplier_promotions",
+    "0014_active_catalog_category_code",
   ])
     await adminClient.query(
       await readFile(
@@ -526,6 +530,7 @@ void test(
               Object.hasOwn(row, "categoryName"),
               expectedCategory !== undefined,
             );
+            assert.equal(Object.hasOwn(row, "categoryCode"), false);
           }
           assert.equal(
             (
@@ -534,6 +539,26 @@ void test(
               )
             ).rows[0].category_name,
             "Кофе",
+          );
+          assert.equal(
+            (
+              await adminClient.query(
+                "SELECT category_code FROM catalog.active_products WHERE display_name='Coffee new'",
+              )
+            ).rows[0].category_code,
+            "kofe",
+          );
+          const categoryFiltered = await app.inject({
+            method: "GET",
+            url: "/api/client-v1/catalog/products?query=coffee&categoryCode=kofe&limit=50",
+            headers: { "x-actor-context": "deterministic-test-token" },
+          });
+          assert.equal(categoryFiltered.statusCode, 200, categoryFiltered.body);
+          assert.deepEqual(
+            categoryFiltered
+              .json()
+              .items.map((row) => [row.displayName, row.categoryCode]),
+            [["Coffee new", "kofe"]],
           );
           assert.deepEqual(
             finalPage.items.map((row) => row.displayName).sort(),
@@ -642,14 +667,110 @@ void test(
           },
           legacyItem,
         ];
+        const mappingItems = [
+          { ...item(3010, "Coffee mapping A"), categoryCode: "chai" },
+          { ...item(3011, "Coffee mapping B"), categoryCode: "kofe" },
+          { ...item(3012, "Coffee mapping C"), categoryCode: "kofe" },
+          { ...item(3013, "Coffee mapping D"), categoryCode: "kofe" },
+        ];
         const promotionsRef = REF(1100);
         await importOne(1100, "promotions", "ok", {
           exportCatalog: (snapshotRef) =>
             ndjsonSource(
-              records(snapshotRef, "promotions", "ok", promotionalItems),
+              records(snapshotRef, "promotions", "ok", [
+                ...promotionalItems,
+                ...mappingItems,
+              ]),
             ),
         });
         assert.equal((await activated(promotionsRef)).kind, "activated");
+        // Model an available product without an offer mapping, independent of availability.
+        const unmapped = await adminClient.query(
+          `DELETE FROM catalog.offer_mappings AS mapping
+           USING catalog.active_products AS product, catalog.active_variants AS variant
+           WHERE product.display_name = 'Coffee mapping B'
+             AND variant.snapshot_ref = product.snapshot_ref
+             AND variant.product_ref = product.product_ref
+             AND mapping.snapshot_ref = variant.snapshot_ref
+             AND mapping.variant_ref = variant.variant_ref`,
+        );
+        assert.equal(unmapped.rowCount, 1);
+        const mappingPage = (filters, cursor) => {
+          const params = new URLSearchParams({
+            query: "coffee mapping",
+            availability: "Available",
+            limit: "1",
+            ...filters,
+            ...(cursor === undefined ? {} : { cursor }),
+          });
+          return app.inject({
+            method: "GET",
+            url: `/api/client-v1/catalog/products?${params}`,
+            headers: { "x-actor-context": "deterministic-test-token" },
+          });
+        };
+        for (const filters of [{}, { mappedOnly: "true" }]) {
+          const unfiltered = await mappingPage(filters);
+          assert.equal(unfiltered.statusCode, 200, unfiltered.body);
+          const unfilteredItems = unfiltered.json().items;
+          assert.equal(unfilteredItems.length, 1);
+          assert.equal(unfilteredItems[0].displayName, "Coffee mapping A");
+          assert.equal(
+            Object.hasOwn(unfilteredItems[0], "categoryCode"),
+            false,
+          );
+        }
+        const categoryOnlyPage = await mappingPage({ categoryCode: "kofe" });
+        assert.equal(categoryOnlyPage.statusCode, 200, categoryOnlyPage.body);
+        assert.deepEqual(
+          categoryOnlyPage
+            .json()
+            .items.map((row) => [
+              row.displayName,
+              row.mappingAvailable,
+              row.categoryCode,
+            ]),
+          [["Coffee mapping B", false, "kofe"]],
+        );
+        const mappedFilters = { categoryCode: "kofe", mappedOnly: "true" };
+        const firstMapped = await mappingPage(mappedFilters);
+        assert.equal(firstMapped.statusCode, 200, firstMapped.body);
+        const firstMappedBody = firstMapped.json();
+        assert.deepEqual(
+          firstMappedBody.items.map((row) => [
+            row.displayName,
+            row.mappingAvailable,
+          ]),
+          [["Coffee mapping C", true]],
+        );
+        assert.ok(firstMappedBody.nextCursor);
+        const secondMapped = await mappingPage(
+          mappedFilters,
+          firstMappedBody.nextCursor,
+        );
+        assert.equal(secondMapped.statusCode, 200, secondMapped.body);
+        const secondMappedBody = secondMapped.json();
+        assert.deepEqual(
+          secondMappedBody.items.map((row) => [
+            row.displayName,
+            row.mappingAvailable,
+          ]),
+          [["Coffee mapping D", true]],
+        );
+        assert.equal(secondMappedBody.nextCursor, null);
+        for (const changedFilters of [
+          { categoryCode: "kofe" },
+          { categoryCode: "chai", mappedOnly: "true" },
+          { categoryCode: "kofe", mappedOnly: "true", query: "mapping" },
+        ]) {
+          const mismatch = await mappingPage(
+            changedFilters,
+            firstMappedBody.nextCursor,
+          );
+          assert.equal(mismatch.statusCode, 400, mismatch.body);
+          assert.equal(mismatch.json().code, "INVALID_CURSOR");
+        }
+
         const promotionPage = async (query = "") => {
           const response = await app.inject({
             method: "GET",

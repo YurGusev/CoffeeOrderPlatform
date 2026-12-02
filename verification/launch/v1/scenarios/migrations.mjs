@@ -34,7 +34,7 @@ const ROOT = resolve(fileURLToPath(new URL("../../../..", import.meta.url)));
 const ACCEPTED_PREFIX_COMMIT = "e278aeb10e57d37485542f8668f078456074b038";
 const OWNERS = Object.freeze({
   customer: { current: 3, prefix: 2 },
-  catalog: { current: 12, prefix: 8 },
+  catalog: { current: 14, prefix: 8 },
   pricing: { current: 5, prefix: 4 },
   orders: { current: 24, prefix: 6 },
   integration: { current: 7, prefix: 7 },
@@ -896,7 +896,7 @@ export async function fixtureState(database, owner, afterSuffix = false) {
   if (owner === "catalog")
     return query(
       database,
-      `SELECT jsonb_build_object('snapshot',to_jsonb(snapshot),'product','{"category_name":null}'::jsonb || to_jsonb(product),'variant',to_jsonb(variant),'state',to_jsonb(state)) AS row
+      `SELECT jsonb_build_object('snapshot',to_jsonb(snapshot),'product','{"category_name":null,"category_code":null}'::jsonb || to_jsonb(product),'variant',to_jsonb(variant),'state',to_jsonb(state)) AS row
       FROM catalog.supplier_snapshots snapshot JOIN catalog.products product USING(snapshot_ref)
       JOIN catalog.variants variant USING(snapshot_ref,product_ref) CROSS JOIN catalog.catalog_state state
       WHERE snapshot.snapshot_ref='snp_00000000000000000000000009'`,

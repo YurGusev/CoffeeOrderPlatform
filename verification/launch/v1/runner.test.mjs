@@ -2617,7 +2617,7 @@ void test("db_boundaries accepts only exact context-bound 10/40 runtime database
     owner,
     database: databaseByOwner[owner],
     migrationCount: {
-      catalog: 12,
+      catalog: 14,
       customer: 3,
       integration: 7,
       orders: 24,
@@ -2854,7 +2854,7 @@ void test("migrations rejects receipts without exact derived targets and cleanup
   const artifactDir = join(evidenceDir, "gates/migrations/artifacts");
   await mkdir(artifactDir, { recursive: true });
   const owners = [
-    ["catalog", 12],
+    ["catalog", 14],
     ["customer", 3],
     ["integration", 7],
     ["orders", 24],

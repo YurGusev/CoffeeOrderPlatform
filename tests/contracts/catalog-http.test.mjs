@@ -51,6 +51,27 @@ void test("Catalog query decoder validates source-contract fields and query erro
   assert.deepEqual(decodeCatalogSearchQuery({ query: "coffee" }), {
     query: "coffee",
   });
+  assert.deepEqual(decodeCatalogSearchQuery({ categoryCode: "kofe" }), {
+    categoryCode: "kofe",
+  });
+  assert.deepEqual(
+    decodeCatalogSearchQuery({
+      query: "coffee",
+      categoryCode: "chai-i-zielionyi-kofie-v-mieshkakh",
+      mappedOnly: "true",
+      availability: "Available",
+      limit: "50",
+      cursor: "abc_-",
+    }),
+    {
+      query: "coffee",
+      categoryCode: "chai-i-zielionyi-kofie-v-mieshkakh",
+      mappedOnly: true,
+      availability: "Available",
+      limit: 50,
+      cursor: "abc_-",
+    },
+  );
   assert.deepEqual(decodeCatalogSearchQuery({ query: "ﬃ" }), { query: "ﬃ" });
   assert.deepEqual(decodeCatalogSearchQuery({ query: `${"x".repeat(200)} ` }), {
     query: `${"x".repeat(200)} `,
@@ -82,6 +103,21 @@ void test("Catalog query decoder validates source-contract fields and query erro
     { query: "coffee", limit: ["1", "2"] },
     { query: "coffee", availability: "unknown" },
     { query: "coffee", cursor: "bad!" },
+    { categoryCode: "" },
+    { categoryCode: "Kofe" },
+    { categoryCode: "kofe_chai" },
+    { categoryCode: "kofe--chai" },
+    { categoryCode: "-kofe" },
+    { categoryCode: "x".repeat(101) },
+    { categoryCode: 42 },
+    { categoryCode: ["kofe"] },
+    { mappedOnly: false },
+    { mappedOnly: "false" },
+    { mappedOnly: "True" },
+    { mappedOnly: "1" },
+    { mappedOnly: "" },
+    { mappedOnly: true },
+    { mappedOnly: ["true", "true"] },
     { query: "coffee", unexpected: true },
   ])
     assert.equal(
@@ -171,6 +207,30 @@ void test("Catalog product, variant, search response and pricing input validator
       isCatalogSearchResponse({
         ...searchResponse,
         items: [{ ...searchResponse.items[0], categoryName }],
+      }),
+      false,
+    );
+  assert.equal(
+    isCatalogSearchResponse({
+      ...searchResponse,
+      items: [{ ...searchResponse.items[0], categoryCode: "kofe" }],
+    }),
+    true,
+  );
+  for (const categoryCode of [
+    null,
+    "",
+    "Kofe",
+    "kofe_chai",
+    "kofe--chai",
+    "-kofe",
+    "x".repeat(101),
+    42,
+  ])
+    assert.equal(
+      isCatalogSearchResponse({
+        ...searchResponse,
+        items: [{ ...searchResponse.items[0], categoryCode }],
       }),
       false,
     );

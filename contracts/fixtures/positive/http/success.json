@@ -65,6 +65,7 @@
             }
           ],
           "categoryName": "Кофе",
+          "categoryCode": "kofe",
           "prices": {
             "supplierUnitMinor": "1000",
             "saleUnitMinor": "1300",

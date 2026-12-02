@@ -214,6 +214,8 @@ paths:
         - bearerAuth: []
       parameters:
         - $ref: "#/components/parameters/CatalogQuery"
+        - $ref: "#/components/parameters/CatalogCategoryCode"
+        - $ref: "#/components/parameters/CatalogMappedOnly"
         - $ref: "#/components/parameters/Availability"
         - $ref: "#/components/parameters/SupplierDiscountBasisPoints"
         - $ref: "#/components/parameters/PageLimit"
@@ -997,6 +999,24 @@ components:
       description: Optional product-name filter. When supplied, trim and normalize with Unicode NFKC, then lowercase; the result must contain 2–200 Unicode code points.
       schema:
         type: string
+    CatalogCategoryCode:
+      name: categoryCode
+      in: query
+      required: false
+      description: Необязательный фильтр по стабильному коду категории поставщика (верхний уровень `root.slug`). Без параметра фильтр не применяется.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 100
+        pattern: "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+    CatalogMappedOnly:
+      name: mappedOnly
+      in: query
+      required: false
+      description: При значении true возвращает только варианты с активной привязкой к предложению. Без параметра фильтр не применяется.
+      schema:
+        type: string
+        enum: ["true"]
     SupplierDiscountBasisPoints:
       name: supplierDiscountBasisPoints
       in: query
@@ -1414,6 +1434,12 @@ components:
           minLength: 1
           maxLength: 200
           description: Название категории поставщика; отсутствует, если поставщик его не передал.
+        categoryCode:
+          type: string
+          minLength: 1
+          maxLength: 100
+          pattern: "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+          description: Стабильный код категории поставщика (верхний уровень `root.slug`). В ответе поиска возвращается только при явно переданном фильтре `categoryCode`.
         unit:
           type: string
           enum: [piece, gram, kilogram]

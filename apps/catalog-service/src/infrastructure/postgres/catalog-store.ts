@@ -29,6 +29,8 @@ export class CatalogStore implements CatalogOwnerStore {
   public async search(
     input: Readonly<{
       query: string;
+      categoryCode: string | null;
+      mappedOnly?: true;
       availability: CatalogAvailability | null;
       supplierDiscountBasisPoints: 1000 | 3500 | null;
       after: CatalogCursorPosition | null;

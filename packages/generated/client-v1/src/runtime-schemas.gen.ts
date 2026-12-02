@@ -372,6 +372,13 @@ export const clientV1Schemas = {
         "maxLength": 200,
         "description": "Название категории поставщика; отсутствует, если поставщик его не передал."
       },
+      "categoryCode": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 100,
+        "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+        "description": "Стабильный код категории поставщика (верхний уровень `root.slug`). В ответе поиска возвращается только при явно переданном фильтре `categoryCode`."
+      },
       "unit": {
         "type": "string",
         "enum": [
@@ -541,6 +548,13 @@ export const clientV1Schemas = {
               "minLength": 1,
               "maxLength": 200,
               "description": "Название категории поставщика; отсутствует, если поставщик его не передал."
+            },
+            "categoryCode": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100,
+              "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+              "description": "Стабильный код категории поставщика (верхний уровень `root.slug`). В ответе поиска возвращается только при явно переданном фильтре `categoryCode`."
             },
             "unit": {
               "type": "string",
