@@ -71,6 +71,7 @@ async function migrations() {
     "0002_snapshot_batches",
     "0003_snapshot_staging",
     "0010_catalog_category",
+    "0013_catalog_category_code",
   ];
   return Promise.all(
     names.map(async (id) => {
@@ -162,6 +163,7 @@ async function proveMigrations(database, adminClient, set) {
     "0002_snapshot_batches",
     "0003_snapshot_staging",
     "0010_catalog_category",
+    "0013_catalog_category_code",
   ]);
   const after = (
     await adminClient.query(

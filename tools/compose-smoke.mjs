@@ -4640,6 +4640,8 @@ async function applyCatalogMigrations(port, credentials, platformConfig) {
       "0010_catalog_category",
       "0011_active_catalog_category",
       "0012_active_supplier_promotions",
+      "0013_catalog_category_code",
+      "0014_active_catalog_category_code",
     ];
     const migrations = [];
     for (const id of migrationIds) {
