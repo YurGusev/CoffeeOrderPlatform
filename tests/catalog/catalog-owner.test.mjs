@@ -160,7 +160,7 @@ void test("catalog search normalizes query and binds signed keyset cursor to rev
   );
   const categoryStore = {
     search: async (input) => {
-      assert.equal(input.categoryCode, "kofe");
+      assert.ok(input.categoryCode === null || input.categoryCode === "kofe");
       return {
         snapshotRevision: "17",
         cursorValid: true,
@@ -168,6 +168,15 @@ void test("catalog search normalizes query and binds signed keyset cursor to rev
       };
     },
   };
+  for (const filters of [{}, { mappedOnly: true }]) {
+    const unfiltered = await searchCatalog(
+      categoryStore,
+      { query: "coffee", limit: 1, ...filters },
+      signer,
+    );
+    assert.equal(unfiltered.items[0].displayName, "Coffee Arabica");
+    assert.equal(Object.hasOwn(unfiltered.items[0], "categoryCode"), false);
+  }
   const categorized = await searchCatalog(
     categoryStore,
     { query: "coffee", categoryCode: "kofe", limit: 1 },

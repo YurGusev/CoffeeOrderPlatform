@@ -333,7 +333,9 @@ export async function searchCatalog(
       variantRef: row.variantRef,
       displayName: row.displayName,
       ...(row.categoryName ? { categoryName: row.categoryName } : {}),
-      ...(row.categoryCode ? { categoryCode: row.categoryCode } : {}),
+      ...(input.categoryCode !== undefined && row.categoryCode
+        ? { categoryCode: row.categoryCode }
+        : {}),
       ...(row.supplierPromotions == null
         ? {}
         : { supplierPromotions: row.supplierPromotions }),

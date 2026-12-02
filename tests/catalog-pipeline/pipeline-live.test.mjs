@@ -525,22 +525,12 @@ void test(
                 : row.displayName === "Coffee new"
                   ? "Кофе"
                   : undefined;
-            const expectedCategoryCode =
-              row.displayName === "Coffee replay"
-                ? "chai-i-zielionyi-kofie-v-mieshkakh"
-                : row.displayName === "Coffee new"
-                  ? "kofe"
-                  : undefined;
             assert.equal(row.categoryName, expectedCategory);
-            assert.equal(row.categoryCode, expectedCategoryCode);
             assert.equal(
               Object.hasOwn(row, "categoryName"),
               expectedCategory !== undefined,
             );
-            assert.equal(
-              Object.hasOwn(row, "categoryCode"),
-              expectedCategoryCode !== undefined,
-            );
+            assert.equal(Object.hasOwn(row, "categoryCode"), false);
           }
           assert.equal(
             (
@@ -567,9 +557,8 @@ void test(
           assert.deepEqual(
             categoryFiltered
               .json()
-              .items.map((row) => row.displayName)
-              .sort(),
-            ["Coffee new"],
+              .items.map((row) => [row.displayName, row.categoryCode]),
+            [["Coffee new", "kofe"]],
           );
           assert.deepEqual(
             finalPage.items.map((row) => row.displayName).sort(),
@@ -720,13 +709,28 @@ void test(
             headers: { "x-actor-context": "deterministic-test-token" },
           });
         };
-        const legacyPage = await mappingPage({ categoryCode: "kofe" });
-        assert.equal(legacyPage.statusCode, 200, legacyPage.body);
+        for (const filters of [{}, { mappedOnly: "true" }]) {
+          const unfiltered = await mappingPage(filters);
+          assert.equal(unfiltered.statusCode, 200, unfiltered.body);
+          const unfilteredItems = unfiltered.json().items;
+          assert.equal(unfilteredItems.length, 1);
+          assert.equal(unfilteredItems[0].displayName, "Coffee mapping A");
+          assert.equal(
+            Object.hasOwn(unfilteredItems[0], "categoryCode"),
+            false,
+          );
+        }
+        const categoryOnlyPage = await mappingPage({ categoryCode: "kofe" });
+        assert.equal(categoryOnlyPage.statusCode, 200, categoryOnlyPage.body);
         assert.deepEqual(
-          legacyPage
+          categoryOnlyPage
             .json()
-            .items.map((row) => [row.displayName, row.mappingAvailable]),
-          [["Coffee mapping B", false]],
+            .items.map((row) => [
+              row.displayName,
+              row.mappingAvailable,
+              row.categoryCode,
+            ]),
+          [["Coffee mapping B", false, "kofe"]],
         );
         const mappedFilters = { categoryCode: "kofe", mappedOnly: "true" };
         const firstMapped = await mappingPage(mappedFilters);
