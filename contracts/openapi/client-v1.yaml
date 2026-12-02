@@ -215,6 +215,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/CatalogQuery"
         - $ref: "#/components/parameters/CatalogCategoryCode"
+        - $ref: "#/components/parameters/CatalogMappedOnly"
         - $ref: "#/components/parameters/Availability"
         - $ref: "#/components/parameters/SupplierDiscountBasisPoints"
         - $ref: "#/components/parameters/PageLimit"
@@ -1008,6 +1009,14 @@ components:
         minLength: 1
         maxLength: 100
         pattern: "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+    CatalogMappedOnly:
+      name: mappedOnly
+      in: query
+      required: false
+      description: При значении true возвращает только варианты с активной привязкой к предложению. Без параметра фильтр не применяется.
+      schema:
+        type: string
+        enum: ["true"]
     SupplierDiscountBasisPoints:
       name: supplierDiscountBasisPoints
       in: query

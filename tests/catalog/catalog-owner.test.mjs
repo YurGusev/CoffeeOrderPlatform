@@ -921,6 +921,7 @@ void test("CatalogStore calls its repository with exact search and pricing param
     5,
     null,
     null,
+    false,
   ]);
   assert.match(searchCalls[0].sql, /catalog\.active_snapshot_metadata/u);
   assert.match(searchCalls[0].sql, /catalog\.active_offer_mappings/u);
@@ -979,6 +980,7 @@ void test("CatalogStore calls its repository with exact search and pricing param
     4,
     null,
     null,
+    false,
   ]);
 
   for (const supplierDiscountBasisPoints of [1000, 3500]) {
@@ -999,12 +1001,14 @@ void test("CatalogStore calls its repository with exact search and pricing param
       5,
       supplierDiscountBasisPoints,
       null,
+      false,
     ]);
   }
 
   await store.search({
     query: "coffee",
     categoryCode: "kofe",
+    mappedOnly: true,
     availability: "Available",
     supplierDiscountBasisPoints: null,
     after,
@@ -1019,8 +1023,14 @@ void test("CatalogStore calls its repository with exact search and pricing param
     5,
     null,
     "kofe",
+    true,
   ]);
   assert.match(searchCalls.at(-1).sql, /product\.category_code = \$8/u);
+
+  assert.match(
+    searchCalls.at(-1).sql,
+    /\$9::boolean[^\n]*mapping\.mapping_state = 'Active'/u,
+  );
 
   searchRows = [];
   assert.deepEqual(

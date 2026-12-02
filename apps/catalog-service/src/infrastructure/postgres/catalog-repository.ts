@@ -20,6 +20,7 @@ type SearchParameters = readonly [
   number,
   1000 | 3500 | null,
   string | null,
+  boolean,
 ];
 type PricingParameters = readonly [string, string, number | null];
 type SearchDbRow = CatalogSearchRow & Readonly<{ cursorValid: boolean }>;
@@ -51,6 +52,7 @@ const SEARCH_SQL = `WITH metadata AS (
    WHERE strpos(lower(normalize(product.display_name, NFKC)), $1) > 0
      AND ($2::text IS NULL OR availability.state = $2)
      AND ($8::text IS NULL OR product.category_code = $8)
+     AND (NOT $9::boolean OR mapping.mapping_state = 'Active')
      AND ($7::integer IS NULL OR variant.supplier_promotions @> jsonb_build_array(jsonb_build_object('discountBasisPoints', $7::integer)))
      AND ($3::text IS NULL OR EXISTS (
        SELECT 1 FROM position WHERE position.sort_key_hash = $3
@@ -106,6 +108,7 @@ export class CatalogRepository {
     input: Readonly<{
       query: string;
       categoryCode: string | null;
+      mappedOnly?: true;
       availability: CatalogAvailability | null;
       supplierDiscountBasisPoints: 1000 | 3500 | null;
       after: CatalogCursorPosition | null;
@@ -122,6 +125,7 @@ export class CatalogRepository {
       input.limit,
       input.supplierDiscountBasisPoints,
       input.categoryCode,
+      input.mappedOnly ?? false,
     ] as SearchParameters);
     return result.rows;
   }

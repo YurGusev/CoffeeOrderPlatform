@@ -575,6 +575,11 @@ export type CatalogQuery = string;
 export type CatalogCategoryCode = string;
 
 /**
+ * При значении true возвращает только варианты с активной привязкой к предложению. Без параметра фильтр не применяется.
+ */
+export type CatalogMappedOnly = 'true';
+
+/**
  * Наличие правила поставщика 10% или 35%; без применения скидки к цене.
  */
 export type SupplierDiscountBasisPoints = 1000 | 3500;
@@ -742,6 +747,10 @@ export type SearchCatalogProductsData = {
      * Необязательный фильтр по стабильному коду категории поставщика (верхний уровень `root.slug`). Без параметра фильтр не применяется.
      */
     categoryCode?: string;
+    /**
+     * При значении true возвращает только варианты с активной привязкой к предложению. Без параметра фильтр не применяется.
+     */
+    mappedOnly?: 'true';
     availability?: 'Available' | 'Unavailable' | 'Stopped';
     /**
      * Наличие правила поставщика 10% или 35%; без применения скидки к цене.

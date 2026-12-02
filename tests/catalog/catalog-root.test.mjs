@@ -374,7 +374,14 @@ void test("public Catalog route validates actor/query, forwards to owner, and re
   };
   const ownerCalls = [];
   const previewCalls = [];
-  let ownerResult = { status: 200, body: searchResponse };
+  const categoryCode = "kofe";
+  let ownerResult = {
+    status: 200,
+    body: {
+      ...searchResponse,
+      items: searchResponse.items.map((item) => ({ ...item, categoryCode })),
+    },
+  };
   const configured = createConfiguredPublicAdapters(configuredContext, {
     fetch: async (path, options) => {
       if (path === "/api/client-v1/pricing/catalog-preview") {
@@ -424,7 +431,7 @@ void test("public Catalog route validates actor/query, forwards to owner, and re
   };
   const requestFor = (correlationId, permissions) => ({
     method: "GET",
-    url: "/api/client-v1/catalog/products?query=coffee&availability=Available&limit=5",
+    url: "/api/client-v1/catalog/products?query=coffee&availability=Available&categoryCode=kofe&mappedOnly=true&limit=5",
     headers: {
       "x-actor-context": issueActor(correlationId, permissions),
       "x-correlation-id": correlationId,
@@ -437,13 +444,19 @@ void test("public Catalog route validates actor/query, forwards to owner, and re
     requestFor(configuredCorrelationId, ["catalog:read"]),
   );
   assert.equal(configuredResponse.statusCode, 200, configuredResponse.body);
-  assert.deepEqual(configuredResponse.json(), pricedSearchResponse);
+  assert.deepEqual(configuredResponse.json(), {
+    ...pricedSearchResponse,
+    items: pricedSearchResponse.items.map((item) => ({
+      ...item,
+      categoryCode,
+    })),
+  });
   assert.equal(configuredResponse.headers["cache-control"], "no-store");
   assert.equal(ownerCalls.length, 1);
   const ownerCall = ownerCalls[0];
   assert.equal(
     ownerCall.path,
-    "/api/client-v1/catalog/products?query=coffee&availability=Available&limit=5",
+    "/api/client-v1/catalog/products?query=coffee&availability=Available&categoryCode=kofe&mappedOnly=true&limit=5",
   );
   assert.equal(ownerCall.options.method, "GET");
   assert.equal(

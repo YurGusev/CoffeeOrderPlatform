@@ -58,6 +58,7 @@ void test("Catalog query decoder validates source-contract fields and query erro
     decodeCatalogSearchQuery({
       query: "coffee",
       categoryCode: "chai-i-zielionyi-kofie-v-mieshkakh",
+      mappedOnly: "true",
       availability: "Available",
       limit: "50",
       cursor: "abc_-",
@@ -65,6 +66,7 @@ void test("Catalog query decoder validates source-contract fields and query erro
     {
       query: "coffee",
       categoryCode: "chai-i-zielionyi-kofie-v-mieshkakh",
+      mappedOnly: true,
       availability: "Available",
       limit: 50,
       cursor: "abc_-",
@@ -109,6 +111,13 @@ void test("Catalog query decoder validates source-contract fields and query erro
     { categoryCode: "x".repeat(101) },
     { categoryCode: 42 },
     { categoryCode: ["kofe"] },
+    { mappedOnly: false },
+    { mappedOnly: "false" },
+    { mappedOnly: "True" },
+    { mappedOnly: "1" },
+    { mappedOnly: "" },
+    { mappedOnly: true },
+    { mappedOnly: ["true", "true"] },
     { query: "coffee", unexpected: true },
   ])
     assert.equal(

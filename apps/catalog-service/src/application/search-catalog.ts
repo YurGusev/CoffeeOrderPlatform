@@ -34,6 +34,7 @@ export type CatalogPageStore = Readonly<{
     input: Readonly<{
       query: string;
       categoryCode: string | null;
+      mappedOnly?: true;
       availability: CatalogAvailability | null;
       supplierDiscountBasisPoints: 1000 | 3500 | null;
       after: CatalogCursorPosition | null;
@@ -103,6 +104,7 @@ function filterHash(
   availability: CatalogAvailability | undefined,
   supplierDiscountBasisPoints: 1000 | 3500 | undefined,
   categoryCode: string | undefined,
+  mappedOnly: true | undefined,
 ): string {
   return createHash("sha256")
     .update(
@@ -113,6 +115,7 @@ function filterHash(
           ? []
           : [supplierDiscountBasisPoints]),
         ...(categoryCode === undefined ? [] : [categoryCode]),
+        ...(mappedOnly ? [true] : []),
       ]),
       "utf8",
     )
@@ -253,6 +256,7 @@ export async function searchCatalog(
   input: Readonly<{
     query?: string;
     categoryCode?: string;
+    mappedOnly?: true;
     availability?: CatalogAvailability;
     supplierDiscountBasisPoints?: 1000 | 3500;
     limit?: number;
@@ -292,6 +296,7 @@ export async function searchCatalog(
     input.availability,
     input.supplierDiscountBasisPoints,
     input.categoryCode,
+    input.mappedOnly,
   );
   const cursor =
     input.cursor === undefined
@@ -300,6 +305,7 @@ export async function searchCatalog(
   const page = await store.search({
     query,
     categoryCode: input.categoryCode ?? null,
+    ...(input.mappedOnly ? { mappedOnly: true } : {}),
     availability: input.availability ?? null,
     supplierDiscountBasisPoints: input.supplierDiscountBasisPoints ?? null,
     after: cursor ?? null,
