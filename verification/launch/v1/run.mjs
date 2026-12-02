@@ -1727,7 +1727,7 @@ export async function verifyGateArtifacts(
         (owner) =>
           owner.migrationCount ===
             {
-              catalog: 12,
+              catalog: 14,
               customer: 3,
               integration: 7,
               orders: 24,
@@ -1777,7 +1777,7 @@ export async function verifyGateArtifacts(
     if (!receipt || typeof receipt !== "object" || Array.isArray(receipt))
       return "migrations oracle receipt is missing or invalid";
     const expectedOwners = [
-      ["catalog", 12],
+      ["catalog", 14],
       ["customer", 3],
       ["integration", 7],
       ["orders", 24],
