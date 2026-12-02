@@ -2,7 +2,6 @@ import { useEffect, useRef, useState, type ReactElement } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   Alert,
-  Badge,
   Button,
   Empty,
   Field,
@@ -124,14 +123,20 @@ export function NewOrderPage(): ReactElement {
   const routeState = location.state as {
     customerRef?: string;
     customerName?: string;
+    selectedProduct?: CatalogProductSummary;
   } | null;
   const routeCustomerName =
     routeState?.customerRef === customerRef
       ? routeState.customerName
       : undefined;
+  const routeSelectedProduct =
+    routeState?.selectedProduct?.productRef === productRefParam &&
+    routeState.selectedProduct.variantRef === variantRefParam
+      ? routeState.selectedProduct
+      : undefined;
   const [query, setQuery] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
-  const [onlyAvailable, setOnlyAvailable] = useState(false);
+  const [cursor, setCursor] = useState<string>();
   const [lines, setLines] = useState<StagedLine[]>([]);
   const [draftRef, setDraftRef] = useState<string>();
   const [phase, setPhase] = useState<"idle" | "creating" | "applying">("idle");
@@ -148,7 +153,8 @@ export function NewOrderPage(): ReactElement {
   const catalog = useCatalogSearch(
     session.actorRef,
     {
-      availability: onlyAvailable ? "Available" : "",
+      availability: "Available",
+      ...(cursor ? { cursor } : {}),
       orderRef: "",
       q: searchQuery,
     },
@@ -163,7 +169,20 @@ export function NewOrderPage(): ReactElement {
   const customerLabel =
     selectedCustomerName ??
     (validCustomerRef ? `Клиент ${customerRef}` : "Не выбран");
-  const products = catalog.data?.items ?? [];
+  const products = (catalog.data?.items ?? []).filter(
+    (product) =>
+      product.availability === "Available" && product.mappingAvailable,
+  );
+  const missingSelectedProduct =
+    Boolean(productRefParam && variantRefParam) &&
+    !routeSelectedProduct &&
+    catalog.isSuccess &&
+    !catalog.isFetching &&
+    !products.some(
+      (item) =>
+        item.productRef === productRefParam &&
+        item.variantRef === variantRefParam,
+    );
   const invalidLine = lines.find((line) => !isValidQuantity(line));
   const totalMinor = lines.reduce((sum, line) => sum + lineTotalMinor(line), 0);
   const totalUnits =
@@ -187,18 +206,24 @@ export function NewOrderPage(): ReactElement {
   }, [query]);
 
   useEffect(() => {
+    setCursor(undefined);
+  }, [searchQuery]);
+
+  useEffect(() => {
     if (!productRefParam || !variantRefParam) return;
-    const product = products.find(
-      (item) =>
-        item.productRef === productRefParam &&
-        item.variantRef === variantRefParam,
-    );
+    const product =
+      routeSelectedProduct ??
+      products.find(
+        (item) =>
+          item.productRef === productRefParam &&
+          item.variantRef === variantRefParam,
+      );
     if (!product) return;
     const key = `${productRefParam}:${variantRefParam}`;
     if (preaddedProduct.current === key) return;
     preaddedProduct.current = key;
     setLines((current) => addProduct(current, product));
-  }, [productRefParam, variantRefParam, products]);
+  }, [productRefParam, variantRefParam, products, routeSelectedProduct]);
 
   useEffect(() => {
     if (!draftRef || phase !== "applying") return;
@@ -253,7 +278,13 @@ export function NewOrderPage(): ReactElement {
   };
 
   const submit = (): void => {
-    if (!validCustomerRef || invalidLine || draftRef || phase !== "idle")
+    if (
+      !validCustomerRef ||
+      lines.length === 0 ||
+      invalidLine ||
+      draftRef ||
+      phase !== "idle"
+    )
       return;
     setApplyError(undefined);
     setAppliedCount(0);
@@ -261,12 +292,6 @@ export function NewOrderPage(): ReactElement {
     createDraft.mutate(customerRef, {
       onSuccess: (card) => {
         storeAcceptedOrderCard(queryClient, card);
-        if (stagedLines.current.length === 0) {
-          void navigate(`/app/orders/${encodeURIComponent(card.orderRef)}`, {
-            replace: true,
-          });
-          return;
-        }
         setDraftRef(card.orderRef);
         setPhase("applying");
       },
@@ -330,40 +355,55 @@ export function NewOrderPage(): ReactElement {
         </div>
 
         <section aria-label="Каталог товаров" className="composer-catalog">
-          <div className="composer-search">
-            <Field
-              aria-label="Поиск товара"
-              data-registry-search="true"
-              label="Найти товар"
-              onChange={setQuery}
-              value={query}
-            />
-            <span className="composer-shortcut" aria-hidden="true">
-              Ctrl K
-            </span>
-          </div>
-          <div
-            aria-label="Фильтр доступности"
-            className="composer-filters"
-            role="group"
-          >
-            <button
-              aria-pressed={!onlyAvailable}
-              className={`composer-filter${onlyAvailable ? "" : " is-active"}`}
-              onClick={() => setOnlyAvailable(false)}
-              type="button"
+          <div className="composer-filter-panel">
+            <div className="composer-search">
+              <Field
+                aria-label="Поиск товара"
+                data-registry-search="true"
+                label="Найти товар"
+                onChange={setQuery}
+                value={query}
+              />
+              <span className="composer-shortcut" aria-hidden="true">
+                Ctrl K
+              </span>
+            </div>
+            <div
+              aria-label="Фильтр по категории"
+              className="composer-filters"
+              role="group"
             >
-              Все
-            </button>
-            <button
-              aria-pressed={onlyAvailable}
-              className={`composer-filter${onlyAvailable ? " is-active" : ""}`}
-              onClick={() => setOnlyAvailable(true)}
-              type="button"
-            >
-              Доступные
-            </button>
+              <button
+                aria-pressed="true"
+                className="composer-filter is-active"
+                type="button"
+              >
+                Все
+              </button>
+              <button
+                aria-pressed="false"
+                className="composer-filter"
+                disabled
+                title="Категория недоступна в контракте каталога (#423)"
+                type="button"
+              >
+                Кофе
+              </button>
+              <button
+                aria-pressed="false"
+                className="composer-filter"
+                disabled
+                title="Категория недоступна в контракте каталога (#423)"
+                type="button"
+              >
+                Чай
+              </button>
+            </div>
           </div>
+          <p className="composer-filter-note">
+            «Кофе» и «Чай» недоступны: каталог не отдаёт признак категории, это
+            зафиксировано в #423.
+          </p>
           {searchQuery.length === 0 ? (
             <p className="composer-hint">
               Введите название товара или выберите из списка.
@@ -380,73 +420,70 @@ export function NewOrderPage(): ReactElement {
               onRefresh={() => void catalog.refetch()}
             />
           ) : null}
+          {missingSelectedProduct ? (
+            <Alert title="Товар не найден" tone="warning">
+              Точное чтение варианта вне загруженной страницы каталога пока не
+              поддержано — это зафиксировано в #423. Откройте{" "}
+              <Link href="/app/catalog">каталог</Link> и выберите товар заново.
+            </Alert>
+          ) : null}
           {catalog.isSuccess && products.length === 0 ? (
             <Empty
-              description="Измените запрос или снимите фильтр доступности."
+              description="Измените запрос. В каталоге нет доступных товаров с привязкой к AROMA."
               title="Товары не найдены"
             />
           ) : null}
           <div className="composer-products">
-            {products.map((product) => {
-              const addable =
-                product.availability === "Available" &&
-                product.mappingAvailable;
-              return (
-                <article
-                  className="composer-product"
-                  key={lineKey(product, undefined)}
-                >
-                  <div>
-                    <h3 className="composer-product-name">
-                      {product.displayName}
-                    </h3>
-                    <p className="composer-product-meta">
-                      {product.categoryName ?? "Без категории"} ·{" "}
-                      {unitLabels[product.unit]}
-                    </p>
-                    {product.availability !== "Available" ||
-                    !product.mappingAvailable ? (
-                      <Badge
-                        tone={
-                          product.availability === "Available"
-                            ? "warning"
-                            : "neutral"
-                        }
-                      >
-                        {product.availability === "Available"
-                          ? "Нет привязки к AROMA"
-                          : product.availability === "Stopped"
-                            ? "Остановлен"
-                            : "Недоступен"}
-                      </Badge>
-                    ) : null}
-                  </div>
-                  <div className="composer-product-actions">
-                    <span className="composer-product-price">
-                      {product.prices
-                        ? formatMoney(
-                            product.prices.saleUnitMinor,
-                            product.prices.currency,
-                          )
-                        : "Цена по запросу"}
-                    </span>
-                    <Button
-                      aria-label={`Добавить ${product.displayName} в заказ`}
-                      className="composer-add"
-                      isDisabled={!addable || busy}
-                      onPress={() =>
-                        setLines((current) => addProduct(current, product))
-                      }
-                      size="compact"
-                      variant="secondary"
-                    >
-                      <Icon name="add" size={14} />
-                    </Button>
-                  </div>
-                </article>
-              );
-            })}
+            {products.map((product) => (
+              <article
+                className="composer-product"
+                key={lineKey(product, undefined)}
+              >
+                <div>
+                  <h3 className="composer-product-name">
+                    {product.displayName}
+                  </h3>
+                  <p className="composer-product-meta">
+                    {product.categoryName ?? "Без категории"} ·{" "}
+                    {unitLabels[product.unit]}
+                  </p>
+                </div>
+                <div className="composer-product-actions">
+                  <span className="composer-product-price">
+                    {product.prices
+                      ? formatMoney(
+                          product.prices.saleUnitMinor,
+                          product.prices.currency,
+                        )
+                      : "Цена по запросу"}
+                  </span>
+                  <Button
+                    aria-label={`Добавить ${product.displayName} в заказ`}
+                    className="composer-add"
+                    isDisabled={busy}
+                    onPress={() =>
+                      setLines((current) => addProduct(current, product))
+                    }
+                    size="compact"
+                    variant="secondary"
+                  >
+                    <Icon name="add" size={14} />
+                  </Button>
+                </div>
+              </article>
+            ))}
           </div>
+          {catalog.data?.nextCursor ? (
+            <Button
+              className="composer-more"
+              isDisabled={catalog.isFetching}
+              onPress={() => setCursor(catalog.data?.nextCursor ?? undefined)}
+              size="compact"
+              variant="secondary"
+            >
+              Показать ещё
+            </Button>
+          ) : null}
         </section>
 
         <aside aria-label="Состав заказа" className="composer-cart">
@@ -592,6 +629,7 @@ export function NewOrderPage(): ReactElement {
               endIcon={<Icon name="chevron" size={14} />}
               isDisabled={
                 !validCustomerRef ||
+                lines.length === 0 ||
                 busy ||
                 Boolean(invalidLine) ||
                 Boolean(draftRef)

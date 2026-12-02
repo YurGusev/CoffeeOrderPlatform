@@ -2011,3 +2011,53 @@
     }
   }
 }
+
+@layer components {
+  .composer-filter-panel {
+    display: flex;
+    align-items: flex-end;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    margin-bottom: 6px;
+    padding: 10px 12px;
+    border: 1px solid var(--cos-aurora-border);
+    border-radius: 12px;
+    background: rgb(16 21 37 / 0.24);
+  }
+
+  .composer-filter-panel .composer-search {
+    flex: 1 1 260px;
+  }
+
+  .composer-filter-panel .composer-filters {
+    padding-bottom: 4px;
+  }
+
+  .composer-filter:disabled {
+    cursor: not-allowed;
+    opacity: 0.4;
+  }
+
+  .composer-filter-note {
+    margin: 0 0 10px;
+    color: var(--cos-aurora-muted);
+    font-size: 10px;
+  }
+
+  .composer-more {
+    margin-top: 12px;
+  }
+}
+
+.operator-shell .composer-submit[data-slot="button"] {
+  border-color: transparent;
+  border-radius: 100px;
+  background: var(--cos-aurora-primary);
+  color: var(--cos-aurora-primary-ink);
+  font-weight: 600;
+}
+
+.operator-shell .composer-submit[data-slot="button"]:hover:not(:disabled) {
+  background: #d9f0ff;
+  box-shadow: 0 4px 22px rgb(169 216 255 / 0.19);
+}

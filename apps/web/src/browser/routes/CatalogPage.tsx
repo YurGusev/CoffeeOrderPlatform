@@ -433,6 +433,25 @@ export function CatalogPage(): ReactElement {
                           </dd>
                         </div>
                       </dl>
+                      {!hasOrderRef &&
+                      product.availability === "Available" &&
+                      product.mappingAvailable ? (
+                        <div className="product-actions">
+                          <Button
+                            aria-label={`Добавить ${product.displayName} в новый заказ`}
+                            size="compact"
+                            variant="secondary"
+                            onPress={() =>
+                              navigate(
+                                `/app/orders/new?productRef=${encodeURIComponent(product.productRef)}&variantRef=${encodeURIComponent(product.variantRef)}`,
+                                { state: { selectedProduct: product } },
+                              )
+                            }
+                          >
+                            Добавить в новый заказ
+                          </Button>
+                        </div>
+                      ) : null}
                       {hasOrderRef ? (
                         <div className="product-actions">
                           <Field
