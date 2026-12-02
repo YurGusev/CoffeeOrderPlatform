@@ -138,6 +138,7 @@ export function CustomersPage(): ReactElement {
         <div className="search-row">
           <Field
             aria-label="Поиск клиента"
+            data-registry-search="true"
             label="Имя, телефон или email"
             maxLength={200}
             onChange={setDraftQuery}

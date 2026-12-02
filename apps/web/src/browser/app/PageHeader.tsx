@@ -2,26 +2,38 @@ import { useEffect, useRef, type ReactElement, type ReactNode } from "react";
 import { useLocation } from "react-router-dom";
 
 export function PageHeader({
+  action,
   children,
   description,
   eyebrow,
+  summary,
 }: Readonly<{
+  action?: ReactNode;
   children: ReactNode;
   description: string;
   eyebrow: string;
+  summary?: ReactNode;
 }>): ReactElement {
   const location = useLocation();
-  const heading = useRef<HTMLHeadingElement>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
-    heading.current?.focus({ preventScroll: true });
+    headingRef.current?.focus({ preventScroll: true });
   }, [location.pathname]);
   return (
     <header className="page-header">
-      <p className="eyebrow">{eyebrow}</p>
-      <h1 ref={heading} tabIndex={-1}>
-        {children}
-      </h1>
-      <p className="page-description">{description}</p>
+      <div className="page-header-copy">
+        <p className="eyebrow">{eyebrow}</p>
+        <h1 ref={headingRef} tabIndex={-1}>
+          {children}
+        </h1>
+        <p className="page-description">{description}</p>
+      </div>
+      {summary || action ? (
+        <div className="page-header-aside">
+          {summary ? <div className="page-summary">{summary}</div> : null}
+          {action}
+        </div>
+      ) : null}
     </header>
   );
 }

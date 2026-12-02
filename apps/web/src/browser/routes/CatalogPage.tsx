@@ -279,6 +279,7 @@ export function CatalogPage(): ReactElement {
         <div className="search-row catalog-search-row">
           <Field
             aria-label="Поиск товара"
+            data-registry-search="true"
             label="Название товара"
             maxLength={200}
             onChange={setDraftQuery}

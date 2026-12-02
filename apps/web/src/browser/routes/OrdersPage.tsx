@@ -122,6 +122,7 @@ export function OrdersPage(): ReactElement {
         <div className="orders-filters">
           <Field
             aria-label="Номер заказа"
+            data-registry-search="true"
             label="Номер заказа"
             maxLength={30}
             onChange={setDraftOrderRef}

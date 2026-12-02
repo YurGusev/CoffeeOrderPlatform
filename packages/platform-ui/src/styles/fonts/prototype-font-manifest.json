@@ -4,7 +4,7 @@
   "presentationSourceRepository": "https://github.com/YurGusev/CoffeeOrderSystem",
   "presentationSourceCommit": "3d4b30b1eaac14c77f41d8779f5e03c54cfacbef",
   "sourceFiles": {
-    "app/styles/tokens.css": "53f6217b7f552db075fe4112ff35c8e9d4ca956c6e6b6df6a9f2275eea9f518e",
+    "app/styles/tokens.css": "ca42784827a27502b1a2c64877faf0fc6de3e04c2a51eb32ee3a029d0c2b617f",
     "app/styles/global.css": "c6321333f43aa1eef75200b384c2b69610a2bc55c3db8d95840543809ff5b565"
   },
   "fontFiles": [
