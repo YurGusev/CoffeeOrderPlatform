@@ -104,7 +104,10 @@ lowercase slug) из `root.slug` верхнего уровня. `category.slug` 
 Публичный поиск принимает необязательный `categoryCode` и применяет его в SQL до
 `ORDER BY`/`LIMIT`, вместе с query, availability и supplier discount. Фильтр
 входит в подписанный cursor hash только при наличии, поэтому запрос без параметра
-сохраняет обратную совместимость и прежние cursor-хэши.
+сохраняет обратную совместимость и прежние cursor-хэши. Снимки, активированные до
+появления поля, остаются с `category_code IS NULL`; фильтр по коду для них
+возвращает пустую страницу, пока не активирован снапшот, экспортированный после
+этого изменения.
 
 Gateway вычисляет каждый source hash только как HMAC-SHA256 с dedicated key
 `aroma.catalogIdentityKeyV1`. Точное byte framing сообщения `M`:
