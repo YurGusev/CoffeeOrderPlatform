@@ -85,6 +85,7 @@ export type CatalogOwner = Readonly<{
   search: (
     input: Readonly<{
       query?: string;
+      categoryCode?: string;
       availability?: CatalogAvailability;
       supplierDiscountBasisPoints?: 1000 | 3500;
       limit: number;

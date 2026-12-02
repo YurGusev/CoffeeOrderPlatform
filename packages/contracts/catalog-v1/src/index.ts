@@ -87,6 +87,12 @@ const catalogProductSummarySchema = {
     variantRef: variantRefSchema,
     displayName: { type: "string", minLength: 1, maxLength: 200 },
     categoryName: { type: "string", minLength: 1, maxLength: 200 },
+    categoryCode: {
+      type: "string",
+      minLength: 1,
+      maxLength: 100,
+      pattern: "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+    },
     prices: clientV1Schemas.CatalogPrices,
     supplierPromotions: {
       type: "array",
@@ -153,6 +159,12 @@ const querySchema = {
   additionalProperties: false,
   properties: {
     query: { type: "string" },
+    categoryCode: {
+      type: "string",
+      minLength: 1,
+      maxLength: 100,
+      pattern: "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+    },
     availability: {
       type: "string",
       enum: ["Available", "Unavailable", "Stopped"],
@@ -219,6 +231,7 @@ export function isCatalogVariantRef(value: unknown): value is string {
 
 export type CatalogSearchQuery = Readonly<{
   query?: string;
+  categoryCode?: string;
   availability?: "Available" | "Unavailable" | "Stopped";
   supplierDiscountBasisPoints?: 1000 | 3500;
   limit?: number;
@@ -243,6 +256,7 @@ export function decodeCatalogSearchQuery(
       (key) =>
         ![
           "query",
+          "categoryCode",
           "availability",
           "supplierDiscountBasisPoints",
           "limit",
@@ -282,6 +296,9 @@ export function decodeCatalogSearchQuery(
     return undefined;
   const decoded = {
     ...(query === undefined ? {} : { query }),
+    ...(raw["categoryCode"] === undefined
+      ? {}
+      : { categoryCode: raw["categoryCode"] }),
     ...(raw["availability"] === undefined
       ? {}
       : { availability: raw["availability"] }),

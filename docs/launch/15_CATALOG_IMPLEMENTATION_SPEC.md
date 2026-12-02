@@ -75,7 +75,7 @@ SHA-256 конкатенации бинарных batch hashes в порядке
 Каждый item содержит обязательные `sourceProductKeyHash`,
 `sourceVariantKeyHash`, `sourceOfferKeyHash`, `displayName`, `unit`,
 `supplierUnitMinor`, `currency`, `availability`, `imageUrl` и
-`sourceIdentityScheme`; optional `categoryName`, `supplierPromotions` и `grindOptions` передаются
+`sourceIdentityScheme`; optional `categoryName`, `categoryCode`, `supplierPromotions` и `grindOptions` передаются
 только в typed contract. Raw provider identifiers, cookies и session ids не
 передаются. `offerRef` назначается Catalog при активации.
 
@@ -93,6 +93,18 @@ reconstruction SQL `NULL` восстанавливается как отсутс
 JSON `null`: canonical bytes, batch/content hashes прежних снимков не меняются.
 Активация сохраняет значение, включая перенос отсутствующих в новом снимке товаров;
 `active_products` и публичный поиск показывают факт из того же поколения.
+
+`categoryCode` — непустой стабильный код категории поставщика (1..100 символов,
+lowercase slug) из `root.slug` верхнего уровня. `category.slug` и
+`category.composite_slug` не используются; из названия товара, SKU или помола код
+не выводится. Если `root` или `root.slug` отсутствует либо равен `null`, поле не
+передаётся. `categoryCode` хранится в nullable `snapshot_products.category_code` и
+`products.category_code` (forward migrations `0013_catalog_category_code` и
+`0014_active_catalog_category_code`) и не участвует в identity hash.
+Публичный поиск принимает необязательный `categoryCode` и применяет его в SQL до
+`ORDER BY`/`LIMIT`, вместе с query, availability и supplier discount. Фильтр
+входит в подписанный cursor hash только при наличии, поэтому запрос без параметра
+сохраняет обратную совместимость и прежние cursor-хэши.
 
 Gateway вычисляет каждый source hash только как HMAC-SHA256 с dedicated key
 `aroma.catalogIdentityKeyV1`. Точное byte framing сообщения `M`:
@@ -398,7 +410,7 @@ Catalog восстанавливает полный sort key по refs из то
 
 Response: `{snapshotRevision, items, nextCursor}`. Item содержит только
 `productRef`, `variantRef`, `displayName`, `unit`, `availability`,
-`mappingAvailable`, `imageUrl?`, `categoryName?`, `prices?`, `supplierPromotions?`. `offerRef`, source hashes,
+`mappingAvailable`, `imageUrl?`, `categoryName?`, `categoryCode?`, `prices?`, `supplierPromotions?`. `offerRef`, source hashes,
 provider identifiers и session data публично не возвращаются.
 
 По решению владельца #262 каталог показывает обе цены за `unit`:

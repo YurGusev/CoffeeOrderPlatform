@@ -51,6 +51,8 @@ export type ProviderCatalogProduct = Readonly<{
   productId: string;
   name: string;
   categoryName?: string;
+  /** Stable top-level provider category code (`root.slug`). */
+  categoryCode?: string;
   offers: readonly ProviderCatalogOffer[];
   discounts: readonly ProviderCatalogDiscount[];
   /** These are optional at decode time for legacy test doubles; production normalization requires them. */
@@ -603,6 +605,9 @@ export function decodeCatalogPage(body: unknown): ProviderCatalogPage {
       category === undefined || category === null
         ? undefined
         : record(category)["name"];
+    const root = product["root"];
+    const categoryCode =
+      root === undefined || root === null ? undefined : record(root)["slug"];
     const images = optionalProviderImages(product);
     const productOnStop = optionalBoolean(product, "product_on_stop");
     const showOnWholesale = optionalBoolean(product, "show_on_wholesale");
@@ -621,6 +626,9 @@ export function decodeCatalogPage(body: unknown): ProviderCatalogPage {
       ...(categoryName === undefined || categoryName === null
         ? {}
         : { categoryName: text(categoryName) }),
+      ...(categoryCode === undefined || categoryCode === null
+        ? {}
+        : { categoryCode: text(categoryCode) }),
       ...(productOnStop === undefined ? {} : { productOnStop }),
       ...(showOnWholesale === undefined ? {} : { showOnWholesale }),
       ...(soldByPiece === undefined ? {} : { soldByPiece }),

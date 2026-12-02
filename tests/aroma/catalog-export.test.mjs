@@ -587,14 +587,38 @@ void test("catalog export carries normalized supplier promotions and strips prov
   const records = parse(
     await collect(
       makeStream([
-        { ...offer(0), categoryName: "Чай", supplierPromotions: [promotion] },
+        {
+          ...offer(0),
+          categoryName: "Чай",
+          categoryCode: "chai-i-zielionyi-kofie-v-mieshkakh",
+          supplierPromotions: [promotion],
+        },
       ]),
     ),
   );
   assert.equal(records[1].items[0].categoryName, "Чай");
+  assert.equal(
+    records[1].items[0].categoryCode,
+    "chai-i-zielionyi-kofie-v-mieshkakh",
+  );
   for (const categoryName of [null, "", "x".repeat(201), 42]) {
     const rejected = parse(
       await collect(makeStream([{ ...offer(0), categoryName }])),
+    );
+    assert.equal(rejected.at(-1).recordType, "snapshot-failed");
+    assert.equal(rejected.at(-1).code, "INVALID_STREAM");
+  }
+  for (const categoryCode of [
+    null,
+    "",
+    "Kofe",
+    "kofe_chai",
+    "kofe--chai",
+    "x".repeat(101),
+    42,
+  ]) {
+    const rejected = parse(
+      await collect(makeStream([{ ...offer(0), categoryCode }])),
     );
     assert.equal(rejected.at(-1).recordType, "snapshot-failed");
     assert.equal(rejected.at(-1).code, "INVALID_STREAM");
