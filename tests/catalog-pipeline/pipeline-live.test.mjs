@@ -160,7 +160,6 @@ async function migrate(adminClient) {
     "0009_active_snapshot_freshness",
     "0011_active_catalog_category",
     "0012_active_supplier_promotions",
-    "0013_catalog_category_code",
     "0014_active_catalog_category_code",
   ])
     await adminClient.query(
