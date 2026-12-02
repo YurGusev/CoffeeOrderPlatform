@@ -5,16 +5,11 @@ import {
   Badge,
   Button,
   Dialog,
-  Empty,
   Field,
   Link,
   Loading,
 } from "@coffee-platform/ui";
-import type {
-  CatalogProductSummary,
-  OrderCardResponse,
-  OrderItem,
-} from "@coffee-platform/generated-client-v1";
+import type { OrderCardResponse } from "@coffee-platform/generated-client-v1";
 import { useParams, useSearchParams } from "react-router-dom";
 import { ApiError } from "../api/client.js";
 import { isFatalOrderCardReadError } from "../api/order-card.js";
@@ -22,11 +17,10 @@ import { compareDecimalVersion, formatMoney } from "../api/format.js";
 import { ProblemAlert, problemFieldError } from "../api/problem.js";
 import {
   useConfirmOrder,
-  useDeleteOrderItem,
   useOrderCard,
-  useQuoteAndPutItem,
   useRequestReconciliation,
 } from "../api/remote.js";
+import { OrderItemsEditor } from "../features/aurora/OrderItemsEditor.js";
 import { PageHeader } from "../app/PageHeader.js";
 import { queryKeys } from "../app/query-keys.js";
 import { useSession } from "../app/session.js";
@@ -58,12 +52,6 @@ function isConflict(error: unknown): boolean {
   );
 }
 
-function isStaleQuote(error: unknown): boolean {
-  return (
-    error instanceof ApiError && error.problem.code === "ORDER_QUOTE_STALE"
-  );
-}
-
 export function OrderCardPage(): ReactElement {
   const { orderRef = "" } = useParams();
   return <OrderCardContent key={orderRef} orderRef={orderRef} />;
@@ -75,27 +63,18 @@ function OrderCardContent({
   const session = useSession();
   const queryClient = useQueryClient();
   const [routeParams] = useSearchParams();
-  const [quantities, setQuantities] = useState<Record<string, string>>({});
   const [confirmOpen, setConfirmOpen] = useState(false);
-  const [deleteTarget, setDeleteTarget] = useState<OrderItem>();
+  const [itemsDirty, setItemsDirty] = useState(false);
+  const [itemsPending, setItemsPending] = useState(false);
   const [reconcileOpen, setReconcileOpen] = useState(false);
   const [reconcileReason, setReconcileReason] = useState("");
   const [reconciliationProjectionVersion, setReconciliationProjectionVersion] =
     useState<string>();
   const dialogReturnFocusRef = useRef<HTMLButtonElement>(null);
   const confirmCancelRef = useRef<HTMLButtonElement>(null);
-  const deleteCancelRef = useRef<HTMLButtonElement>(null);
   const reconcileReasonRef = useRef<HTMLInputElement>(null);
-  const itemsHeadingRef = useRef<HTMLHeadingElement>(null);
   const orderKey = queryKeys.orderDetail(orderRef);
   const order = useOrderCard(session.actorRef, orderRef);
-  const quoteAndPut = useQuoteAndPutItem(session.actorRef, orderRef);
-  const removeItem = useDeleteOrderItem(session.actorRef, orderRef, () => {
-    setDeleteTarget(undefined);
-    window.requestAnimationFrame(() =>
-      window.requestAnimationFrame(() => itemsHeadingRef.current?.focus()),
-    );
-  });
   const confirmOrder = useConfirmOrder(session.actorRef, orderRef, () =>
     setConfirmOpen(false),
   );
@@ -106,21 +85,12 @@ function OrderCardContent({
     setReconcileOpen(false);
     setReconcileReason("");
   });
-  const mutationErrors = [
-    quoteAndPut.error,
-    removeItem.error,
-    confirmOrder.error,
-    reconcile.error,
-  ];
+  const mutationErrors = [confirmOrder.error, reconcile.error];
   const conflictError = mutationErrors.find(isConflict);
   const currentError = mutationErrors.find(
     (error) => error && !isConflict(error),
   );
-  const pending =
-    quoteAndPut.isPending ||
-    removeItem.isPending ||
-    confirmOrder.isPending ||
-    reconcile.isPending;
+  const pending = itemsPending || confirmOrder.isPending || reconcile.isPending;
   const reconcileReasonError = problemFieldError(reconcile.error, "reason");
 
   useEffect(() => {
@@ -136,8 +106,6 @@ function OrderCardContent({
   };
 
   const resetMutationErrors = (): void => {
-    quoteAndPut.reset();
-    removeItem.reset();
     confirmOrder.reset();
     reconcile.reset();
   };
@@ -181,14 +149,10 @@ function OrderCardContent({
     );
   if (!order.data) return <Loading label="Загружаем Order Card" />;
   const card = order.data;
-  const editable = card.allowedActions.includes("edit-items");
+  const editable =
+    card.status === "Draft" && card.allowedActions.includes("edit-items");
   const confirmable = card.allowedActions.includes("confirm");
-  const hasUnsavedQuantities =
-    editable &&
-    card.items.some((item) => {
-      const quantity = quantities[item.itemRef];
-      return quantity !== undefined && quantity !== item.quantity;
-    });
+  const hasUnsavedQuantities = itemsDirty;
   const waitingForReconciliationRefresh =
     reconcile.isSuccess &&
     (reconciliationProjectionVersion === undefined ||
@@ -202,12 +166,6 @@ function OrderCardContent({
     ["OutOfSync", "Blocked", "UnknownOutcome"].includes(card.aroma.state) &&
     card.allowedActions.includes("request-aroma-reconciliation");
 
-  const productForItem = (
-    item: OrderItem,
-  ): Pick<CatalogProductSummary, "productRef" | "variantRef"> => ({
-    productRef: item.productRef,
-    variantRef: item.variantRef,
-  });
   const hasOrderActions =
     confirmable || canReconcile || card.aroma.state === "UnknownOutcome";
   const actionPanel = hasOrderActions ? (
@@ -328,109 +286,14 @@ function OrderCardContent({
         </Alert>
       ))}
       {currentError ? <ProblemAlert error={currentError} /> : null}
-      {isStaleQuote(currentError) ? (
-        <Alert title="Цена устарела" tone="warning">
-          Данные формы сохранены. Нажмите действие товара ещё раз, чтобы
-          получить новую цену.
-        </Alert>
-      ) : null}
       {card.status === "Confirmed" ? actionPanel : null}
 
-      <section aria-labelledby="items-title" className="surface">
-        <div className="section-heading">
-          <div>
-            <p className="eyebrow">ПОЗИЦИИ</p>
-            <h2 id="items-title" ref={itemsHeadingRef} tabIndex={-1}>
-              Состав заказа
-            </h2>
-          </div>
-          <span>{card.items.length}</span>
-        </div>
-        {card.items.length === 0 ? (
-          <Empty
-            description="Откройте каталог и добавьте первый товар."
-            title="Черновик пока пуст"
-          />
-        ) : null}
-        <div className="item-list">
-          {card.items.map((item) => {
-            const quantity = editable
-              ? (quantities[item.itemRef] ?? item.quantity)
-              : item.quantity;
-            return (
-              <article
-                aria-label={`Позиция заказа ${item.itemRef}`}
-                className="order-item"
-                key={item.itemRef}
-              >
-                <div>
-                  <h3>{item.displayName}</h3>
-                  <p>
-                    {formatMoney(item.lineTotalMinor, card.pricing?.currency)}
-                  </p>
-                  <small>Позиция {item.linePosition}</small>
-                  {item.grindDisplayName ? (
-                    <small>Помол: {item.grindDisplayName}</small>
-                  ) : null}
-                </div>
-                <Field
-                  aria-label={`Количество ${item.displayName}`}
-                  isDisabled={!editable || pending}
-                  label="Количество"
-                  onChange={(value) =>
-                    setQuantities((current) => ({
-                      ...current,
-                      [item.itemRef]: value,
-                    }))
-                  }
-                  value={quantity}
-                />
-                <div className="item-actions">
-                  <Button
-                    isDisabled={!editable || pending}
-                    onPress={() =>
-                      quoteAndPut.mutate(
-                        {
-                          itemRef: item.itemRef,
-                          product: productForItem(item),
-                          quantity,
-                          ...(item.sourceGrindKeyHash
-                            ? { sourceGrindKeyHash: item.sourceGrindKeyHash }
-                            : {}),
-                        },
-                        {
-                          onSuccess: () =>
-                            setQuantities((current) => {
-                              const next = { ...current };
-                              delete next[item.itemRef];
-                              return next;
-                            }),
-                        },
-                      )
-                    }
-                    size="compact"
-                    variant="secondary"
-                  >
-                    Обновить
-                  </Button>
-                  <Button
-                    isDisabled={!editable || pending}
-                    onPress={(event) => {
-                      dialogReturnFocusRef.current =
-                        event.target as HTMLButtonElement;
-                      setDeleteTarget(item);
-                    }}
-                    size="compact"
-                    variant="danger"
-                  >
-                    Удалить
-                  </Button>
-                </div>
-              </article>
-            );
-          })}
-        </div>
-      </section>
+      <OrderItemsEditor
+        actorRef={session.actorRef}
+        card={card}
+        onDirtyChange={setItemsDirty}
+        onPendingChange={setItemsPending}
+      />
 
       {editable ? (
         <section className="surface command-bar">
@@ -481,48 +344,6 @@ function OrderCardContent({
         title="Подтвердить заказ?"
       >
         <p>Проверьте состав и итоговую сумму перед отправкой команды.</p>
-      </Dialog>
-
-      <Dialog
-        {...(deleteTarget
-          ? {
-              description: `Позиция «${deleteTarget.displayName}» будет удалена из текущего черновика.`,
-            }
-          : {})}
-        footer={
-          <>
-            <Button
-              onPress={() => setDeleteTarget(undefined)}
-              ref={deleteCancelRef}
-              variant="quiet"
-            >
-              Отмена
-            </Button>
-            <Button
-              isPending={removeItem.isPending}
-              onPress={() => {
-                if (deleteTarget) removeItem.mutate(deleteTarget.itemRef);
-              }}
-              variant="danger"
-            >
-              Удалить
-            </Button>
-          </>
-        }
-        initialFocusRef={deleteCancelRef}
-        isKeyboardDismissDisabled={removeItem.isPending}
-        isOpen={Boolean(deleteTarget)}
-        onOpenChange={(open) => {
-          if (!open && !removeItem.isPending) setDeleteTarget(undefined);
-        }}
-        onRequestClose={() => !removeItem.isPending}
-        returnFocusRef={dialogReturnFocusRef}
-        title="Удалить позицию?"
-      >
-        <p>
-          После успешной команды итоговая сумма будет взята из обновлённой
-          карточки заказа.
-        </p>
       </Dialog>
 
       <Dialog

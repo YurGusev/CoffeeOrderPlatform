@@ -1495,6 +1495,62 @@ async function happyPath(context: BrowserContext): Promise<void> {
   await uncategorizedPage.close();
 }
 
+async function newOrderComposer(context: BrowserContext): Promise<void> {
+  const page = await context.newPage();
+  const telemetry = await installCommonMocks(page, {
+    multipleCatalogProducts: true,
+  });
+  await page.goto(
+    `${origin}/app/orders/new?customerRef=${customerRef}&productRef=${productRef}&variantRef=${variantRef}`,
+    { waitUntil: "networkidle" },
+  );
+  await page.getByRole("heading", { name: "Новый заказ" }).waitFor();
+  await expect(page.getByRole("combobox", { name: "Клиент" })).toHaveValue(
+    customerRef,
+  );
+  await page.getByRole("heading", { name: "Капучино" }).waitFor();
+  const quantity = page.getByRole("textbox", { name: "Количество Капучино" });
+  await expect(quantity).toHaveValue("1");
+  await quantity.fill("3");
+  const availableFilter = page.getByRole("button", {
+    name: "Доступные",
+    exact: true,
+  });
+  assert.equal(await availableFilter.getAttribute("aria-pressed"), "false");
+  await availableFilter.click();
+  assert.equal(await availableFilter.getAttribute("aria-pressed"), "true");
+  const searched = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return (
+      url.pathname === "/api/client-v1/catalog/products" &&
+      url.searchParams.get("query") === "капучино"
+    );
+  });
+  await page.getByRole("textbox", { name: "Поиск товара" }).fill("капучино");
+  await searched;
+  await capture(page, "new-order-composer-1280.png");
+  await assertNoSeriousA11y(page, "new-order-composer");
+
+  await page.getByRole("button", { name: "Создать черновик" }).click();
+  await page.getByRole("heading", { name: "Иван Петров" }).waitFor();
+  await page.getByRole("heading", { name: "Состав заказа" }).waitFor();
+  assert.equal(telemetry.draftRequests.length, 1);
+  const draftRequest = JSON.parse(telemetry.draftRequests[0]?.body ?? "{}");
+  assert.equal(draftRequest.customerRef, customerRef);
+  assert.equal(telemetry.quoteRequests.length, 1);
+  assert.equal(telemetry.putRequests.length, 1);
+  const quoteRequest = JSON.parse(telemetry.quoteRequests[0] ?? "{}");
+  assert.equal(quoteRequest.lines[0].quantity, "3");
+  assert.equal(quoteRequest.lines[0].sourceGrindKeyHash, grindHash);
+  const putRequest = JSON.parse(telemetry.putRequests[0] ?? "{}");
+  assert.equal(putRequest.quantity, "3");
+  assert.equal(putRequest.sourceGrindKeyHash, grindHash);
+  await expect(
+    page.getByRole("textbox", { name: "Количество Капучино" }),
+  ).toHaveValue("2");
+  await page.close();
+}
+
 async function ambiguousRecovery(context: BrowserContext): Promise<void> {
   const page = await context.newPage();
   await captureBrowserTelemetry(page);
@@ -5396,6 +5452,7 @@ async function main(): Promise<void> {
     }
     if (["all", "accessibility", "routes"].includes(group))
       await happyPath(context);
+    if (["all", "routes"].includes(group)) await newOrderComposer(context);
     if (["all", "routes"].includes(group)) {
       await orderRouteDialogsResetOnBrowserBack(context);
       await ordersCatalogFiltersAndCardReturn(context);

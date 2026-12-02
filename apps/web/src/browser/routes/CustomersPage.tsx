@@ -121,6 +121,12 @@ export function CustomersPage(): ReactElement {
         closeCustomerDialog(true);
         void navigate(
           `/app/orders/new?customerRef=${encodeURIComponent(customer.customerRef)}`,
+          {
+            state: {
+              customerRef: customer.customerRef,
+              customerName: customer.displayName,
+            },
+          },
         );
       },
     });
@@ -197,6 +203,12 @@ export function CustomersPage(): ReactElement {
                     onPress={() =>
                       navigate(
                         `/app/orders/new?customerRef=${encodeURIComponent(customer.customerRef)}`,
+                        {
+                          state: {
+                            customerRef: customer.customerRef,
+                            customerName: customer.displayName,
+                          },
+                        },
                       )
                     }
                     variant="secondary"
