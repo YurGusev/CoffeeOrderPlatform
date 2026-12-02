@@ -3,6 +3,7 @@ import { isSpanContextValid, trace } from "@opentelemetry/api";
 import type { IdempotencyKey } from "@coffee-platform/idempotency";
 import {
   isOrderCardResponse,
+  isOrderListResponse,
   isReconciliationAcceptedResponse,
   isOrderDraftCreateRequest,
   isOrderItemPutRequest,
@@ -29,6 +30,7 @@ import { upsertItem } from "../application/upsert-item.js";
 import { deleteItem } from "../application/delete-item.js";
 import { confirmOrder } from "../application/confirm-order.js";
 import { getOrderCard } from "../application/get-order-card.js";
+import { listOrders } from "../application/list-orders.js";
 import { requestAromaReconciliation } from "../application/request-aroma-reconciliation.js";
 
 type App = Parameters<
@@ -42,6 +44,7 @@ type Request = Readonly<{
   url: string;
   body: unknown;
   params: unknown;
+  query: unknown;
   routeOptions: Readonly<{ url: string | undefined }>;
   runtimeContext:
     import("@coffee-platform/runtime").RuntimeRequestContext | null;
@@ -56,6 +59,7 @@ type Reply = {
 type Operation =
   | "createOrderDraft"
   | "getOrderCard"
+  | "listOrders"
   | "upsertOrderItem"
   | "removeOrderItem"
   | "confirmOrder"
@@ -101,6 +105,7 @@ type Store = Pick<
   | "confirm"
   | "requestReconciliation"
   | "getCard"
+  | "listOrders"
   | "precheck"
   | "preflightPut"
   | "replay"
@@ -146,6 +151,7 @@ const BASE = "/api/client-v1/orders";
 const permissions: Readonly<Record<Operation, string>> = {
   createOrderDraft: "orders:create",
   getOrderCard: "orders:read:any",
+  listOrders: "orders:read:any",
   upsertOrderItem: "orders:edit:any",
   removeOrderItem: "orders:edit:any",
   confirmOrder: "orders:confirm:any",
@@ -153,6 +159,7 @@ const permissions: Readonly<Record<Operation, string>> = {
 };
 const paths = {
   create: `${BASE}/drafts`,
+  list: BASE,
   get: `${BASE}/:orderRef`,
   put: `${BASE}/:orderRef/items/:itemRef`,
   remove: `${BASE}/:orderRef/items/:itemRef`,
@@ -161,6 +168,7 @@ const paths = {
 };
 const status: Readonly<Record<string, number>> = {
   VALIDATION_FAILED: 400,
+  INVALID_CURSOR: 400,
   AUTHENTICATION_REQUIRED: 401,
   ACTOR_CONTEXT_INVALID: 403,
   ORDER_NOT_FOUND: 404,
@@ -253,6 +261,7 @@ function codeOf(e: unknown): string {
     if (
       [
         "VALIDATION_FAILED",
+        "INVALID_CURSOR",
         "IDEMPOTENCY_LOOKUP_UNAVAILABLE",
         "ORDER_NOT_FOUND",
         "ORDER_ITEM_NOT_FOUND",
@@ -543,6 +552,26 @@ export function registerOrdersRoutes(app: App, a: OrdersHttpAdapters): void {
         );
         if ("kind" in outcome) return replayCard(r, p, outcome, 201);
         return sendCard(r, p, outcome, outcome.body.orderRef, [201]);
+      } catch (e) {
+        return problem(r, p, codeOf(e));
+      }
+    }),
+  });
+  app.get(paths.list, {
+    ...common,
+    handler: traced("orders.http.list", async (r: Request, p: Reply) => {
+      const c = ctx(r),
+        claims = await authorize(r, p, a, "listOrders", c);
+      if (!claims) return p;
+      if (r.body !== undefined) return problem(r, p, "VALIDATION_FAILED");
+      try {
+        const page = await listOrders(a.owner.store, {
+          query: r.query,
+          correlationId: c.correlationId,
+          signal: c.signal,
+        });
+        if (!isOrderListResponse(page)) return problem(r, p, "INTERNAL_ERROR");
+        return p.header("cache-control", "no-store").code(200).send(page);
       } catch (e) {
         return problem(r, p, codeOf(e));
       }

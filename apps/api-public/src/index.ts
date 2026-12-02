@@ -47,6 +47,7 @@ import {
   isOrderConfirmRequest,
   isOrderDraftCreateRequest,
   isOrderItemPutRequest,
+  isOrderListResponse,
   isOrderRef,
   isOrdersIdempotencyKey,
   isOrdersProblem,
@@ -139,10 +140,12 @@ type OrdersOperationId =
   | "removeOrderItem"
   | "confirmOrder"
   | "requestAromaReconciliation"
-  | "getOrderCard";
+  | "getOrderCard"
+  | "listOrders";
 const ordersPermissionByOperation = {
   createOrderDraft: "orders:create",
   getOrderCard: "orders:read:any",
+  listOrders: "orders:read:any",
   upsertOrderItem: "orders:edit:any",
   removeOrderItem: "orders:edit:any",
   confirmOrder: "orders:confirm:any",
@@ -565,6 +568,12 @@ const ordersAllowedProblemCodes: Readonly<
     404: ["ORDER_NOT_FOUND"],
     500: ["INTERNAL_ERROR"],
   },
+  listOrders: {
+    400: ["VALIDATION_FAILED", "INVALID_CURSOR"],
+    401: ["AUTHENTICATION_REQUIRED"],
+    403: ["ACTOR_CONTEXT_INVALID"],
+    500: ["INTERNAL_ERROR"],
+  },
 });
 
 function sendOrdersForward(
@@ -586,12 +595,15 @@ function sendOrdersForward(
     confirmOrder: 200,
     requestAromaReconciliation: 202,
     getOrderCard: 200,
+    listOrders: 200,
   };
   if (result.status === successStatus[operationId]) {
     const validBody =
       operationId === "requestAromaReconciliation"
         ? isReconciliationAcceptedResponse(result.body)
-        : isOrderCardResponse(result.body);
+        : operationId === "listOrders"
+          ? isOrderListResponse(result.body)
+          : isOrderCardResponse(result.body);
     if (!validBody)
       return sendProblem(
         reply,
@@ -633,7 +645,11 @@ function sendOrdersForward(
         ),
       );
     }
-    if (result.replayed === true && operationId !== "getOrderCard")
+    if (
+      result.replayed === true &&
+      operationId !== "getOrderCard" &&
+      operationId !== "listOrders"
+    )
       reply.header("idempotency-replayed", "true");
     return reply.code(result.status).send(result.body);
   }
@@ -800,7 +816,11 @@ async function forwardOrder(
     );
   const requestContext = context(
     request,
-    operationId === "getOrderCard" ? 1_000 : undefined,
+    operationId === "getOrderCard"
+      ? 1_000
+      : operationId === "listOrders"
+        ? 2_000
+        : undefined,
   );
   let claims: ActorContextClaims;
   try {
@@ -1860,6 +1880,46 @@ export function registerPublicRoutes(
       );
     },
   });
+
+  app.get("/api/client-v1/orders", {
+    config: { runtimeDeadlineProfile: "defaultMs" },
+    schema: {
+      response: {
+        200: ordersContractSchemas.listResponse,
+        400: ordersContractSchemas.problem,
+        401: ordersContractSchemas.problem,
+        403: ordersContractSchemas.problem,
+        500: ordersContractSchemas.problem,
+      },
+    },
+    handler: async (request, rawReply) => {
+      const reply = rawReply as unknown as Reply;
+      if (
+        request.body !== undefined ||
+        ["idempotency-key", "idempotency-replay-only", "if-match-version"].some(
+          (name) => header(request, name) !== undefined,
+        )
+      )
+        return sendProblem(
+          reply,
+          problem(
+            request,
+            400,
+            "VALIDATION_FAILED",
+            "Request body or headers are invalid",
+          ),
+        );
+      return forwardOrder(
+        request,
+        reply,
+        adapters,
+        "listOrders",
+        "GET",
+        request.url,
+        undefined,
+      );
+    },
+  });
 }
 
 export function createHttpCustomerClient(
@@ -2197,6 +2257,7 @@ export function createHttpOrdersClient(
               confirmOrder: 200,
               requestAromaReconciliation: 202,
               getOrderCard: 200,
+              listOrders: 200,
             } satisfies Record<OrdersOperationId, number>
           )[operationId] ||
         ordersAllowedProblemCodes[operationId][response.status] !== undefined;
@@ -2212,6 +2273,7 @@ export function createHttpOrdersClient(
             confirmOrder: 200,
             requestAromaReconciliation: 202,
             getOrderCard: 200,
+            listOrders: 200,
           } satisfies Record<OrdersOperationId, number>
         )[operationId];
       if (
@@ -2233,7 +2295,9 @@ export function createHttpOrdersClient(
         const valid =
           operationId === "requestAromaReconciliation"
             ? isReconciliationAcceptedResponse(responseBody)
-            : isOrderCardResponse(responseBody);
+            : operationId === "listOrders"
+              ? isOrderListResponse(responseBody)
+              : isOrderCardResponse(responseBody);
         if (!valid)
           throw new Error("orders owner returned invalid response body");
       } else if (

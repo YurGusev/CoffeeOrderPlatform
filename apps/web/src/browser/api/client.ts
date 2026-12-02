@@ -4,7 +4,9 @@ import type {
   CustomerCreateRequest,
   CustomerResponse,
   CustomerSearchResponse,
+  ListOrdersData,
   OrderCardResponse,
+  OrderListResponse,
   OrderItemPutRequest,
   PricingQuoteCreateRequest,
   PricingQuoteResponse,
@@ -484,6 +486,8 @@ function encoded(ref: string): string {
   return encodeURIComponent(ref);
 }
 
+export type OrderListQuery = NonNullable<ListOrdersData["query"]>;
+
 export const api = {
   getSession: (signal?: AbortSignal): Promise<BrowserSession> =>
     request({
@@ -570,6 +574,25 @@ export const api = {
       method: "POST",
       path: "/api/client-v1/orders/drafts",
       schema: clientSchemas["OrderCardResponse"],
+    }),
+  listOrders: (
+    input: OrderListQuery,
+    signal?: AbortSignal,
+  ): Promise<OrderListResponse> =>
+    request({
+      expected: [200],
+      method: "GET",
+      path: search("/api/client-v1/orders", {
+        status: input.status,
+        createdFrom: input.createdFrom,
+        createdTo: input.createdTo,
+        orderRef: input.orderRef,
+        customerRef: input.customerRef,
+        cursor: input.cursor,
+        limit: "20",
+      }),
+      schema: clientSchemas["OrderListResponse"],
+      ...(signal ? { signal } : {}),
     }),
   getOrderCard: (
     orderRef: string,

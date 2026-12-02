@@ -264,6 +264,24 @@ export type AromaCard = {
   blockers: Array<OrderBlocker>;
 };
 
+export type OrderListCustomer = {
+  customerRef: IdentifiersV1SchemaCustomerRef;
+  displayName: string;
+};
+
+export type OrderSummary = {
+  orderRef: IdentifiersV1SchemaOrderRef;
+  createdAt: MoneyVersionTimeV1SchemaTimestamp;
+  status: 'Draft' | 'Confirmed';
+  customer: OrderListCustomer;
+  totalMinor: MoneyVersionTimeV1SchemaMoneyMinor | null;
+};
+
+export type OrderListResponse = {
+  items: Array<OrderSummary>;
+  nextCursor: string | null;
+};
+
 export type OrderCardResponse = {
   orderRef: IdentifiersV1SchemaOrderRef;
   version: IdentifiersV1SchemaVersion;
@@ -556,6 +574,33 @@ export type Availability = 'Available' | 'Unavailable' | 'Stopped';
 
 export type PageLimit = number;
 
+/**
+ * Optional exact Order status filter.
+ */
+export type OrderListStatus = 'Draft' | 'Confirmed';
+
+/**
+ * Inclusive lower bound for the Order creation instant.
+ */
+export type OrderListCreatedFrom = MoneyVersionTimeV1SchemaTimestamp;
+
+/**
+ * Exclusive upper bound for the Order creation instant.
+ */
+export type OrderListCreatedTo = MoneyVersionTimeV1SchemaTimestamp;
+
+/**
+ * Exact Order number filter.
+ */
+export type OrderListOrderRef = IdentifiersV1SchemaOrderRef;
+
+/**
+ * Exact Customer reference filter.
+ */
+export type OrderListCustomerRef = IdentifiersV1SchemaCustomerRef;
+
+export type OrderListCursor = string;
+
 export type CustomerCursor = string;
 
 export type Cursor = string;
@@ -835,6 +880,70 @@ export type CreatePricingQuoteResponses = {
 };
 
 export type CreatePricingQuoteResponse = CreatePricingQuoteResponses[keyof CreatePricingQuoteResponses];
+
+export type ListOrdersData = {
+  body?: never;
+  headers?: {
+    'X-Correlation-ID'?: Uuid2;
+    traceparent?: MoneyVersionTimeV1SchemaTraceparent;
+  };
+  path?: never;
+  query?: {
+    /**
+     * Optional exact Order status filter.
+     */
+    status?: 'Draft' | 'Confirmed';
+    /**
+     * Inclusive lower bound for the Order creation instant.
+     */
+    createdFrom?: MoneyVersionTimeV1SchemaTimestamp;
+    /**
+     * Exclusive upper bound for the Order creation instant.
+     */
+    createdTo?: MoneyVersionTimeV1SchemaTimestamp;
+    /**
+     * Exact Order number filter.
+     */
+    orderRef?: IdentifiersV1SchemaOrderRef;
+    /**
+     * Exact Customer reference filter.
+     */
+    customerRef?: IdentifiersV1SchemaCustomerRef;
+    limit?: number;
+    cursor?: string;
+  };
+  url: '/api/client-v1/orders';
+};
+
+export type ListOrdersErrors = {
+  /**
+   * Invalid filter or cursor.
+   */
+  400: ErrorValidationFailed | ErrorInvalidCursor;
+  /**
+   * No valid authenticated actor context was supplied.
+   */
+  401: ErrorAuthenticationRequired;
+  /**
+   * The trusted actor assertion is invalid or expired.
+   */
+  403: ErrorActorContextInvalid;
+  /**
+   * Safe unexpected error.
+   */
+  500: ErrorInternalError;
+};
+
+export type ListOrdersError = ListOrdersErrors[keyof ListOrdersErrors];
+
+export type ListOrdersResponses = {
+  /**
+   * One page of orders ordered newest first.
+   */
+  200: OrderListResponse;
+};
+
+export type ListOrdersResponse = ListOrdersResponses[keyof ListOrdersResponses];
 
 export type CreateOrderDraftData = {
   body?: OrderDraftCreateRequest;

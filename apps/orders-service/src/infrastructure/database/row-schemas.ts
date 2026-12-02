@@ -25,6 +25,15 @@ export type OrderRow = Readonly<{
   last_modified_by_actor_ref: string;
 }>;
 
+export type OrderListRow = Readonly<{
+  order_ref: string;
+  status: "Draft" | "Confirmed";
+  customer_ref: string;
+  customer_display_name: string;
+  created_at: string;
+  total_minor: string | null;
+}>;
+
 export type OrderItemRow = Readonly<{
   order_ref: string;
   item_ref: string;
@@ -196,6 +205,35 @@ const orderItemRowSchema = {
   },
 } as const;
 
+const orderListRowSchema = {
+  type: "object",
+  additionalProperties: false,
+  required: [
+    "order_ref",
+    "status",
+    "customer_ref",
+    "customer_display_name",
+    "created_at",
+    "total_minor",
+  ],
+  properties: {
+    order_ref: { type: "string", pattern: REF("ord"), maxLength: 30 },
+    status: { type: "string", enum: ["Draft", "Confirmed"] },
+    customer_ref: { type: "string", pattern: REF("cus"), maxLength: 30 },
+    customer_display_name: { type: "string", minLength: 1, maxLength: 200 },
+    created_at: {
+      type: "string",
+      pattern:
+        "^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{6}Z$",
+    },
+    total_minor: {
+      type: ["string", "null"],
+      pattern: INT64_NONNEGATIVE,
+      format: "nonnegative-int64",
+    },
+  },
+} as const;
+
 const ajv = new Ajv2020({ allErrors: true, strict: true });
 ajv.addFormat("positive-int64", {
   type: "string",
@@ -220,6 +258,7 @@ ajv.addFormat("nonnegative-int64", {
 
 const validateOrderRow: ValidateFunction = ajv.compile(orderRowSchema);
 const validateOrderItemRow: ValidateFunction = ajv.compile(orderItemRowSchema);
+const validateOrderListRow: ValidateFunction = ajv.compile(orderListRowSchema);
 
 function isValidDate(value: unknown): value is Date {
   return value instanceof Date && Number.isFinite(value.getTime());
@@ -238,6 +277,11 @@ export function decodeOrderRow(value: unknown): OrderRow {
   if ((row.status === "Draft") !== (row.confirmed_at === null)) invalidRow();
   if (row.status === "Confirmed" && row.currency !== "RUB") invalidRow();
   return row;
+}
+
+export function decodeOrderListRow(value: unknown): OrderListRow {
+  if (!validateOrderListRow(value)) invalidRow();
+  return value as OrderListRow;
 }
 
 export function decodeOrderItemRow(value: unknown): OrderItemRow {

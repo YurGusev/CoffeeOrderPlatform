@@ -5,6 +5,7 @@ import type {
   OrderConfirmRequest,
   OrderDraftCreateRequest,
   OrderItemPutRequest,
+  OrderListResponse,
   ProblemDetails,
   ReconciliationAcceptedResponse,
   ReconciliationRequest,
@@ -19,6 +20,7 @@ export type {
   OrderConfirmRequest,
   OrderDraftCreateRequest,
   OrderItemPutRequest,
+  OrderListResponse,
   ReconciliationAcceptedResponse,
   ReconciliationRequest,
 } from "@coffee-platform/generated-client-v1";
@@ -31,6 +33,7 @@ type OrdersRuntimeSchemas = Readonly<
     | "confirmRequest"
     | "reconciliationRequest"
     | "cardResponse"
+    | "listResponse"
     | "reconciliationAcceptedResponse"
     | "problem"
     | "orderRef"
@@ -38,6 +41,7 @@ type OrdersRuntimeSchemas = Readonly<
     | "quoteRef"
     | "productRef"
     | "variantRef"
+    | "customerRef"
     | "idempotencyKey"
     | "ifMatchVersion"
     | "replayOnly",
@@ -75,6 +79,7 @@ export const ordersContractSchemas: OrdersRuntimeSchemas = Object.freeze({
   confirmRequest: clientV1Schemas.OrderConfirmRequest,
   reconciliationRequest: clientV1Schemas.ReconciliationRequest,
   cardResponse: clientV1Schemas.OrderCardResponse,
+  listResponse: clientV1Schemas.OrderListResponse,
   reconciliationAcceptedResponse:
     clientV1Schemas.ReconciliationAcceptedResponse,
   problem: clientV1Schemas.ProblemDetails,
@@ -83,6 +88,7 @@ export const ordersContractSchemas: OrdersRuntimeSchemas = Object.freeze({
   quoteRef: clientV1Schemas.QuoteRef,
   productRef: clientV1Schemas.ProductRef,
   variantRef: clientV1Schemas.VariantRef,
+  customerRef: clientV1Schemas.CustomerRef,
   idempotencyKey: clientV1ParameterSchemas.IdempotencyKey,
   ifMatchVersion: clientV1ParameterSchemas.IfMatchVersion,
   replayOnly: clientV1ParameterSchemas.ReplayOnly,
@@ -96,6 +102,7 @@ const validators = {
     ordersContractSchemas.reconciliationRequest,
   ),
   cardResponse: ajv.compile(ordersContractSchemas.cardResponse),
+  listResponse: ajv.compile(ordersContractSchemas.listResponse),
   reconciliationAcceptedResponse: ajv.compile(
     ordersContractSchemas.reconciliationAcceptedResponse,
   ),
@@ -105,6 +112,7 @@ const validators = {
   quoteRef: ajv.compile(ordersContractSchemas.quoteRef),
   productRef: ajv.compile(ordersContractSchemas.productRef),
   variantRef: ajv.compile(ordersContractSchemas.variantRef),
+  customerRef: ajv.compile(ordersContractSchemas.customerRef),
   idempotencyKey: ajv.compile(ordersContractSchemas.idempotencyKey),
   ifMatchVersion: ajv.compile(ordersContractSchemas.ifMatchVersion),
   replayOnly: ajv.compile(ordersContractSchemas.replayOnly),
@@ -134,6 +142,14 @@ export function isOrderCardResponse(
   value: unknown,
 ): value is OrderCardResponse {
   return validators.cardResponse(value) as boolean;
+}
+export function isOrderListResponse(
+  value: unknown,
+): value is OrderListResponse {
+  return validators.listResponse(value) as boolean;
+}
+export function isCustomerRef(value: unknown): value is string {
+  return validators.customerRef(value) as boolean;
 }
 export function isReconciliationAcceptedResponse(
   value: unknown,

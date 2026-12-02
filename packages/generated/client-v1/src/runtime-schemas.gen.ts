@@ -1521,6 +1521,86 @@ export const clientV1Schemas = {
       }
     }
   },
+  "OrderListResponse": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "items",
+      "nextCursor"
+    ],
+    "properties": {
+      "items": {
+        "type": "array",
+        "maxItems": 50,
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "orderRef",
+            "createdAt",
+            "status",
+            "customer",
+            "totalMinor"
+          ],
+          "properties": {
+            "orderRef": {
+              "type": "string",
+              "pattern": "^ord_[0-9A-HJKMNP-TV-Z]{26}$"
+            },
+            "createdAt": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:\\.[0-9]+)?Z$"
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "Draft",
+                "Confirmed"
+              ]
+            },
+            "customer": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "customerRef",
+                "displayName"
+              ],
+              "properties": {
+                "customerRef": {
+                  "type": "string",
+                  "pattern": "^cus_[0-9A-HJKMNP-TV-Z]{26}$"
+                },
+                "displayName": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                }
+              }
+            },
+            "totalMinor": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "pattern": "^-?(0|[1-9][0-9]*)$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "nextCursor": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 512
+      }
+    }
+  },
   "ReconciliationAcceptedResponse": {
     "type": "object",
     "additionalProperties": false,

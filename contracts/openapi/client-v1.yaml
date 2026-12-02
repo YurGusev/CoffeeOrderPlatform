@@ -393,6 +393,54 @@ paths:
                 oneOf:
                   - $ref: "#/components/schemas/ErrorInternalError"
                   - $ref: "#/components/schemas/ErrorIdempotencyResultInvalid"
+  /api/client-v1/orders:
+    get:
+      tags: [orders]
+      operationId: listOrders
+      x-permission: orders:read:any
+      summary: List orders for the operator catalog
+      x-owner: orders-service
+      x-audience: api-public
+      x-caller: edge-gateway
+      x-exposure: public
+      x-deadline: 2s
+      x-side-effects: none
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OrderListStatus"
+        - $ref: "#/components/parameters/OrderListCreatedFrom"
+        - $ref: "#/components/parameters/OrderListCreatedTo"
+        - $ref: "#/components/parameters/OrderListOrderRef"
+        - $ref: "#/components/parameters/OrderListCustomerRef"
+        - $ref: "#/components/parameters/PageLimit"
+        - $ref: "#/components/parameters/OrderListCursor"
+        - $ref: "#/components/parameters/CorrelationId"
+        - $ref: "#/components/parameters/Traceparent"
+      responses:
+        "200":
+          description: One page of orders ordered newest first.
+          headers:
+            X-Correlation-ID:
+              $ref: "#/components/headers/CorrelationResponse"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OrderListResponse"
+        "400":
+          description: Invalid filter or cursor.
+          content:
+            application/problem+json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/ErrorValidationFailed"
+                  - $ref: "#/components/schemas/ErrorInvalidCursor"
+        "401":
+          $ref: "#/components/responses/AuthenticationRequired"
+        "403":
+          $ref: "#/components/responses/ActorContextInvalid"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/client-v1/orders/drafts:
     post:
       tags: [orders]
@@ -973,6 +1021,50 @@ components:
         minimum: 1
         maximum: 50
         default: 20
+    OrderListStatus:
+      name: status
+      in: query
+      required: false
+      description: Optional exact Order status filter.
+      schema:
+        type: string
+        enum: [Draft, Confirmed]
+    OrderListCreatedFrom:
+      name: createdFrom
+      in: query
+      required: false
+      description: Inclusive lower bound for the Order creation instant.
+      schema:
+        $ref: "#/components/schemas/Timestamp"
+    OrderListCreatedTo:
+      name: createdTo
+      in: query
+      required: false
+      description: Exclusive upper bound for the Order creation instant.
+      schema:
+        $ref: "#/components/schemas/Timestamp"
+    OrderListOrderRef:
+      name: orderRef
+      in: query
+      required: false
+      description: Exact Order number filter.
+      schema:
+        $ref: "#/components/schemas/OrderRef"
+    OrderListCustomerRef:
+      name: customerRef
+      in: query
+      required: false
+      description: Exact Customer reference filter.
+      schema:
+        $ref: "#/components/schemas/CustomerRef"
+    OrderListCursor:
+      name: cursor
+      in: query
+      required: false
+      schema:
+        type: string
+        maxLength: 512
+        pattern: "^[A-Za-z0-9_-]+$"
     CustomerCursor:
       name: cursor
       in: query
@@ -1775,6 +1867,48 @@ components:
           maxItems: 100
           items:
             $ref: "#/components/schemas/OrderBlocker"
+    OrderListCustomer:
+      type: object
+      additionalProperties: false
+      required: [customerRef, displayName]
+      properties:
+        customerRef:
+          $ref: "#/components/schemas/CustomerRef"
+        displayName:
+          type: string
+          minLength: 1
+          maxLength: 200
+    OrderSummary:
+      type: object
+      additionalProperties: false
+      required: [orderRef, createdAt, status, customer, totalMinor]
+      properties:
+        orderRef:
+          $ref: "#/components/schemas/OrderRef"
+        createdAt:
+          $ref: "#/components/schemas/Timestamp"
+        status:
+          type: string
+          enum: [Draft, Confirmed]
+        customer:
+          $ref: "#/components/schemas/OrderListCustomer"
+        totalMinor:
+          oneOf:
+            - $ref: "#/components/schemas/MoneyMinor"
+            - type: "null"
+    OrderListResponse:
+      type: object
+      additionalProperties: false
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          maxItems: 50
+          items:
+            $ref: "#/components/schemas/OrderSummary"
+        nextCursor:
+          type: [string, "null"]
+          maxLength: 512
     OrderCardResponse:
       type: object
       additionalProperties: false

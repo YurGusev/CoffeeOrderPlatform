@@ -29,11 +29,14 @@ CoffeeOrderSystem остаётся только источником UX-набл
 ```text
 /app/customers
 /app/catalog
+/app/orders
 /app/orders/new
 /app/orders/:orderRef
 ```
 
-Новые route не вводятся. Query parameters, exact page behavior и deep-link
+`/app/orders` — read-only операторский список заказов с фильтрами; он не
+создаёт, не подтверждает и не оплачивает заказы. Новые route за пределами
+этого списка не вводятся. Query parameters, exact page behavior и deep-link
 semantics определяет [implementation spec](18_FRONTEND_IMPLEMENTATION_SPEC.md).
 Каталог без заказа сразу показывает первую страницу доступных товаров для
 просмотра; создание заказа начинается с выбора клиента.

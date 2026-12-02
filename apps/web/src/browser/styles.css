@@ -259,6 +259,36 @@
       minmax(180px, 1fr) minmax(125px, 170px) minmax(140px, 190px)
       auto;
   }
+  .orders-filters {
+    display: grid;
+    grid-template-columns:
+      minmax(220px, 1fr) auto minmax(150px, 200px) minmax(150px, 180px)
+      minmax(150px, 180px);
+    align-items: end;
+    gap: 10px;
+  }
+  .orders-active-filter {
+    display: flex;
+    grid-column: 1 / -1;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .orders-row-side {
+    display: grid;
+    min-width: 0;
+    justify-items: end;
+    gap: 8px;
+  }
+  .order-link {
+    color: var(--cos-action-primary-soft-text);
+    text-decoration: underline;
+    text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
+    text-underline-offset: 4px;
+  }
+  .order-link:hover {
+    text-decoration-color: currentColor;
+  }
   .catalog-price-note {
     margin: 0;
     color: var(--cos-text-secondary);
@@ -729,10 +759,14 @@
       width: 100%;
     }
     .search-row,
+    .orders-filters,
     .order-summary,
     .order-item,
     .command-bar {
       grid-template-columns: 1fr;
+    }
+    .orders-row-side {
+      justify-items: start;
     }
     .search-row > span,
     .search-row [data-slot="button"] {

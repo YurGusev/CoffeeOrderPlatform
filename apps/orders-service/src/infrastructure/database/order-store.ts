@@ -17,8 +17,10 @@ import {
 } from "@coffee-platform/idempotency";
 import {
   isOrderCardResponse,
+  isOrderListResponse,
   isReconciliationAcceptedResponse,
   type OrderCardResponse,
+  type OrderListResponse,
   type ReconciliationAcceptedResponse,
 } from "@coffee-platform/contracts-orders-v1";
 import {
@@ -31,7 +33,16 @@ import {
   type StoredCardOrder,
 } from "../../domain/order-card.js";
 import { nextOrderStatus } from "../../domain/order-state.js";
-import { decodeOrderItemRow, decodeOrderRow } from "./row-schemas.js";
+import {
+  encodeOrderListCursor,
+  type OrderListCursor,
+  type OrderListFilter,
+} from "../../domain/order-list.js";
+import {
+  decodeOrderItemRow,
+  decodeOrderListRow,
+  decodeOrderRow,
+} from "./row-schemas.js";
 import { observe } from "../../telemetry/index.js";
 
 const LEASE_MS = 30_000;
@@ -376,6 +387,7 @@ export class OrderStore {
   private readonly selectOrderForShare;
   private readonly selectOrderForUpdate;
   private readonly selectItems;
+  private readonly selectOrderList;
   private readonly insertOrder;
   private readonly updateOrder;
   private readonly advanceCardProjection;
@@ -433,6 +445,26 @@ export class OrderStore {
     this.selectItems = defineStatement<Row, [string]>(
       database,
       "SELECT * FROM orders.order_items WHERE order_ref=$1 ORDER BY line_position",
+    );
+    this.selectOrderList = defineStatement<Row, readonly SqlScalar[]>(
+      database,
+      `SELECT o.order_ref,o.status,o.customer_ref,o.customer_display_name,
+        to_char(o.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,
+        CASE WHEN totals.total_minor::numeric <= 9223372036854775807
+          THEN totals.total_minor END AS total_minor
+       FROM orders.orders AS o
+       LEFT JOIN LATERAL (
+         SELECT sum(i.line_total_minor)::text AS total_minor
+         FROM orders.order_items AS i WHERE i.order_ref=o.order_ref
+       ) AS totals ON TRUE
+       WHERE ($1::text IS NULL OR o.status=$1)
+         AND ($2::timestamptz IS NULL OR o.created_at >= $2::timestamptz)
+         AND ($3::timestamptz IS NULL OR o.created_at < $3::timestamptz)
+         AND ($4::text IS NULL OR o.order_ref=$4)
+         AND ($5::text IS NULL OR o.customer_ref=$5)
+         AND ($6::text IS NULL OR (o.created_at,o.order_ref) < ($6::timestamptz,$7::text))
+       ORDER BY o.created_at DESC,o.order_ref DESC
+       LIMIT $8`,
     );
     this.insertOrder = defineStatement<Row, readonly SqlScalar[]>(
       database,
@@ -1257,6 +1289,69 @@ export class OrderStore {
             ...(options.signal === undefined ? {} : { signal: options.signal }),
           },
           (tx) => this.response(tx, orderRef, options.permissions ?? []),
+        ),
+      options.signal,
+    );
+  }
+  public async listOrders(
+    filter: OrderListFilter,
+    cursor: OrderListCursor | null,
+    limit: number,
+    filterHash: string,
+    options: Readonly<{ correlationId: string; signal?: AbortSignal }>,
+  ): Promise<OrderListResponse> {
+    return observe(
+      "orders.transaction.list",
+      () =>
+        withTransaction(
+          this.database,
+          {
+            mode: "interactive",
+            correlationId: options.correlationId,
+            ...(options.signal === undefined ? {} : { signal: options.signal }),
+          },
+          async (tx) => {
+            const rows = (
+              await this.selectOrderList(tx, [
+                filter.status ?? null,
+                filter.createdFrom ?? null,
+                filter.createdTo ?? null,
+                filter.orderRef ?? null,
+                filter.customerRef ?? null,
+                cursor?.createdAt ?? null,
+                cursor?.orderRef ?? null,
+                limit + 1,
+              ])
+            ).rows.map(decodeOrderListRow);
+            const page = rows.slice(0, limit);
+            const last = page.at(-1);
+            const nextCursor =
+              rows.length > limit && last !== undefined
+                ? encodeOrderListCursor(
+                    {
+                      createdAt: last.created_at,
+                      orderRef: last.order_ref,
+                    },
+                    filterHash,
+                  )
+                : null;
+            const result: OrderListResponse = {
+              items: page.map((row) => ({
+                orderRef: row.order_ref,
+                createdAt: row.created_at,
+                status: row.status,
+                customer: {
+                  customerRef: row.customer_ref,
+                  displayName: row.customer_display_name,
+                },
+                totalMinor: row.total_minor,
+              })),
+              nextCursor,
+            };
+            if (!isOrderListResponse(result))
+              return fail("ORDER_DATABASE_DECODE_ERROR");
+            return result;
+          },
         ),
       options.signal,
     );

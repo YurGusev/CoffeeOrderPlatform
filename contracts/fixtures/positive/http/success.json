@@ -291,6 +291,38 @@
     }
   },
   {
+    "document": "client-v1",
+    "operationId": "listOrders",
+    "status": 200,
+    "mediaType": "application/json",
+    "schema": "OrderListResponse",
+    "body": {
+      "items": [
+        {
+          "orderRef": "ord_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+          "createdAt": "2026-09-05T10:05:00.000000Z",
+          "status": "Confirmed",
+          "customer": {
+            "customerRef": "cus_01ARZ3NDEKTSV4RRFFQ69G5FAY",
+            "displayName": "Иван Петров"
+          },
+          "totalMinor": "12500"
+        },
+        {
+          "orderRef": "ord_01ARZ3NDEKTSV4RRFFQ69G5FAW",
+          "createdAt": "2026-09-04T09:00:00.123456Z",
+          "status": "Draft",
+          "customer": {
+            "customerRef": "cus_01ARZ3NDEKTSV4RRFFQ69G5FAY",
+            "displayName": "Иван Петров"
+          },
+          "totalMinor": null
+        }
+      ],
+      "nextCursor": null
+    }
+  },
+  {
     "document": "internal-v1",
     "operationId": "getCustomerOrderInput",
     "status": 200,

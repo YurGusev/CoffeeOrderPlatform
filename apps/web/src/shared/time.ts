@@ -23,6 +23,28 @@ function daysInMonth(year: number, month: number): number {
   return [4, 6, 9, 11].includes(month) ? 30 : 31;
 }
 
+export function nextUtcCalendarDay(value: string): string | undefined {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/u.exec(value);
+  if (!match) return undefined;
+  let year = Number(match[1]);
+  let month = Number(match[2]);
+  let day = Number(match[3]);
+  if (month < 1 || month > 12 || day < 1 || day > daysInMonth(year, month))
+    return undefined;
+  if (++day > daysInMonth(year, month)) {
+    day = 1;
+    if (++month > 12) {
+      month = 1;
+      year += 1;
+    }
+  }
+  const isoYear =
+    year > 9999
+      ? `+${String(year).padStart(6, "0")}`
+      : String(year).padStart(4, "0");
+  return `${isoYear}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
 export function instantEpochMilliseconds(value: string): number {
   const match = instantPattern.exec(value);
   if (!match) throw new Error("Некорректный expiresAt сессии");

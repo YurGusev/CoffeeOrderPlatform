@@ -206,6 +206,7 @@ decimal strings.
 |---|---|
 | `createOrderDraft` | `orders:create` |
 | `getOrderCard` | `orders:read:any` |
+| `listOrders` | `orders:read:any` |
 | `upsertOrderItem` | `orders:edit:any` |
 | `removeOrderItem` | `orders:edit:any` |
 | `confirmOrder` | `orders:confirm:any` |
@@ -402,6 +403,17 @@ AROMA state precedence:
 `allowedActions` — пересечение разрешённых состоянием действий с текущими
 permissions actor. Это подсказка интерфейсу, не замена независимой авторизации
 команды и не повод изменять сохранённый terminal response при exact replay.
+
+## 6a. Список заказов
+
+`GET /api/client-v1/orders` — read-only операторский каталог. Один owner query
+читает `orders.orders` и агрегирует сохранённые `line_total_minor`; Customer и
+Pricing не вызываются, чужая БД не читается. Сортировка — `created_at DESC,
+order_ref DESC`, cursor — keyset по этой паре и связан с хэшем фильтров
+(`status`, `createdFrom`, `createdTo`, `orderRef`, `customerRef`). `createdFrom`
+включителен, `createdTo` исключителен, `limit` 1..50. Невалидный фильтр или
+cursor возвращает `400`; строка не содержит контактов и внутренних proof
+полей. Индекс `orders_created_order_idx` поддерживает порядок и keyset predicate.
 
 ## 7. Ошибки и тесты
 

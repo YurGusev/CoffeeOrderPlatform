@@ -36,6 +36,7 @@ backend/fixture-проверки. Быстрый цикл не заменяет 
 - `/` — HTTP redirect nginx на `/app/customers`;
 - `/app/customers` — поиск и создание клиента;
 - `/app/catalog?orderRef=...&q=...&availability=...&cursor=...` — просмотр первой страницы доступных товаров и поиск persisted Catalog; необязательный `orderRef` открывает добавление товаров в подтверждённый редактируемый Draft;
+- `/app/orders?status=...&createdFrom=...&createdTo=...&orderRef=...&customerRef=...&cursor=...` — read-only список заказов с фильтрами и переходом в карточку;
 - `/app/orders/new?customerRef=...` — явное создание Draft;
 - `/app/orders/:orderRef` — server-owned Order Card, позиции, Confirm и AROMA state.
 

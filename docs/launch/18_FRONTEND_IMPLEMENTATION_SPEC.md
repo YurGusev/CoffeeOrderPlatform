@@ -136,6 +136,20 @@ blocked state без blind retry и предлагает создать новы
 - success принимает Order response через monotonic projectionVersion guard и показывает ссылку к Order Card;
 - кнопка «К заказу» ведёт на `/app/orders/{orderRef}`.
 
+### `/app/orders`
+
+- read-only список заказов; URL state: optional `status`, `createdFrom`,
+  `createdTo`, `orderRef`, `customerRef`, `cursor`;
+- строка показывает `orderRef` со ссылкой на карточку, customer snapshot,
+  `createdAt`, server `status` и `totalMinor`; `null` сумма отображается
+  прочерком, деньги форматируются из decimal string;
+- поиск по точному номеру выполняется по submit, смена любого фильтра
+  сбрасывает `cursor`; filters применяются совместно;
+- возврат из карточки браузером сохраняет committed URL state;
+- состояния: loading, empty без фильтров, empty с фильтрами, 403 без cached
+  данных, recoverable error с повтором; отдельного запроса на каждую строку
+  или клиента нет.
+
 ### `/app/orders/:orderRef`
 
 - показывает Customer snapshot, items, server totals, Order status, AROMA
@@ -167,13 +181,14 @@ Query keys:
 ['customers','search',{q,cursor,limit:20}]
 ['catalog','search',{orderRef,q,availability,cursor,limit:20}]
 ['orders','detail',orderRef]
+['orders','list',{status,createdFrom,createdTo,orderRef,customerRef,cursor,limit:20}]
 ```
 
 Keys строятся только helper-функциями. Search input debounce `300 ms`, но API
 запрос выполняется по submit или изменению committed URL state, не на каждый
 keypress. Previous page data не показывается как результат нового query.
 
-- Customer/Catalog `staleTime=30_000`, `gcTime=300_000`;
+- Customer/Catalog/Orders list `staleTime=30_000`, `gcTime=300_000`;
 - Order `staleTime=0`, `gcTime=300_000`;
 - GET retry: максимум 1 только для network/502/503/504, delay 500 ms;
 - 4xx не ретраятся;
@@ -278,9 +293,10 @@ server-provided reconciliation action.
   CSS; минимальные hit targets и keyboard/focus проверить в #137/#13. Ширины
   375/430 у прототипа — диагностика, не mobile PASS; старые 36/40/44px,
   `#1D4ED8` и белую палитру не объявлять текущим визуальным контрактом;
-- Invoice/orders registry, invoice/payment drawer и `/app/orders` в этой версии
-  только fixture. Production Order Card остаётся `/app/orders/:orderRef`, другие
-  маршруты не добавлять до принятых owner projections;
+- Invoice/orders registry и invoice/payment drawer в этой версии остаются
+  fixture. Production `/app/orders` — read-only owner projection из #415;
+  production Order Card остаётся `/app/orders/:orderRef`, другие маршруты не
+  добавлять до принятых owner projections;
 - каждый input имеет visible `<label>` и связанный error через
   `aria-describedby`;
 - после failed submit field `VALIDATION_FAILED` фокус получает первое invalid
@@ -368,8 +384,9 @@ session-bound CSRF cookie token в
 - exhaustive enum/action compile tests;
 - axe: 0 serious/critical violations для каждой страницы/dialog/state;
 - keyboard-only flow Customer -> Draft -> Catalog -> item -> Confirm -> Card;
-- Playwright: happy path, create Customer, empty results, stale quote, version
-  conflict, unavailable services, Blocked и UnknownOutcome;
+- Playwright: happy path, create Customer, empty results, orders list filters
+  and card return, stale quote, version conflict, unavailable services, Blocked
+  и UnknownOutcome;
 - deep-link/reload каждого route через Edge; missing asset/API не возвращает HTML;
 - logout/401/session switch очищает private cache и не повторяет pending commands;
 - bundle/architecture/CSP scan: no secrets, server imports, provider URL,

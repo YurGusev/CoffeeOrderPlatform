@@ -38,6 +38,18 @@ const card = {
   },
   allowedActions: ["edit-items", "confirm"],
 };
+const orderPage = {
+  items: [
+    {
+      orderRef,
+      createdAt: "2026-09-26T10:00:00.000000Z",
+      status: "Draft",
+      customer: { customerRef, displayName: "Ada" },
+      totalMinor: null,
+    },
+  ],
+  nextCursor: null,
+};
 const reconciliation = {
   orderRef,
   orderVersion: "1",
@@ -90,6 +102,7 @@ function fakeAdapters(calls, override = {}) {
           removeOrderItem: ["orders:edit:any"],
           confirmOrder: ["orders:confirm:any"],
           requestAromaReconciliation: ["orders:reconcile:any"],
+          listOrders: ["orders:read:any"],
         }[operationId] ?? [],
       operationId,
       correlationId,
@@ -123,7 +136,11 @@ function fakeAdapters(calls, override = {}) {
                 ? 202
                 : 200,
           body:
-            args[0] === "requestAromaReconciliation" ? reconciliation : card,
+            args[0] === "requestAromaReconciliation"
+              ? reconciliation
+              : args[0] === "listOrders"
+                ? orderPage
+                : card,
         };
       },
     },
@@ -138,7 +155,7 @@ function commandHeaders(extra = {}) {
   };
 }
 
-void test("forwards all six client-v1 Orders operations with operation-bound signed actor context", async (t) => {
+void test("forwards all seven client-v1 Orders operations with operation-bound signed actor context", async (t) => {
   const calls = [];
   const app = await runtime(t, fakeAdapters(calls));
   const inputs = [
@@ -186,6 +203,12 @@ void test("forwards all six client-v1 Orders operations with operation-bound sig
       headers: { "x-actor-context": "edge-signed" },
       operation: "getOrderCard",
     },
+    {
+      method: "GET",
+      url: "/api/client-v1/orders?status=Draft&limit=20",
+      headers: { "x-actor-context": "edge-signed" },
+      operation: "listOrders",
+    },
   ];
   for (const input of inputs) {
     const { operation, body: _body, ...request } = input;
@@ -218,6 +241,41 @@ void test("forwards all six client-v1 Orders operations with operation-bound sig
   assert.equal(calls[2][4].ifMatchVersion, "1");
 });
 
+void test("orders list forwards the original query string to the owner", async (t) => {
+  const calls = [];
+  const app = await runtime(t, fakeAdapters(calls));
+  const response = await app.inject({
+    method: "GET",
+    url: "/api/client-v1/orders?status=Confirmed&createdFrom=2026-09-01T00%3A00%3A00.000000Z",
+    headers: { "x-actor-context": "edge-signed" },
+  });
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(response.json(), orderPage);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][0], "listOrders");
+  assert.equal(calls[0][1], "GET");
+  assert.equal(
+    calls[0][2],
+    "/api/client-v1/orders?status=Confirmed&createdFrom=2026-09-01T00%3A00%3A00.000000Z",
+  );
+  assert.equal(calls[0][3], undefined);
+});
+
+void test("orders list rejects command headers before calling the owner", async (t) => {
+  const calls = [];
+  const app = await runtime(t, fakeAdapters(calls));
+  const response = await app.inject({
+    method: "GET",
+    url: "/api/client-v1/orders",
+    headers: {
+      "x-actor-context": "edge-signed",
+      "idempotency-key": randomUUID(),
+    },
+  });
+  assert.equal(response.statusCode, 400);
+  assert.equal(calls.length, 0);
+});
+
 void test("Orders operations require their exact permission before owner calls, including replay-only", async (t) => {
   const cases = [
     {
@@ -230,6 +288,11 @@ void test("Orders operations require their exact permission before owner calls, 
       method: "GET",
       url: `/api/client-v1/orders/${orderRef}`,
       operation: "getOrderCard",
+    },
+    {
+      method: "GET",
+      url: "/api/client-v1/orders?status=Draft",
+      operation: "listOrders",
     },
     {
       method: "PUT",

@@ -26,7 +26,8 @@
         "DELETE /api/client-v1/orders/{orderRef}/items/{itemRef}",
         "POST /api/client-v1/orders/{orderRef}/commands/confirm",
         "POST /api/client-v1/orders/{orderRef}/commands/request-aroma-reconciliation",
-        "GET /api/client-v1/orders/{orderRef}"
+        "GET /api/client-v1/orders/{orderRef}",
+        "GET /api/client-v1/orders"
       ],
       "timeout": "5s",
       "retryOwner": "edge-nginx",
@@ -112,7 +113,8 @@
         "DELETE /api/client-v1/orders/{orderRef}/items/{itemRef}",
         "POST /api/client-v1/orders/{orderRef}/commands/confirm",
         "POST /api/client-v1/orders/{orderRef}/commands/request-aroma-reconciliation",
-        "GET /api/client-v1/orders/{orderRef}"
+        "GET /api/client-v1/orders/{orderRef}",
+        "GET /api/client-v1/orders"
       ],
       "timeout": "4.5s",
       "retryOwner": "api-public",
