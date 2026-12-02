@@ -9,7 +9,10 @@ import {
   Link,
   Loading,
 } from "@coffee-platform/ui";
-import type { CatalogProductSummary } from "@coffee-platform/generated-client-v1";
+import type {
+  CatalogProductSummary,
+  CustomerSummary,
+} from "@coffee-platform/generated-client-v1";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { formatMoney } from "../api/format.js";
 import { storeAcceptedOrderCard } from "../api/order-card.js";
@@ -35,29 +38,27 @@ const unitLabels: Readonly<Record<CatalogProductSummary["unit"], string>> = {
 };
 
 type StagedLine = Readonly<{
-  key: string;
+  itemRef: string;
   product: CatalogProductSummary;
   quantity: string;
   sourceGrindKeyHash?: string;
 }>;
 
-function lineKey(
-  product: CatalogProductSummary,
-  sourceGrindKeyHash: string | undefined,
-): string {
-  return `${product.productRef}:${product.variantRef}:${sourceGrindKeyHash ?? ""}`;
-}
-
 function addProduct(
   current: readonly StagedLine[],
   product: CatalogProductSummary,
+  itemRef: string,
 ): StagedLine[] {
   const sourceGrindKeyHash = product.grindOptions?.[0]?.sourceGrindKeyHash;
-  const key = lineKey(product, sourceGrindKeyHash);
-  const existing = current.find((line) => line.key === key);
+  const existing = current.find(
+    (line) =>
+      line.product.productRef === product.productRef &&
+      line.product.variantRef === product.variantRef &&
+      line.sourceGrindKeyHash === sourceGrindKeyHash,
+  );
   if (existing)
     return current.map((line) =>
-      line.key === key
+      line.itemRef === existing.itemRef
         ? {
             ...line,
             quantity: stepQuantity(line.quantity, 1, line.product.unit),
@@ -67,7 +68,7 @@ function addProduct(
   return [
     ...current,
     {
-      key,
+      itemRef,
       product,
       quantity: "1",
       ...(sourceGrindKeyHash ? { sourceGrindKeyHash } : {}),
@@ -153,23 +154,48 @@ export function NewOrderPage(): ReactElement {
   const quoteAndPut = useQuoteAndPutItem(session.actorRef, draftRef ?? "");
   const quoteAndPutRef = useRef(quoteAndPut);
   quoteAndPutRef.current = quoteAndPut;
-  const customers = useCustomerSearch(session.actorRef, "", undefined);
+  const [customerQuery, setCustomerQuery] = useState("");
+  const [customerSearch, setCustomerSearch] = useState<{
+    query: string;
+    cursor?: string;
+  }>({ query: "" });
+  const [previousCustomers, setPreviousCustomers] = useState<CustomerSummary[]>(
+    [],
+  );
+  const [pickedCustomer, setPickedCustomer] = useState<CustomerSummary>();
+  const customers = useCustomerSearch(
+    session.actorRef,
+    customerSearch.query,
+    customerSearch.cursor,
+  );
   const catalog = useCatalogSearch(
     session.actorRef,
     {
       availability: "Available",
       ...(cursor ? { cursor } : {}),
+      mappedOnly: true,
       orderRef: "",
       q: searchQuery,
     },
     searchQuery.length !== 1,
   );
-  const customerOptions = customers.data?.items ?? [];
+  const customerOptions = [
+    ...previousCustomers,
+    ...(customers.data?.items ?? []).filter(
+      (item) =>
+        !previousCustomers.some(
+          (previous) => previous.customerRef === item.customerRef,
+        ),
+    ),
+  ];
   const selectedCustomer = validCustomerRef
     ? customerOptions.find((item) => item.customerRef === customerRef)
     : undefined;
   const selectedCustomerName =
-    selectedCustomer?.displayName ?? routeCustomerName;
+    selectedCustomer?.displayName ??
+    (pickedCustomer?.customerRef === customerRef
+      ? pickedCustomer.displayName
+      : routeCustomerName);
   const customerLabel =
     selectedCustomerName ??
     (validCustomerRef ? `Клиент ${customerRef}` : "Не выбран");
@@ -204,6 +230,16 @@ export function NewOrderPage(): ReactElement {
     "RUB";
 
   useEffect(() => {
+    const normalized = customerQuery.trim();
+    if (normalized === customerSearch.query || normalized.length === 1) return;
+    const timer = window.setTimeout(() => {
+      setPreviousCustomers([]);
+      setCustomerSearch({ query: normalized });
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [customerQuery, customerSearch.query]);
+
+  useEffect(() => {
     const normalized = query.trim();
     if (normalized.length === 1) return;
     const timer = window.setTimeout(() => setSearchQuery(normalized), 250);
@@ -236,7 +272,8 @@ export function NewOrderPage(): ReactElement {
     const key = `${productRefParam}:${variantRefParam}`;
     if (preaddedProduct.current === key) return;
     preaddedProduct.current = key;
-    setLines((current) => addProduct(current, product));
+    const itemRef = newUlidRef("itm");
+    setLines((current) => addProduct(current, product, itemRef));
   }, [productRefParam, variantRefParam, products, routeSelectedProduct]);
 
   useEffect(() => {
@@ -250,7 +287,7 @@ export function NewOrderPage(): ReactElement {
         setAppliedCount(index + 1);
         try {
           await quoteAndPutRef.current.mutateAsync({
-            itemRef: newUlidRef("itm"),
+            itemRef: line.itemRef,
             product: line.product,
             quantity: line.quantity.trim(),
             ...(line.sourceGrindKeyHash
@@ -276,6 +313,9 @@ export function NewOrderPage(): ReactElement {
   }, [draftRef, phase, navigate]);
 
   const selectCustomer = (value: string): void => {
+    setPickedCustomer(
+      customerOptions.find((customer) => customer.customerRef === value),
+    );
     const next = new URLSearchParams(params);
     if (value) next.set("customerRef", value);
     else next.delete("customerRef");
@@ -283,11 +323,11 @@ export function NewOrderPage(): ReactElement {
   };
 
   const updateLine = (
-    key: string,
+    itemRef: string,
     update: (line: StagedLine) => StagedLine,
   ): void => {
     setLines((current) =>
-      current.map((line) => (line.key === key ? update(line) : line)),
+      current.map((line) => (line.itemRef === itemRef ? update(line) : line)),
     );
   };
 
@@ -347,25 +387,56 @@ export function NewOrderPage(): ReactElement {
               <strong>{customerLabel}</strong>
             </div>
           </div>
-          <label className="select-field composer-customer-select">
-            <span className="sr-only">Клиент</span>
-            <select
-              aria-label="Клиент"
-              disabled={customers.isPending || busy}
-              onChange={(event) => selectCustomer(event.target.value)}
-              value={validCustomerRef ? customerRef : ""}
-            >
-              <option value="">Выберите клиента</option>
-              {validCustomerRef && !selectedCustomer ? (
-                <option value={customerRef}>{customerLabel}</option>
-              ) : null}
-              {customerOptions.map((customer) => (
-                <option key={customer.customerRef} value={customer.customerRef}>
-                  {customer.displayName}
-                </option>
-              ))}
-            </select>
-          </label>
+          <div className="composer-customer-select">
+            <Field
+              aria-label="Поиск клиента"
+              isDisabled={busy}
+              label="Найти клиента"
+              maxLength={200}
+              onChange={setCustomerQuery}
+              value={customerQuery}
+            />
+            <label className="select-field">
+              <span className="sr-only">Клиент</span>
+              <select
+                aria-label="Клиент"
+                disabled={customers.isPending || busy}
+                onChange={(event) => selectCustomer(event.target.value)}
+                value={validCustomerRef ? customerRef : ""}
+              >
+                <option value="">Выберите клиента</option>
+                {validCustomerRef && !selectedCustomer ? (
+                  <option value={customerRef}>{customerLabel}</option>
+                ) : null}
+                {customerOptions.map((customer) => (
+                  <option
+                    key={customer.customerRef}
+                    value={customer.customerRef}
+                  >
+                    {customer.displayName}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {customers.data?.nextCursor ? (
+              <Button
+                isDisabled={busy || customers.isFetching}
+                onPress={() => {
+                  const nextCursor = customers.data?.nextCursor;
+                  if (!nextCursor) return;
+                  setPreviousCustomers(customerOptions);
+                  setCustomerSearch({
+                    query: customerSearch.query,
+                    cursor: nextCursor,
+                  });
+                }}
+                size="compact"
+                variant="quiet"
+              >
+                Показать ещё клиентов
+              </Button>
+            ) : null}
+          </div>
         </div>
 
         <section aria-label="Каталог товаров" className="composer-catalog">
@@ -451,7 +522,7 @@ export function NewOrderPage(): ReactElement {
             {products.map((product) => (
               <article
                 className="composer-product"
-                key={lineKey(product, undefined)}
+                key={`${product.productRef}:${product.variantRef}`}
               >
                 <div>
                   <h3 className="composer-product-name">
@@ -475,9 +546,12 @@ export function NewOrderPage(): ReactElement {
                     aria-label={`Добавить ${product.displayName} в заказ`}
                     className="composer-add"
                     isDisabled={busy}
-                    onPress={() =>
-                      setLines((current) => addProduct(current, product))
-                    }
+                    onPress={() => {
+                      const itemRef = newUlidRef("itm");
+                      setLines((current) =>
+                        addProduct(current, product, itemRef),
+                      );
+                    }}
                     size="compact"
                     variant="secondary"
                   >
@@ -510,7 +584,7 @@ export function NewOrderPage(): ReactElement {
           ) : (
             <div className="composer-lines">
               {lines.map((line) => (
-                <div className="composer-line" key={line.key}>
+                <div className="composer-line" key={line.itemRef}>
                   <div className="composer-line-head">
                     <span className="composer-line-name">
                       {line.product.displayName}
@@ -536,7 +610,7 @@ export function NewOrderPage(): ReactElement {
                           disabled={busy}
                           onChange={(event) => {
                             const sourceGrindKeyHash = event.target.value;
-                            updateLine(line.key, (current) => ({
+                            updateLine(line.itemRef, (current) => ({
                               ...current,
                               ...(sourceGrindKeyHash
                                 ? { sourceGrindKeyHash }
@@ -561,7 +635,7 @@ export function NewOrderPage(): ReactElement {
                         aria-label={`Уменьшить количество ${line.product.displayName}`}
                         disabled={busy}
                         onClick={() =>
-                          updateLine(line.key, (current) => ({
+                          updateLine(line.itemRef, (current) => ({
                             ...current,
                             quantity: stepQuantity(
                               current.quantity,
@@ -584,7 +658,7 @@ export function NewOrderPage(): ReactElement {
                         disabled={busy}
                         inputMode="decimal"
                         onChange={(event) =>
-                          updateLine(line.key, (current) => ({
+                          updateLine(line.itemRef, (current) => ({
                             ...current,
                             quantity: event.target.value,
                           }))
@@ -595,7 +669,7 @@ export function NewOrderPage(): ReactElement {
                         aria-label={`Увеличить количество ${line.product.displayName}`}
                         disabled={busy}
                         onClick={() =>
-                          updateLine(line.key, (current) => ({
+                          updateLine(line.itemRef, (current) => ({
                             ...current,
                             quantity: stepQuantity(
                               current.quantity,
@@ -615,7 +689,9 @@ export function NewOrderPage(): ReactElement {
                       disabled={busy}
                       onClick={() =>
                         setLines((current) =>
-                          current.filter((item) => item.key !== line.key),
+                          current.filter(
+                            (item) => item.itemRef !== line.itemRef,
+                          ),
                         )
                       }
                       type="button"

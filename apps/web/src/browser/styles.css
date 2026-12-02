@@ -1571,7 +1571,9 @@
   }
 
   .composer-customer-select {
+    display: grid;
     width: min(360px, 50%);
+    gap: 8px;
   }
 
   .composer-customer-select select {

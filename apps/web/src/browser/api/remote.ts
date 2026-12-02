@@ -216,6 +216,7 @@ export function useCatalogSearch(
   input: Readonly<{
     availability: CatalogProductSummary["availability"] | "";
     cursor?: string;
+    mappedOnly?: true;
     orderRef: string;
     q: string;
     supplierDiscountBasisPoints?: "1000" | "3500";
@@ -235,6 +236,7 @@ export function useCatalogSearch(
           input.supplierDiscountBasisPoints,
           input.cursor,
           signal,
+          input.mappedOnly,
         );
         assertApplicationSession(session);
         return result;

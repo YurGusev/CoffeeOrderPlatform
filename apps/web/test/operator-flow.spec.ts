@@ -19,6 +19,7 @@ const appRoot = resolve(repoRoot, "apps/web");
 const port = Number(process.env.WEB_OPERATOR_PORT ?? "4175");
 const origin = `http://localhost:${port}`;
 const customerRef = "cus_01ARZ3NDEKTSV4RRFFQ69G5FAV";
+const paginatedCustomerRef = "cus_01ARZ3NDEKTSV4RRFFQ69G5FAY";
 const orderRef = "ord_01ARZ3NDEKTSV4RRFFQ69G5FAV";
 const confirmedOrderRef = "ord_01ARZ3NDEKTSV4RRFFQ69G5FAW";
 const productRef = "prd_01ARZ3NDEKTSV4RRFFQ69G5FAV";
@@ -218,6 +219,8 @@ async function installCommonMocks(
     multipleCatalogProducts?: boolean;
     incrementOrderVersions?: boolean;
     composerExcludesProduct?: string;
+    composerCustomerPages?: boolean;
+    composerGrindOptions?: boolean;
     catalogRefetchFailure?: Readonly<{ query: string; status: 403 | 503 }>;
     catalogRefetchFailureSequence?: Readonly<{
       query: string;
@@ -498,6 +501,26 @@ async function installCommonMocks(
         );
       if (options.malformedCustomers)
         return fulfillJson(route, { items: "invalid", nextCursor: null });
+      if (options.composerCustomerPages) {
+        const customer = {
+          ...customerSummary(),
+          customerRef: paginatedCustomerRef,
+          displayName: "Наталья Миронова",
+        };
+        if (
+          url.searchParams.get("cursor") === "customer-next-page" ||
+          url.searchParams.get("query") === "Миронова"
+        )
+          return fulfillJson(route, { items: [customer], nextCursor: null });
+        return fulfillJson(route, {
+          items: Array.from({ length: 20 }, (_, i) => ({
+            ...customerSummary(),
+            customerRef: customerRef.slice(0, -2) + String(i).padStart(2, "0"),
+            displayName: `Клиент ${i + 1}`,
+          })),
+          nextCursor: "customer-next-page",
+        });
+      }
       return fulfillJson(route, {
         items: [customerSummary()],
         nextCursor: options.customerNextCursor ? "customer-next-page" : null,
@@ -773,6 +796,12 @@ async function installCommonMocks(
       let grindOptions = [
         { sourceGrindKeyHash: grindHash, displayName: "Мелкий помол" },
       ];
+      if (options.composerGrindOptions) {
+        grindOptions.push({
+          sourceGrindKeyHash: replacementGrindHash,
+          displayName: "Крупный помол",
+        });
+      }
       if (options.grindSelectionRefresh) {
         grindOptionSearchCount += 1;
         if (grindOptionSearchCount === 2) grindOptions = [];
@@ -1589,6 +1618,13 @@ async function directProductLinkWithoutReadShowsExplicitState(
 
 async function newOrderComposer(context: BrowserContext): Promise<void> {
   const page = await context.newPage();
+  const mappedOnlyQueries: Array<string | null> = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.pathname === "/api/client-v1/catalog/products") {
+      mappedOnlyQueries.push(url.searchParams.get("mappedOnly"));
+    }
+  });
   const telemetry = await installCommonMocks(page, {
     multipleCatalogProducts: true,
     composerExcludesProduct: "Пуэр",
@@ -1605,6 +1641,8 @@ async function newOrderComposer(context: BrowserContext): Promise<void> {
     .getByRole("combobox", { name: "Клиент" })
     .selectOption(customerRef);
   await expect(page.getByText("Пуэр", { exact: true }).first()).toBeVisible();
+  await expect.poll(() => mappedOnlyQueries.includes("true")).toBe(true);
+  assert.equal(mappedOnlyQueries[0], null, "реестр не включает mappedOnly");
   assert.equal(
     await page.getByRole("button", { name: "Доступные", exact: true }).count(),
     0,
@@ -1646,6 +1684,77 @@ async function newOrderComposer(context: BrowserContext): Promise<void> {
   assert.ok(
     cardOverflow.scrollWidth <= cardOverflow.clientWidth + 1,
     `Карточка с позицией переполняет 375px: ${JSON.stringify(cardOverflow)}`,
+  );
+  await page.close();
+}
+
+async function composerCustomerSearchAndPagination(
+  context: BrowserContext,
+): Promise<void> {
+  const page = await context.newPage();
+  await installCommonMocks(page, { composerCustomerPages: true });
+  await page.goto(`${origin}/app/orders/new`);
+  const picker = page.getByRole("combobox", { name: "Клиент" });
+  const target = picker.getByRole("option", { name: "Наталья Миронова" });
+  const next = page.getByRole("button", { name: "Показать ещё клиентов" });
+  await expect(next).toBeVisible();
+  await expect(target).toHaveCount(0);
+  await next.click();
+  await expect(target).toHaveCount(1);
+  await expect(
+    picker.getByRole("option", { name: "Клиент 1", exact: true }),
+  ).toHaveCount(1);
+  const search = page.getByRole("textbox", { name: "Поиск клиента" });
+  await search.fill("Миронова");
+  await expect(
+    picker.getByRole("option", { name: "Клиент 1", exact: true }),
+  ).toHaveCount(0);
+  await picker.selectOption(paginatedCustomerRef);
+  await expect(page).toHaveURL(
+    new RegExp(`customerRef=${paginatedCustomerRef}$`),
+  );
+  await search.clear();
+  await expect(next).toBeVisible();
+  await expect(picker).toHaveValue(paginatedCustomerRef);
+  await expect(target).toBeAttached();
+  await page.close();
+}
+
+async function composerKeepsTwoGrinds(context: BrowserContext): Promise<void> {
+  const page = await context.newPage();
+  const telemetry = await installCommonMocks(page, {
+    composerGrindOptions: true,
+    incrementOrderVersions: true,
+  });
+  await page.goto(`${origin}/app/orders/new?customerRef=${customerRef}`);
+  await stageComposerProduct(page);
+  const grind = page.getByRole("combobox", { name: "Помол для Капучино" });
+  await grind.selectOption(replacementGrindHash);
+  await stageComposerProduct(page);
+  await expect(grind).toHaveCount(2);
+  await expect(grind.nth(0)).toHaveValue(replacementGrindHash);
+  await expect(grind.nth(1)).toHaveValue(grindHash);
+  await stageComposerProduct(page);
+  const quantity = page.getByRole("textbox", { name: "Количество Капучино" });
+  await expect(quantity.nth(0)).toHaveValue("1");
+  await expect(quantity.nth(1)).toHaveValue("2");
+  await page.getByRole("button", { name: "Создать черновик" }).click();
+  await expect(page).toHaveURL(`${origin}/app/orders/${orderRef}`);
+  await expect(
+    page.getByRole("heading", { name: "Состав заказа" }),
+  ).toBeVisible();
+  assert.equal(telemetry.draftRequests.length, 1);
+  assert.deepEqual(
+    telemetry.quoteRequests.map(
+      (request) => JSON.parse(request).lines[0].sourceGrindKeyHash,
+    ),
+    [replacementGrindHash, grindHash],
+  );
+  assert.deepEqual(
+    telemetry.putRequests.map(
+      (request) => JSON.parse(request).sourceGrindKeyHash,
+    ),
+    [replacementGrindHash, grindHash],
   );
   await page.close();
 }
@@ -5571,6 +5680,8 @@ async function main(): Promise<void> {
     if (["all", "routes"].includes(group)) {
       await emptyComposerBlocksDraft(context);
       await directProductLinkWithoutReadShowsExplicitState(context);
+      await composerCustomerSearchAndPagination(context);
+      await composerKeepsTwoGrinds(context);
     }
     if (["all", "routes"].includes(group)) {
       await orderRouteDialogsResetOnBrowserBack(context);

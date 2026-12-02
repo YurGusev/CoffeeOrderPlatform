@@ -3,6 +3,7 @@ export const queryKeys = {
     input: Readonly<{
       availability: string;
       cursor?: string;
+      mappedOnly?: true;
       orderRef: string;
       q: string;
       supplierDiscountBasisPoints?: "1000" | "3500";
