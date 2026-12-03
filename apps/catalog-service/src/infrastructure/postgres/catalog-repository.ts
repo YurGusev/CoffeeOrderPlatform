@@ -58,7 +58,9 @@ const SEARCH_SQL = `WITH metadata AS (
      AND ($2::text IS NULL OR availability.state = $2)
      AND ($8::text IS NULL OR product.category_code = $8)
      AND (NOT $9::boolean OR mapping.mapping_state = 'Active')
-     AND ($10::text[] IS NULL OR product.category_source_key = ANY($10::text[]))
+     AND ($10::text[] IS NULL OR product.category_source_key = ANY($10::text[])
+       OR (product.category_source_key IS NULL AND product.category_code IN ('kofe', 'chay')
+           AND product.category_code = ANY($10::text[])))
      AND ($7::integer IS NULL OR variant.supplier_promotions @> jsonb_build_array(jsonb_build_object('discountBasisPoints', $7::integer)))
      AND ($3::text IS NULL OR EXISTS (
        SELECT 1 FROM position WHERE position.sort_key_hash = $3

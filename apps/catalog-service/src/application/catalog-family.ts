@@ -16,10 +16,7 @@ const FAMILY_SOURCE_KEYS: Readonly<Record<CatalogFamily, readonly string[]>> =
     ]),
     tea: Object.freeze([
       "chay",
-      "chai-i-zielionyi-kofie-v-mieshkakh/cernyi-cai-indiia-meskami",
       "chai-i-zielionyi-kofie-v-mieshkakh/kitaiskii-cai-meskami",
-      "chai-i-zielionyi-kofie-v-mieshkakh/zelenyi-cai-indiia-meskami",
-      "chai-i-zielionyi-kofie-v-mieshkakh/zelenyi-cai-kitai-meskami",
     ]),
   });
 

@@ -673,6 +673,11 @@ void test(
           { ...item(3011, "Coffee mapping B"), categoryCode: "kofe" },
           { ...item(3012, "Coffee mapping C"), categoryCode: "kofe" },
           { ...item(3013, "Coffee mapping D"), categoryCode: "kofe" },
+          { ...item(3014, "Coffee mapping E"), categoryCode: "chay" },
+          {
+            ...item(3015, "Coffee mapping F"),
+            categoryCode: "chai-i-zielionyi-kofie-v-mieshkakh",
+          },
         ];
         const promotionsRef = REF(1100);
         await importOne(1100, "promotions", "ok", {
@@ -734,6 +739,25 @@ void test(
           [["Coffee mapping B", false, "kofe"]],
         );
         const mappedFilters = { categoryCode: "kofe", mappedOnly: "true" };
+        const legacyCoffee = await mappingPage({
+          family: "coffee",
+          mappedOnly: "true",
+        });
+        assert.equal(legacyCoffee.statusCode, 200, legacyCoffee.body);
+        assert.deepEqual(
+          legacyCoffee.json().items.map((row) => row.displayName),
+          ["Coffee mapping C"],
+        );
+        const legacyTea = await mappingPage({
+          family: "tea",
+          mappedOnly: "true",
+        });
+        assert.equal(legacyTea.statusCode, 200, legacyTea.body);
+        assert.deepEqual(
+          legacyTea.json().items.map((row) => row.displayName),
+          ["Coffee mapping E"],
+        );
+        assert.equal(legacyTea.json().nextCursor, null);
         const firstMapped = await mappingPage(mappedFilters);
         assert.equal(firstMapped.statusCode, 200, firstMapped.body);
         const firstMappedBody = firstMapped.json();

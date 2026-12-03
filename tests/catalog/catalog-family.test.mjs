@@ -15,10 +15,7 @@ void test("catalog families use only confirmed source keys and preserve legacy r
   ]);
   assert.deepEqual(tea, [
     "chay",
-    "chai-i-zielionyi-kofie-v-mieshkakh/cernyi-cai-indiia-meskami",
     "chai-i-zielionyi-kofie-v-mieshkakh/kitaiskii-cai-meskami",
-    "chai-i-zielionyi-kofie-v-mieshkakh/zelenyi-cai-indiia-meskami",
-    "chai-i-zielionyi-kofie-v-mieshkakh/zelenyi-cai-kitai-meskami",
   ]);
 
   for (const keys of [coffee, tea]) {

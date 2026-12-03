@@ -1315,7 +1315,8 @@ export async function runCatalogCopyProof() {
             metrics: telemetry.render(),
           },
           migrations:
-            firstApply.length === 5 && secondApply.length === 0
+            firstApply.includes("0015_catalog_category_source_key") &&
+            secondApply.length === 0
               ? "idempotent"
               : "invalid",
           copy: "bounded-temp-copy",

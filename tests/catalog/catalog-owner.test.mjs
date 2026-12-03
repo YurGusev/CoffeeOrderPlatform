@@ -1135,7 +1135,7 @@ void test("CatalogStore calls its repository with exact search and pricing param
     null,
     null,
     false,
-    "{chay,chai-i-zielionyi-kofie-v-mieshkakh/cernyi-cai-indiia-meskami,chai-i-zielionyi-kofie-v-mieshkakh/kitaiskii-cai-meskami,chai-i-zielionyi-kofie-v-mieshkakh/zelenyi-cai-indiia-meskami,chai-i-zielionyi-kofie-v-mieshkakh/zelenyi-cai-kitai-meskami}",
+    "{chay,chai-i-zielionyi-kofie-v-mieshkakh/kitaiskii-cai-meskami}",
   ]);
   assert.match(searchCalls.at(-1).sql, /\$10::text\[\]/u);
 
