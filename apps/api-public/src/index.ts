@@ -23,7 +23,10 @@ import {
   isCatalogOperationProblem,
   isCatalogSearchResponse,
 } from "@coffee-platform/contracts-catalog-v1";
-import type { CatalogSearchResponse } from "@coffee-platform/contracts-catalog-v1";
+import type {
+  CatalogSearchQuery,
+  CatalogSearchResponse,
+} from "@coffee-platform/contracts-catalog-v1";
 import type {
   CustomerCreateRequest,
   CustomerResponse,
@@ -107,13 +110,6 @@ type ForwardResult = Readonly<{
   status: number;
   body: unknown;
   replayed?: boolean;
-}>;
-type CatalogSearchQuery = Readonly<{
-  query?: string;
-  availability?: string;
-  supplierDiscountBasisPoints?: 1000 | 3500;
-  limit?: number;
-  cursor?: string;
 }>;
 type CatalogForwardResult = Readonly<
   | { status: 200; body: CatalogSearchResponse }
@@ -2035,6 +2031,9 @@ export function createHttpCatalogClient(
       if (query.query !== undefined) params.set("query", query.query);
       if (query.availability !== undefined)
         params.set("availability", query.availability);
+      if (query.categoryCode !== undefined)
+        params.set("categoryCode", query.categoryCode);
+      if (query.mappedOnly) params.set("mappedOnly", "true");
       if (query.supplierDiscountBasisPoints !== undefined)
         params.set(
           "supplierDiscountBasisPoints",

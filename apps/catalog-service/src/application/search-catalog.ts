@@ -14,6 +14,7 @@ export type CatalogSearchRow = Readonly<{
   variantRef: string | null;
   displayName: string | null;
   categoryName?: string | null;
+  categoryCode?: string | null;
   supplierPromotions?: CatalogProductSummary["supplierPromotions"] | null;
   displayNameSortKey: string | null;
   unit: "piece" | "gram" | "kilogram" | null;
@@ -32,6 +33,8 @@ export type CatalogPageStore = Readonly<{
   search: (
     input: Readonly<{
       query: string;
+      categoryCode: string | null;
+      mappedOnly?: true;
       availability: CatalogAvailability | null;
       supplierDiscountBasisPoints: 1000 | 3500 | null;
       after: CatalogCursorPosition | null;
@@ -100,6 +103,8 @@ function filterHash(
   query: string,
   availability: CatalogAvailability | undefined,
   supplierDiscountBasisPoints: 1000 | 3500 | undefined,
+  categoryCode: string | undefined,
+  mappedOnly: true | undefined,
 ): string {
   return createHash("sha256")
     .update(
@@ -109,6 +114,8 @@ function filterHash(
         ...(supplierDiscountBasisPoints === undefined
           ? []
           : [supplierDiscountBasisPoints]),
+        ...(categoryCode === undefined ? [] : [categoryCode]),
+        ...(mappedOnly ? [true] : []),
       ]),
       "utf8",
     )
@@ -248,6 +255,8 @@ export async function searchCatalog(
   store: CatalogPageStore,
   input: Readonly<{
     query?: string;
+    categoryCode?: string;
+    mappedOnly?: true;
     availability?: CatalogAvailability;
     supplierDiscountBasisPoints?: 1000 | 3500;
     limit?: number;
@@ -264,6 +273,7 @@ export async function searchCatalog(
       variantRef: string;
       displayName: string;
       categoryName?: string;
+      categoryCode?: string;
       supplierPromotions?: CatalogProductSummary["supplierPromotions"];
       unit: "piece" | "gram" | "kilogram";
       availability: CatalogAvailability;
@@ -285,6 +295,8 @@ export async function searchCatalog(
     query,
     input.availability,
     input.supplierDiscountBasisPoints,
+    input.categoryCode,
+    input.mappedOnly,
   );
   const cursor =
     input.cursor === undefined
@@ -292,6 +304,8 @@ export async function searchCatalog(
       : decodeCursor(input.cursor, hash, signer);
   const page = await store.search({
     query,
+    categoryCode: input.categoryCode ?? null,
+    ...(input.mappedOnly ? { mappedOnly: true } : {}),
     availability: input.availability ?? null,
     supplierDiscountBasisPoints: input.supplierDiscountBasisPoints ?? null,
     after: cursor ?? null,
@@ -319,6 +333,9 @@ export async function searchCatalog(
       variantRef: row.variantRef,
       displayName: row.displayName,
       ...(row.categoryName ? { categoryName: row.categoryName } : {}),
+      ...(input.categoryCode !== undefined && row.categoryCode
+        ? { categoryCode: row.categoryCode }
+        : {}),
       ...(row.supplierPromotions == null
         ? {}
         : { supplierPromotions: row.supplierPromotions }),

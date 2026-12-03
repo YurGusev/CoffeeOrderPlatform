@@ -87,6 +87,12 @@ const catalogProductSummarySchema = {
     variantRef: variantRefSchema,
     displayName: { type: "string", minLength: 1, maxLength: 200 },
     categoryName: { type: "string", minLength: 1, maxLength: 200 },
+    categoryCode: {
+      type: "string",
+      minLength: 1,
+      maxLength: 100,
+      pattern: "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+    },
     prices: clientV1Schemas.CatalogPrices,
     supplierPromotions: {
       type: "array",
@@ -153,10 +159,17 @@ const querySchema = {
   additionalProperties: false,
   properties: {
     query: { type: "string" },
+    categoryCode: {
+      type: "string",
+      minLength: 1,
+      maxLength: 100,
+      pattern: "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+    },
     availability: {
       type: "string",
       enum: ["Available", "Unavailable", "Stopped"],
     },
+    mappedOnly: { type: "string", const: "true" },
     supplierDiscountBasisPoints: { type: "integer", enum: [1000, 3500] },
     limit: { type: "integer", minimum: 1, maximum: 50, default: 20 },
     cursor: { type: "string", maxLength: 512, pattern: "^[A-Za-z0-9_-]*$" },
@@ -219,6 +232,8 @@ export function isCatalogVariantRef(value: unknown): value is string {
 
 export type CatalogSearchQuery = Readonly<{
   query?: string;
+  categoryCode?: string;
+  mappedOnly?: true;
   availability?: "Available" | "Unavailable" | "Stopped";
   supplierDiscountBasisPoints?: 1000 | 3500;
   limit?: number;
@@ -243,6 +258,8 @@ export function decodeCatalogSearchQuery(
       (key) =>
         ![
           "query",
+          "categoryCode",
+          "mappedOnly",
           "availability",
           "supplierDiscountBasisPoints",
           "limit",
@@ -257,6 +274,8 @@ export function decodeCatalogSearchQuery(
     (typeof query !== "string" || !validNormalizedQuery(query))
   )
     return undefined;
+  const mappedOnly = raw["mappedOnly"];
+  if (mappedOnly !== undefined && mappedOnly !== "true") return undefined;
   const discountValue = raw["supplierDiscountBasisPoints"];
   if (
     discountValue !== undefined &&
@@ -282,6 +301,9 @@ export function decodeCatalogSearchQuery(
     return undefined;
   const decoded = {
     ...(query === undefined ? {} : { query }),
+    ...(raw["categoryCode"] === undefined
+      ? {}
+      : { categoryCode: raw["categoryCode"] }),
     ...(raw["availability"] === undefined
       ? {}
       : { availability: raw["availability"] }),
@@ -291,7 +313,17 @@ export function decodeCatalogSearchQuery(
     ...(limit === undefined ? {} : { limit }),
     ...(raw["cursor"] === undefined ? {} : { cursor: raw["cursor"] }),
   };
-  return validateQuery(decoded) ? (decoded as CatalogSearchQuery) : undefined;
+  if (
+    !validateQuery({
+      ...decoded,
+      ...(mappedOnly === undefined ? {} : { mappedOnly }),
+    })
+  )
+    return undefined;
+  return {
+    ...(decoded as Omit<CatalogSearchQuery, "mappedOnly">),
+    ...(mappedOnly === undefined ? {} : { mappedOnly: true }),
+  };
 }
 
 export function catalogSearchQueryError(

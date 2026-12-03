@@ -19,6 +19,8 @@ type SearchParameters = readonly [
   string | null,
   number,
   1000 | 3500 | null,
+  string | null,
+  boolean,
 ];
 type PricingParameters = readonly [string, string, number | null];
 type SearchDbRow = CatalogSearchRow & Readonly<{ cursorValid: boolean }>;
@@ -35,6 +37,7 @@ const SEARCH_SQL = `WITH metadata AS (
 ), candidates AS (
   SELECT metadata.snapshot_revision AS "snapshotRevision", product.product_ref AS "productRef",
          variant.variant_ref AS "variantRef", product.display_name AS "displayName", product.category_name AS "categoryName",
+         product.category_code AS "categoryCode",
          product.display_name_sort_key AS "displayNameSortKey", variant.unit AS "unit",
          availability.state AS "availability",
          COALESCE(mapping.mapping_state = 'Active', false) AS "mappingAvailable", variant.image_url AS "imageUrl",
@@ -48,6 +51,8 @@ const SEARCH_SQL = `WITH metadata AS (
     LEFT JOIN catalog.active_offer_mappings AS mapping ON mapping.snapshot_ref = variant.snapshot_ref AND mapping.variant_ref = variant.variant_ref
    WHERE strpos(lower(normalize(product.display_name, NFKC)), $1) > 0
      AND ($2::text IS NULL OR availability.state = $2)
+     AND ($8::text IS NULL OR product.category_code = $8)
+     AND (NOT $9::boolean OR mapping.mapping_state = 'Active')
      AND ($7::integer IS NULL OR variant.supplier_promotions @> jsonb_build_array(jsonb_build_object('discountBasisPoints', $7::integer)))
      AND ($3::text IS NULL OR EXISTS (
        SELECT 1 FROM position WHERE position.sort_key_hash = $3
@@ -59,7 +64,7 @@ const SEARCH_SQL = `WITH metadata AS (
 SELECT metadata.snapshot_revision AS "snapshotRevision",
        ($3::text IS NULL OR EXISTS (SELECT 1 FROM position WHERE position.sort_key_hash = $3)) AS "cursorValid",
        candidates."productRef", candidates."variantRef",
-       candidates."displayName", candidates."categoryName", candidates."displayNameSortKey", candidates."unit", candidates."availability",
+       candidates."displayName", candidates."categoryName", candidates."categoryCode", candidates."displayNameSortKey", candidates."unit", candidates."availability",
        candidates."mappingAvailable", candidates."imageUrl", candidates."offerRef", candidates."supplierUnitMinor",
        candidates."currency", candidates."mappingRevision", candidates."grindOptions", candidates."supplierPromotions"
   FROM metadata LEFT JOIN candidates ON true
@@ -102,6 +107,8 @@ export class CatalogRepository {
     transaction: Transaction,
     input: Readonly<{
       query: string;
+      categoryCode: string | null;
+      mappedOnly?: true;
       availability: CatalogAvailability | null;
       supplierDiscountBasisPoints: 1000 | 3500 | null;
       after: CatalogCursorPosition | null;
@@ -117,6 +124,8 @@ export class CatalogRepository {
       after?.variantRef ?? null,
       input.limit,
       input.supplierDiscountBasisPoints,
+      input.categoryCode,
+      input.mappedOnly ?? false,
     ] as SearchParameters);
     return result.rows;
   }

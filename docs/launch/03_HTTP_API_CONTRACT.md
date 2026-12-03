@@ -10,7 +10,7 @@ handlers и transport adapters остаются за владельцами down
 ```http
 POST /api/client-v1/customers
 GET  /api/client-v1/customers?query=
-GET  /api/client-v1/catalog/products?query=&availability=
+GET  /api/client-v1/catalog/products?query=&categoryCode=&availability=
 POST /api/client-v1/pricing/quotes
 POST /api/client-v1/pricing/catalog-preview
 POST /api/client-v1/orders/drafts

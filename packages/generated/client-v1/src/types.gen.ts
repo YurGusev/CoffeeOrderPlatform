@@ -101,6 +101,10 @@ export type CatalogProductSummary = {
    * Название категории поставщика; отсутствует, если поставщик его не передал.
    */
   categoryName?: string;
+  /**
+   * Стабильный код категории поставщика (верхний уровень `root.slug`). В ответе поиска возвращается только при явно переданном фильтре `categoryCode`.
+   */
+  categoryCode?: string;
   unit: 'piece' | 'gram' | 'kilogram';
   availability: 'Available' | 'Unavailable' | 'Stopped';
   mappingAvailable: boolean;
@@ -566,6 +570,16 @@ export type CustomerQuery = string;
 export type CatalogQuery = string;
 
 /**
+ * Необязательный фильтр по стабильному коду категории поставщика (верхний уровень `root.slug`). Без параметра фильтр не применяется.
+ */
+export type CatalogCategoryCode = string;
+
+/**
+ * При значении true возвращает только варианты с активной привязкой к предложению. Без параметра фильтр не применяется.
+ */
+export type CatalogMappedOnly = 'true';
+
+/**
  * Наличие правила поставщика 10% или 35%; без применения скидки к цене.
  */
 export type SupplierDiscountBasisPoints = 1000 | 3500;
@@ -729,6 +743,14 @@ export type SearchCatalogProductsData = {
      * Optional product-name filter. When supplied, trim and normalize with Unicode NFKC, then lowercase; the result must contain 2–200 Unicode code points.
      */
     query?: string;
+    /**
+     * Необязательный фильтр по стабильному коду категории поставщика (верхний уровень `root.slug`). Без параметра фильтр не применяется.
+     */
+    categoryCode?: string;
+    /**
+     * При значении true возвращает только варианты с активной привязкой к предложению. Без параметра фильтр не применяется.
+     */
+    mappedOnly?: 'true';
     availability?: 'Available' | 'Unavailable' | 'Stopped';
     /**
      * Наличие правила поставщика 10% или 35%; без применения скидки к цене.

@@ -24,6 +24,7 @@ export type CatalogItem = Readonly<{
   sourceOfferKeyHash: Sha256Hash;
   displayName: string;
   categoryName?: string;
+  categoryCode?: string;
   unit: CatalogUnit;
   supplierUnitMinor: string;
   currency: "RUB";

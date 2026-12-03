@@ -134,13 +134,15 @@ body/version по-прежнему невалидна. GET/SSE/provider/internal
 
 `GET /api/client-v1/catalog/products`
 
-- query: optional `query` filter 2–200; without it, return the first page of the active snapshot; `availability` optional enum
-  `Available|Unavailable|Stopped`; `limit` 1–50 default 20; `cursor` optional
-  opaque string max 512;
+- query: optional `query` filter 2–200; optional `categoryCode` stable provider
+  category slug 1–100; without them, return the first page of the active snapshot;
+  `availability` optional enum `Available|Unavailable|Stopped`; `limit` 1–50
+  default 20; `cursor` optional opaque string max 512;
 - `200 CatalogSearchResponse`: `{snapshotRevision, items, nextCursor}`;
 - item: `productRef`, `variantRef`, `displayName`, `unit` enum
   `piece|gram|kilogram`, `availability`, `mappingAvailable` boolean,
-  `imageUrl?`; provider offer/session identifiers не возвращаются;
+  `imageUrl?`, `categoryName?`, `categoryCode?` только при явном фильтре
+  `categoryCode`; provider offer/session identifiers не возвращаются;
 - errors: `400 VALIDATION_FAILED`, `400 INVALID_CURSOR`,
   `503 CATALOG_SNAPSHOT_INCOMPLETE` (нет complete active revision),
   `503 CATALOG_UNAVAILABLE` (недоступен owner/БД или нарушен контракт ответа).

@@ -158,6 +158,56 @@ void test("catalog search normalizes query and binds signed keyset cursor to rev
       .update(JSON.stringify(["coffee", "Available"]))
       .digest("base64url"),
   );
+  const categoryStore = {
+    search: async (input) => {
+      assert.ok(input.categoryCode === null || input.categoryCode === "kofe");
+      return {
+        snapshotRevision: "17",
+        cursorValid: true,
+        rows: rows.map((item) => ({ ...item, categoryCode: "kofe" })),
+      };
+    },
+  };
+  for (const filters of [{}, { mappedOnly: true }]) {
+    const unfiltered = await searchCatalog(
+      categoryStore,
+      { query: "coffee", limit: 1, ...filters },
+      signer,
+    );
+    assert.equal(unfiltered.items[0].displayName, "Coffee Arabica");
+    assert.equal(Object.hasOwn(unfiltered.items[0], "categoryCode"), false);
+  }
+  const categorized = await searchCatalog(
+    categoryStore,
+    { query: "coffee", categoryCode: "kofe", limit: 1 },
+    signer,
+  );
+  assert.equal(categorized.items[0].categoryCode, "kofe");
+  const categoryPayload = JSON.parse(
+    Buffer.from(categorized.nextCursor.slice(0, -86), "base64url").toString(
+      "utf8",
+    ),
+  );
+  assert.equal(
+    categoryPayload.filterHash,
+    createHash("sha256")
+      .update(JSON.stringify(["coffee", null, "kofe"]))
+      .digest("base64url"),
+  );
+  await assert.rejects(
+    () =>
+      searchCatalog(
+        store,
+        {
+          query: "coffee",
+          availability: "Available",
+          categoryCode: "kofe",
+          cursor: first.nextCursor,
+        },
+        signer,
+      ),
+    { code: "INVALID_CURSOR" },
+  );
   const filtered = await searchCatalog(
     store,
     {
@@ -858,6 +908,7 @@ void test("CatalogStore calls its repository with exact search and pricing param
   const after = { sortKeyHash: "a".repeat(64), productRef, variantRef };
   const page = await store.search({
     query: "coffee",
+    categoryCode: null,
     availability: "Available",
     supplierDiscountBasisPoints: null,
     after,
@@ -878,6 +929,8 @@ void test("CatalogStore calls its repository with exact search and pricing param
     variantRef,
     5,
     null,
+    null,
+    false,
   ]);
   assert.match(searchCalls[0].sql, /catalog\.active_snapshot_metadata/u);
   assert.match(searchCalls[0].sql, /catalog\.active_offer_mappings/u);
@@ -935,11 +988,14 @@ void test("CatalogStore calls its repository with exact search and pricing param
     null,
     4,
     null,
+    null,
+    false,
   ]);
 
   for (const supplierDiscountBasisPoints of [1000, 3500]) {
     await store.search({
       query: "coffee",
+      categoryCode: null,
       availability: "Available",
       supplierDiscountBasisPoints,
       after,
@@ -953,13 +1009,43 @@ void test("CatalogStore calls its repository with exact search and pricing param
       variantRef,
       5,
       supplierDiscountBasisPoints,
+      null,
+      false,
     ]);
   }
+
+  await store.search({
+    query: "coffee",
+    categoryCode: "kofe",
+    mappedOnly: true,
+    availability: "Available",
+    supplierDiscountBasisPoints: null,
+    after,
+    limit: 5,
+  });
+  assert.deepEqual(searchCalls.at(-1).values, [
+    "coffee",
+    "Available",
+    after.sortKeyHash,
+    productRef,
+    variantRef,
+    5,
+    null,
+    "kofe",
+    true,
+  ]);
+  assert.match(searchCalls.at(-1).sql, /product\.category_code = \$8/u);
+
+  assert.match(
+    searchCalls.at(-1).sql,
+    /\$9::boolean[^\n]*mapping\.mapping_state = 'Active'/u,
+  );
 
   searchRows = [];
   assert.deepEqual(
     await store.search({
       query: "coffee",
+      categoryCode: null,
       availability: null,
       supplierDiscountBasisPoints: null,
       after: null,
@@ -997,11 +1083,17 @@ void test("CatalogStore calls its repository with exact search and pricing param
 void test("catalog routes enforce verified public and pricing audiences before owner calls", async (t) => {
   const { registerCatalogRoutes } =
     await import("../../apps/catalog-service/dist/http/index.js");
-  const calls = { search: 0, searchQuery: undefined, pricingInput: 0 };
+  const calls = {
+    search: 0,
+    searchQuery: undefined,
+    searchCategoryCode: undefined,
+    pricingInput: 0,
+  };
   const owner = {
     search: async (input) => {
       calls.search += 1;
       calls.searchQuery = input.query;
+      calls.searchCategoryCode = input.categoryCode;
       return {
         status: 200,
         body: {
@@ -1011,6 +1103,7 @@ void test("catalog routes enforce verified public and pricing audiences before o
               productRef,
               variantRef,
               displayName: "Coffee Arabica",
+              categoryCode: "kofe",
               unit: "gram",
               availability: "Available",
               mappingAvailable: true,
@@ -1065,7 +1158,7 @@ void test("catalog routes enforce verified public and pricing audiences before o
   );
   const publicResult = await app.inject({
     method: "GET",
-    url: "/api/client-v1/catalog/products?query=coffee",
+    url: "/api/client-v1/catalog/products?query=coffee&categoryCode=kofe",
     headers: { "x-actor-context": "signed-test" },
   });
   assert.equal(
@@ -1074,6 +1167,15 @@ void test("catalog routes enforce verified public and pricing audiences before o
     JSON.stringify(publicResult.json()),
   );
   const publicBody = publicResult.json();
+  assert.equal(publicBody.items[0].categoryCode, "kofe");
+  assert.equal(calls.searchCategoryCode, "kofe");
+  const invalidCategory = await app.inject({
+    method: "GET",
+    url: "/api/client-v1/catalog/products?query=coffee&categoryCode=Kofe",
+    headers: { "x-actor-context": "signed-test" },
+  });
+  assert.equal(invalidCategory.statusCode, 400);
+  assert.equal(invalidCategory.json().code, "VALIDATION_FAILED");
   assert.equal("offerRef" in publicBody.items[0], false);
   assert.equal("supplierUnitMinor" in publicBody.items[0], false);
   const browseResult = await app.inject({
