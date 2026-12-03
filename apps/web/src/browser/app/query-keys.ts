@@ -2,6 +2,7 @@ export const queryKeys = {
   catalogSearch: (
     input: Readonly<{
       availability: string;
+      categoryCode?: string;
       cursor?: string;
       mappedOnly?: true;
       orderRef: string;

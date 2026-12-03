@@ -30,6 +30,10 @@ import { useSession } from "../app/session.js";
 const quantityPattern =
   /^(?:[1-9][0-9]{0,5})(?:\.[0-9]{1,3})?$|^0\.(?!0{1,3}$)[0-9]{1,3}$/u;
 const customerRefPattern = /^cus_[0-9A-HJKMNP-TV-Z]{26}$/u;
+const coffeeCategoryCode = "kofe";
+const teaCategoryCode = "chai-i-zielionyi-kofie-v-mieshkakh";
+
+type CatalogCategoryCode = typeof coffeeCategoryCode | typeof teaCategoryCode;
 
 const unitLabels: Readonly<Record<CatalogProductSummary["unit"], string>> = {
   gram: "грамм",
@@ -137,6 +141,7 @@ export function NewOrderPage(): ReactElement {
       : undefined;
   const [query, setQuery] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
+  const [categoryCode, setCategoryCode] = useState<CatalogCategoryCode>();
   const [cursor, setCursor] = useState<string>();
   const [loadedProducts, setLoadedProducts] = useState<CatalogProductSummary[]>(
     [],
@@ -172,6 +177,7 @@ export function NewOrderPage(): ReactElement {
     session.actorRef,
     {
       availability: "Available",
+      ...(categoryCode ? { categoryCode } : {}),
       ...(cursor ? { cursor } : {}),
       mappedOnly: true,
       orderRef: "",
@@ -203,7 +209,7 @@ export function NewOrderPage(): ReactElement {
     (product) =>
       product.availability === "Available" && product.mappingAvailable,
   );
-  const pageKey = `${searchQuery}\u0000${cursor ?? ""}`;
+  const pageKey = `${categoryCode ?? ""}\u0000${searchQuery}\u0000${cursor ?? ""}`;
   const missingSelectedProduct =
     Boolean(productRefParam && variantRefParam) &&
     !routeSelectedProduct &&
@@ -241,16 +247,25 @@ export function NewOrderPage(): ReactElement {
 
   useEffect(() => {
     const normalized = query.trim();
-    if (normalized.length === 1) return;
-    const timer = window.setTimeout(() => setSearchQuery(normalized), 250);
+    if (normalized.length === 1 || normalized === searchQuery) return;
+    const timer = window.setTimeout(() => {
+      setCursor(undefined);
+      loadedPageKey.current = undefined;
+      setLoadedProducts([]);
+      setSearchQuery(normalized);
+    }, 250);
     return () => window.clearTimeout(timer);
-  }, [query]);
+  }, [query, searchQuery]);
 
-  useEffect(() => {
+  const selectCategory = (
+    nextCategoryCode: CatalogCategoryCode | undefined,
+  ) => {
+    if (nextCategoryCode === categoryCode) return;
     setCursor(undefined);
     loadedPageKey.current = undefined;
     setLoadedProducts([]);
-  }, [searchQuery]);
+    setCategoryCode(nextCategoryCode);
+  };
 
   useEffect(() => {
     if (!catalog.data || loadedPageKey.current === pageKey) return;
@@ -459,36 +474,31 @@ export function NewOrderPage(): ReactElement {
               role="group"
             >
               <button
-                aria-pressed="true"
-                className="composer-filter is-active"
+                aria-pressed={categoryCode === undefined}
+                className={`composer-filter${categoryCode === undefined ? " is-active" : ""}`}
+                onClick={() => selectCategory(undefined)}
                 type="button"
               >
                 Все
               </button>
               <button
-                aria-pressed="false"
-                className="composer-filter"
-                disabled
-                title="Категория недоступна в контракте каталога (#423)"
+                aria-pressed={categoryCode === coffeeCategoryCode}
+                className={`composer-filter${categoryCode === coffeeCategoryCode ? " is-active" : ""}`}
+                onClick={() => selectCategory(coffeeCategoryCode)}
                 type="button"
               >
                 Кофе
               </button>
               <button
-                aria-pressed="false"
-                className="composer-filter"
-                disabled
-                title="Категория недоступна в контракте каталога (#423)"
+                aria-pressed={categoryCode === teaCategoryCode}
+                className={`composer-filter${categoryCode === teaCategoryCode ? " is-active" : ""}`}
+                onClick={() => selectCategory(teaCategoryCode)}
                 type="button"
               >
                 Чай
               </button>
             </div>
           </div>
-          <p className="composer-filter-note">
-            «Кофе» и «Чай» недоступны: каталог не отдаёт признак категории, это
-            зафиксировано в #423.
-          </p>
           {searchQuery.length === 0 ? (
             <p className="composer-hint">
               Введите название товара или выберите из списка.

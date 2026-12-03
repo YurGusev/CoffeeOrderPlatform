@@ -26,6 +26,8 @@ const productRef = "prd_01ARZ3NDEKTSV4RRFFQ69G5FAV";
 const variantRef = "var_01ARZ3NDEKTSV4RRFFQ69G5FAV";
 const puerProductRef = "prd_01ARZ3NDEKTSV4RRFFQ69G5FAW";
 const puerVariantRef = "var_01ARZ3NDEKTSV4RRFFQ69G5FAW";
+const coffeeCategoryCode = "kofe";
+const teaCategoryCode = "chai-i-zielionyi-kofie-v-mieshkakh";
 const quoteRef = "prq_01ARZ3NDEKTSV4RRFFQ69G5FAV";
 const policyVersionRef = "pvr_01ARZ3NDEKTSV4RRFFQ69G5FAV";
 const timestamp = "2026-09-28T12:00:00.000Z";
@@ -741,6 +743,7 @@ async function installCommonMocks(
       url.pathname === "/api/client-v1/catalog/products" &&
       method === "GET"
     ) {
+      const categoryCode = url.searchParams.get("categoryCode");
       const catalogSequenceMatches =
         catalogFailureArmed &&
         options.catalogRefetchFailureSequence?.query ===
@@ -820,6 +823,7 @@ async function installCommonMocks(
             productRef,
             variantRef,
             displayName: "Капучино",
+            categoryCode: coffeeCategoryCode,
             ...(options.catalogNextCursor &&
             (url.searchParams.get("supplierDiscountBasisPoints") === "1000" ||
               url.searchParams.get("supplierDiscountBasisPoints") === "3500")
@@ -872,6 +876,7 @@ async function installCommonMocks(
                   productRef: "prd_01ARZ3NDEKTSV4RRFFQ69G5FAW",
                   variantRef: "var_01ARZ3NDEKTSV4RRFFQ69G5FAW",
                   displayName: "Пуэр",
+                  categoryCode: teaCategoryCode,
                   categoryName: "Китайский чай",
                   supplierPromotions: [
                     {
@@ -893,14 +898,23 @@ async function installCommonMocks(
                 },
               ]
             : []),
-        ].filter(
-          (item) =>
-            !(
-              options.composerExcludesProduct &&
-              page.url().includes("/app/orders/new") &&
-              item.displayName === options.composerExcludesProduct
-            ),
-        ),
+        ].filter((item) => {
+          if (
+            categoryCode === coffeeCategoryCode &&
+            item.categoryCode !== coffeeCategoryCode
+          )
+            return false;
+          if (
+            categoryCode === teaCategoryCode &&
+            item.categoryCode !== teaCategoryCode
+          )
+            return false;
+          return !(
+            options.composerExcludesProduct &&
+            page.url().includes("/app/orders/new") &&
+            item.displayName === options.composerExcludesProduct
+          );
+        }),
         nextCursor: options.catalogNextCursor ? "catalog-next-page" : null,
       });
     }
@@ -1652,8 +1666,8 @@ async function newOrderComposer(context: BrowserContext): Promise<void> {
   const coffeeFilter = page.getByRole("button", { name: "Кофе", exact: true });
   const teaFilter = page.getByRole("button", { name: "Чай", exact: true });
   assert.equal(await allFilter.getAttribute("aria-pressed"), "true");
-  assert.equal(await coffeeFilter.isDisabled(), true);
-  assert.equal(await teaFilter.isDisabled(), true);
+  assert.equal(await coffeeFilter.isDisabled(), false);
+  assert.equal(await teaFilter.isDisabled(), false);
   const quantity = page.getByRole("textbox", { name: "Количество Пуэр" });
   await expect(quantity).toHaveValue("1");
   await quantity.fill("3");
@@ -1685,6 +1699,127 @@ async function newOrderComposer(context: BrowserContext): Promise<void> {
     cardOverflow.scrollWidth <= cardOverflow.clientWidth + 1,
     `Карточка с позицией переполняет 375px: ${JSON.stringify(cardOverflow)}`,
   );
+  await page.close();
+}
+
+async function newOrderCategoryFilters(context: BrowserContext): Promise<void> {
+  const page = await context.newPage();
+  const catalogRequests: URL[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (
+      request.method() === "GET" &&
+      url.pathname === "/api/client-v1/catalog/products"
+    )
+      catalogRequests.push(url);
+  });
+  await installCommonMocks(page, {
+    catalogNextCursor: true,
+    multipleCatalogProducts: true,
+  });
+  await page.goto(`${origin}/app/orders/new`, { waitUntil: "networkidle" });
+  await page.getByRole("heading", { name: "Капучино" }).waitFor();
+  await page.getByRole("heading", { name: "Пуэр" }).waitFor();
+
+  const picker = page.getByRole("combobox", { name: "Клиент" });
+  await picker.selectOption(customerRef);
+  const allFilter = page.getByRole("button", { name: "Все", exact: true });
+  const coffeeFilter = page.getByRole("button", { name: "Кофе", exact: true });
+  const teaFilter = page.getByRole("button", { name: "Чай", exact: true });
+  assert.equal(await coffeeFilter.isDisabled(), false);
+  assert.equal(await teaFilter.isDisabled(), false);
+  const quantity = page.getByRole("textbox", { name: "Количество Пуэр" });
+  await page.getByRole("button", { name: "Добавить Пуэр в заказ" }).click();
+  await quantity.fill("3");
+
+  const initialRequest = catalogRequests.find(
+    (url) =>
+      !url.searchParams.has("cursor") && !url.searchParams.has("categoryCode"),
+  );
+  assert.ok(initialRequest, "Все должен читать каталог без categoryCode");
+  const allSecondPage = page.waitForRequest((request) => {
+    const url = new URL(request.url());
+    return (
+      request.method() === "GET" &&
+      url.pathname === "/api/client-v1/catalog/products" &&
+      url.searchParams.get("cursor") === "catalog-next-page" &&
+      !url.searchParams.has("categoryCode")
+    );
+  });
+  await page.getByRole("button", { name: "Показать ещё", exact: true }).click();
+  await allSecondPage;
+
+  const coffeeResponse = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return (
+      response.status() === 200 &&
+      url.pathname === "/api/client-v1/catalog/products" &&
+      url.searchParams.get("categoryCode") === coffeeCategoryCode &&
+      !url.searchParams.has("cursor")
+    );
+  });
+  await coffeeFilter.click();
+  await coffeeResponse;
+  assert.equal(await allFilter.getAttribute("aria-pressed"), "false");
+  assert.equal(await coffeeFilter.getAttribute("aria-pressed"), "true");
+  assert.equal(await teaFilter.getAttribute("aria-pressed"), "false");
+  await expect(page.getByRole("heading", { name: "Капучино" })).toHaveCount(1);
+  await expect(page.getByRole("heading", { name: "Пуэр" })).toHaveCount(0);
+  await expect(picker).toHaveValue(customerRef);
+  await expect(quantity).toHaveValue("3");
+
+  const combinedSearch = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return (
+      response.status() === 200 &&
+      url.pathname === "/api/client-v1/catalog/products" &&
+      url.searchParams.get("query") === "капучино" &&
+      url.searchParams.get("categoryCode") === coffeeCategoryCode &&
+      !url.searchParams.has("cursor")
+    );
+  });
+  await page.getByRole("textbox", { name: "Поиск товара" }).fill("капучино");
+  await combinedSearch;
+
+  await page.getByRole("textbox", { name: "Поиск товара" }).fill("");
+  await expect(page.getByRole("heading", { name: "Капучино" })).toHaveCount(1);
+
+  const teaResponse = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return (
+      response.status() === 200 &&
+      url.pathname === "/api/client-v1/catalog/products" &&
+      url.searchParams.get("categoryCode") === teaCategoryCode &&
+      !url.searchParams.has("cursor")
+    );
+  });
+  await teaFilter.click();
+  await teaResponse;
+  assert.equal(await teaFilter.getAttribute("aria-pressed"), "true");
+  await expect(page.getByRole("heading", { name: "Пуэр" })).toHaveCount(1);
+  await expect(page.getByRole("heading", { name: "Капучино" })).toHaveCount(0);
+  await expect(quantity).toHaveValue("3");
+
+  const teaSecondPage = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return (
+      response.status() === 200 &&
+      url.pathname === "/api/client-v1/catalog/products" &&
+      url.searchParams.get("categoryCode") === teaCategoryCode &&
+      url.searchParams.get("cursor") === "catalog-next-page"
+    );
+  });
+  await page.getByRole("button", { name: "Показать ещё", exact: true }).click();
+  await teaSecondPage;
+
+  for (const url of catalogRequests) {
+    assert.equal(url.searchParams.get("availability"), "Available");
+    assert.equal(url.searchParams.get("mappedOnly"), "true");
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await capture(page, "after-category-filters-1440.png");
+  await page.setViewportSize({ width: 375, height: 812 });
+  await capture(page, "after-category-filters-375.png");
   await page.close();
 }
 
@@ -5677,6 +5812,8 @@ async function main(): Promise<void> {
     if (["all", "accessibility", "routes"].includes(group))
       await happyPath(context);
     if (["all", "routes"].includes(group)) await newOrderComposer(context);
+    if (["all", "routes"].includes(group))
+      await newOrderCategoryFilters(context);
     if (["all", "routes"].includes(group)) {
       await emptyComposerBlocksDraft(context);
       await directProductLinkWithoutReadShowsExplicitState(context);

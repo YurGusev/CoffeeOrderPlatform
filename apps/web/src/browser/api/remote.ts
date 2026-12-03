@@ -215,6 +215,7 @@ export function useCatalogSearch(
   actorRef: string,
   input: Readonly<{
     availability: CatalogProductSummary["availability"] | "";
+    categoryCode?: string;
     cursor?: string;
     mappedOnly?: true;
     orderRef: string;
@@ -237,6 +238,7 @@ export function useCatalogSearch(
           input.cursor,
           signal,
           input.mappedOnly,
+          input.categoryCode,
         );
         assertApplicationSession(session);
         return result;
