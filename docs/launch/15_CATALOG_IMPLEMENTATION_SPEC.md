@@ -96,30 +96,38 @@ JSON `null`: canonical bytes, batch/content hashes прежних снимков
 
 `categoryCode` — непустой стабильный код категории поставщика (1..100 символов,
 lowercase slug) из `root.slug` верхнего уровня. `category.slug` и
-`category.composite_slug` не используются; из названия товара, SKU или помола код
-не выводится. Если `root` или `root.slug` отсутствует либо равен `null`, поле не
-передаётся. `categoryCode` хранится в nullable `snapshot_products.category_code` и
-`products.category_code` (forward migrations `0013_catalog_category_code` и
-`0014_active_catalog_category_code`) и не участвует в identity hash.
-Публичный поиск принимает необязательный `categoryCode` и применяет его в SQL до
-`ORDER BY`/`LIMIT`, вместе с query, availability и supplier discount.
-Необязательный `mappedOnly=true` отбирает только варианты с активной привязкой
-к предложению до сортировки и ограничения страницы. Без параметра состав выдачи
-не меняется. Оба фильтра входят в подписанный cursor hash только при наличии,
-поэтому запросы без них сохраняют прежние cursor-хэши. Поле `categoryCode` в
-ответе поиска возвращается только при запросе с фильтром `categoryCode`;
-без него, в том числе при `mappedOnly=true`, форма ответа прежняя, даже после
-активации снимка с кодами. Это сохраняет работу строгих клиентов со старой схемой.
-Во внутреннем потоке до включения экспорта кодов сначала обновить миграции и
-импортёр, затем Gateway: старый импортёр отвергает неизвестные поля. Снимки,
-активированные до появления поля, остаются с `category_code IS NULL`; фильтр по
-коду для них возвращает пустую страницу до активации нового снимка.
+`category.composite_slug` не меняют semantics этого legacy-поля; из названия товара,
+SKU или помола код не выводится. Если `root` или `root.slug` отсутствует либо равен
+`null`, поле не передаётся. `categoryCode` хранится в nullable
+`snapshot_products.category_code` и `products.category_code` (forward migrations
+`0013_catalog_category_code` и `0014_active_catalog_category_code`) и не участвует
+в identity hash. Публичный поиск принимает необязательный `categoryCode` и
+применяет его в SQL до `ORDER BY`/`LIMIT`, вместе с query, availability и supplier
+discount. Это сохраняет #428 semantics.
 
-Код верхнего уровня не классифицирует товар как «Кофе» или «Чай»: например,
-в зафиксированном ответе AROMA `catalog-page1.json` китайский чай относится к
-корню «Чай и зелёный кофе в мешках». Перед включением вкладок подтвердить
-правила классификации стабильных кодов на источнике, отдельно проверив чай,
-зелёный и обжаренный кофе и исключив аксессуары.
+`categorySourceKey` — optional exact provider key for the source category. Gateway
+preserves `category.composite_slug`, then `category.slug`, then the exact observed
+root composite/slug fallback; it never derives this key from display name, SKU,
+vendor code, or grind. It is nullable in `snapshot_products.category_source_key`
+and `products.category_source_key` under forward migration
+`0015_catalog_category_source_key`. Snapshots activated before that field remain
+`NULL`, so a family-filtered query returns no legacy rows until a new snapshot is
+activated. The server maps only confirmed keys to the public `family=coffee|tea`
+filter before pagination. Confirmed keys include `chay` and the audited rooted tea child keys (including
+the mixed-root composites), plus `kofe` and the confirmed coffee composites
+`kofe/espresso-smesi`, `kofe/monosorta`, `kofe/mikroloty`, and
+`kofe/aromatizirovannyi-kofe`. The mixed root without a confirmed child,
+accessories, and unconfirmed item-level green coffee remain unmapped and
+therefore appear only in `Все`; no green-coffee key is included until the source
+confirms one.
+
+`family`, `availability`, `mappedOnly`, query, categoryCode, and discount are all
+applied in the candidate SQL before `ORDER BY`/`LIMIT`. Family participates in the
+signed cursor filter hash, and the active snapshot revision remains cursor-bound;
+changing family or any other filter rejects the cursor. Without `family`, the
+legacy no-family cursor hash and categoryCode response semantics remain unchanged.
+The optional `mappedOnly=true` still selects only variants with an active binding;
+without it, the result set is unchanged.
 
 Gateway вычисляет каждый source hash только как HMAC-SHA256 с dedicated key
 `aroma.catalogIdentityKeyV1`. Точное byte framing сообщения `M`:

@@ -150,6 +150,10 @@ export type AromaCatalogItem = {
    * Стабильный код категории поставщика (верхний уровень `root.slug`); отсутствует, если поставщик его не передал.
    */
   categoryCode?: string;
+  /**
+   * Точный наблюдаемый ключ дочерней/составной категории поставщика; не используется для классификации по имени, SKU или помолу.
+   */
+  categorySourceKey?: string;
   unit: 'piece' | 'gram' | 'kilogram';
   supplierUnitMinor: MoneyVersionTimeV1SchemaMoneyMinor;
   currency: MoneyVersionTimeV1SchemaCurrency;

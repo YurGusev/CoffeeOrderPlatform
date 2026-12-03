@@ -30,10 +30,7 @@ import { useSession } from "../app/session.js";
 const quantityPattern =
   /^(?:[1-9][0-9]{0,5})(?:\.[0-9]{1,3})?$|^0\.(?!0{1,3}$)[0-9]{1,3}$/u;
 const customerRefPattern = /^cus_[0-9A-HJKMNP-TV-Z]{26}$/u;
-const coffeeCategoryCode = "kofe";
-const teaCategoryCode = "chai-i-zielionyi-kofie-v-mieshkakh";
-
-type CatalogCategoryCode = typeof coffeeCategoryCode | typeof teaCategoryCode;
+type CatalogFamily = "coffee" | "tea";
 
 const unitLabels: Readonly<Record<CatalogProductSummary["unit"], string>> = {
   gram: "грамм",
@@ -141,7 +138,7 @@ export function NewOrderPage(): ReactElement {
       : undefined;
   const [query, setQuery] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
-  const [categoryCode, setCategoryCode] = useState<CatalogCategoryCode>();
+  const [family, setFamily] = useState<CatalogFamily>();
   const [cursor, setCursor] = useState<string>();
   const [loadedProducts, setLoadedProducts] = useState<CatalogProductSummary[]>(
     [],
@@ -177,7 +174,7 @@ export function NewOrderPage(): ReactElement {
     session.actorRef,
     {
       availability: "Available",
-      ...(categoryCode ? { categoryCode } : {}),
+      ...(family ? { family } : {}),
       ...(cursor ? { cursor } : {}),
       mappedOnly: true,
       orderRef: "",
@@ -209,7 +206,7 @@ export function NewOrderPage(): ReactElement {
     (product) =>
       product.availability === "Available" && product.mappingAvailable,
   );
-  const pageKey = `${categoryCode ?? ""}\u0000${searchQuery}\u0000${cursor ?? ""}`;
+  const pageKey = `${family ?? ""}\u0000${searchQuery}\u0000${cursor ?? ""}`;
   const missingSelectedProduct =
     Boolean(productRefParam && variantRefParam) &&
     !routeSelectedProduct &&
@@ -257,14 +254,12 @@ export function NewOrderPage(): ReactElement {
     return () => window.clearTimeout(timer);
   }, [query, searchQuery]);
 
-  const selectCategory = (
-    nextCategoryCode: CatalogCategoryCode | undefined,
-  ) => {
-    if (nextCategoryCode === categoryCode) return;
+  const selectCategory = (nextFamily: CatalogFamily | undefined) => {
+    if (nextFamily === family) return;
     setCursor(undefined);
     loadedPageKey.current = undefined;
     setLoadedProducts([]);
-    setCategoryCode(nextCategoryCode);
+    setFamily(nextFamily);
   };
 
   useEffect(() => {
@@ -474,25 +469,25 @@ export function NewOrderPage(): ReactElement {
               role="group"
             >
               <button
-                aria-pressed={categoryCode === undefined}
-                className={`composer-filter${categoryCode === undefined ? " is-active" : ""}`}
+                aria-pressed={family === undefined}
+                className={`composer-filter${family === undefined ? " is-active" : ""}`}
                 onClick={() => selectCategory(undefined)}
                 type="button"
               >
                 Все
               </button>
               <button
-                aria-pressed={categoryCode === coffeeCategoryCode}
-                className={`composer-filter${categoryCode === coffeeCategoryCode ? " is-active" : ""}`}
-                onClick={() => selectCategory(coffeeCategoryCode)}
+                aria-pressed={family === "coffee"}
+                className={`composer-filter${family === "coffee" ? " is-active" : ""}`}
+                onClick={() => selectCategory("coffee")}
                 type="button"
               >
                 Кофе
               </button>
               <button
-                aria-pressed={categoryCode === teaCategoryCode}
-                className={`composer-filter${categoryCode === teaCategoryCode ? " is-active" : ""}`}
-                onClick={() => selectCategory(teaCategoryCode)}
+                aria-pressed={family === "tea"}
+                className={`composer-filter${family === "tea" ? " is-active" : ""}`}
+                onClick={() => selectCategory("tea")}
                 type="button"
               >
                 Чай

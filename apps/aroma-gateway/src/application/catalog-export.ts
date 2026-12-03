@@ -60,6 +60,8 @@ export type NormalizedCatalogOffer = Readonly<{
   displayName: string;
   categoryName?: string;
   categoryCode?: string;
+  /** Exact observed child/composite provider category key. */
+  categorySourceKey?: string;
   unit: CatalogUnit;
   supplierUnitMinor: string;
   currency: "RUB";
@@ -281,6 +283,7 @@ type RuntimeState = {
 };
 
 const HASH_PATTERN = /^[a-f0-9]{64}$/;
+const CATEGORY_SOURCE_KEY_PATTERN = /^[a-z0-9]+(?:[/-][a-z0-9]+)*$/;
 const REF_PATTERNS = Object.freeze({
   snapshot: /^snp_[0-9A-HJKMNP-TV-Z]{26}$/,
   supplier: /^sup_[0-9A-HJKMNP-TV-Z]{26}$/,
@@ -532,6 +535,13 @@ function validateNormalizedOffer(
   )
     throw invalid("normalized offer categoryCode is invalid");
   if (
+    value["categorySourceKey"] !== undefined &&
+    (typeof value["categorySourceKey"] !== "string" ||
+      !CATEGORY_SOURCE_KEY_PATTERN.test(value["categorySourceKey"]) ||
+      value["categorySourceKey"].length > 200)
+  )
+    throw invalid("normalized offer categorySourceKey is invalid");
+  if (
     value["unit"] !== "piece" &&
     value["unit"] !== "gram" &&
     value["unit"] !== "kilogram"
@@ -700,6 +710,9 @@ function outputItem(
     ...(offer.categoryCode === undefined
       ? {}
       : { categoryCode: offer.categoryCode }),
+    ...(offer.categorySourceKey === undefined
+      ? {}
+      : { categorySourceKey: offer.categorySourceKey }),
     unit: offer.unit,
     supplierUnitMinor: offer.supplierUnitMinor,
     currency: offer.currency,

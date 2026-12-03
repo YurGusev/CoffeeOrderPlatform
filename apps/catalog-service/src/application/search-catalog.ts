@@ -1,6 +1,7 @@
 import { createHash, sign, verify, type KeyObject } from "node:crypto";
 
 import type { CatalogProductSummary } from "@coffee-platform/contracts-catalog-v1";
+import type { CatalogFamily } from "./catalog-family.js";
 
 const MAX_CURSOR_LENGTH = 512;
 const SIGNATURE_BYTES = 64;
@@ -34,6 +35,7 @@ export type CatalogPageStore = Readonly<{
     input: Readonly<{
       query: string;
       categoryCode: string | null;
+      family?: CatalogFamily;
       mappedOnly?: true;
       availability: CatalogAvailability | null;
       supplierDiscountBasisPoints: 1000 | 3500 | null;
@@ -104,6 +106,7 @@ function filterHash(
   availability: CatalogAvailability | undefined,
   supplierDiscountBasisPoints: 1000 | 3500 | undefined,
   categoryCode: string | undefined,
+  family: CatalogFamily | undefined,
   mappedOnly: true | undefined,
 ): string {
   return createHash("sha256")
@@ -115,6 +118,7 @@ function filterHash(
           ? []
           : [supplierDiscountBasisPoints]),
         ...(categoryCode === undefined ? [] : [categoryCode]),
+        ...(family === undefined ? [] : [family]),
         ...(mappedOnly ? [true] : []),
       ]),
       "utf8",
@@ -256,6 +260,7 @@ export async function searchCatalog(
   input: Readonly<{
     query?: string;
     categoryCode?: string;
+    family?: CatalogFamily;
     mappedOnly?: true;
     availability?: CatalogAvailability;
     supplierDiscountBasisPoints?: 1000 | 3500;
@@ -296,6 +301,7 @@ export async function searchCatalog(
     input.availability,
     input.supplierDiscountBasisPoints,
     input.categoryCode,
+    input.family,
     input.mappedOnly,
   );
   const cursor =
@@ -305,6 +311,7 @@ export async function searchCatalog(
   const page = await store.search({
     query,
     categoryCode: input.categoryCode ?? null,
+    ...(input.family === undefined ? {} : { family: input.family }),
     ...(input.mappedOnly ? { mappedOnly: true } : {}),
     availability: input.availability ?? null,
     supplierDiscountBasisPoints: input.supplierDiscountBasisPoints ?? null,

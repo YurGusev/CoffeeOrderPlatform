@@ -537,6 +537,7 @@ export const api = {
     signal?: AbortSignal,
     mappedOnly?: true,
     categoryCode?: string,
+    family?: "coffee" | "tea",
   ): Promise<CatalogSearchResponse> =>
     request({
       expected: [200],
@@ -545,6 +546,7 @@ export const api = {
         availability: availability || undefined,
         cursor,
         categoryCode,
+        family,
         limit: "20",
         mappedOnly: mappedOnly ? "true" : undefined,
         query: query || undefined,

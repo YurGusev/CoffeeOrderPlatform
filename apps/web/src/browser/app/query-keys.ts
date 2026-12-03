@@ -3,6 +3,7 @@ export const queryKeys = {
     input: Readonly<{
       availability: string;
       categoryCode?: string;
+      family?: "coffee" | "tea";
       cursor?: string;
       mappedOnly?: true;
       orderRef: string;

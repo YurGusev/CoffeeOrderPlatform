@@ -26,8 +26,10 @@ const productRef = "prd_01ARZ3NDEKTSV4RRFFQ69G5FAV";
 const variantRef = "var_01ARZ3NDEKTSV4RRFFQ69G5FAV";
 const puerProductRef = "prd_01ARZ3NDEKTSV4RRFFQ69G5FAW";
 const puerVariantRef = "var_01ARZ3NDEKTSV4RRFFQ69G5FAW";
-const coffeeCategoryCode = "kofe";
-const teaCategoryCode = "chai-i-zielionyi-kofie-v-mieshkakh";
+const coffeeSourceKey = "kofe";
+const teaSourceKey = "chay";
+const coffeeFamily = "coffee";
+const teaFamily = "tea";
 const quoteRef = "prq_01ARZ3NDEKTSV4RRFFQ69G5FAV";
 const policyVersionRef = "pvr_01ARZ3NDEKTSV4RRFFQ69G5FAV";
 const timestamp = "2026-09-28T12:00:00.000Z";
@@ -743,7 +745,7 @@ async function installCommonMocks(
       url.pathname === "/api/client-v1/catalog/products" &&
       method === "GET"
     ) {
-      const categoryCode = url.searchParams.get("categoryCode");
+      const family = url.searchParams.get("family");
       const catalogSequenceMatches =
         catalogFailureArmed &&
         options.catalogRefetchFailureSequence?.query ===
@@ -823,7 +825,7 @@ async function installCommonMocks(
             productRef,
             variantRef,
             displayName: "Капучино",
-            categoryCode: coffeeCategoryCode,
+            categoryCode: coffeeSourceKey,
             ...(options.catalogNextCursor &&
             (url.searchParams.get("supplierDiscountBasisPoints") === "1000" ||
               url.searchParams.get("supplierDiscountBasisPoints") === "3500")
@@ -876,7 +878,7 @@ async function installCommonMocks(
                   productRef: "prd_01ARZ3NDEKTSV4RRFFQ69G5FAW",
                   variantRef: "var_01ARZ3NDEKTSV4RRFFQ69G5FAW",
                   displayName: "Пуэр",
-                  categoryCode: teaCategoryCode,
+                  categoryCode: teaSourceKey,
                   categoryName: "Китайский чай",
                   supplierPromotions: [
                     {
@@ -899,15 +901,9 @@ async function installCommonMocks(
               ]
             : []),
         ].filter((item) => {
-          if (
-            categoryCode === coffeeCategoryCode &&
-            item.categoryCode !== coffeeCategoryCode
-          )
+          if (family === coffeeFamily && item.categoryCode !== coffeeSourceKey)
             return false;
-          if (
-            categoryCode === teaCategoryCode &&
-            item.categoryCode !== teaCategoryCode
-          )
+          if (family === teaFamily && item.categoryCode !== teaSourceKey)
             return false;
           return !(
             options.composerExcludesProduct &&
@@ -1733,17 +1729,16 @@ async function newOrderCategoryFilters(context: BrowserContext): Promise<void> {
   await quantity.fill("3");
 
   const initialRequest = catalogRequests.find(
-    (url) =>
-      !url.searchParams.has("cursor") && !url.searchParams.has("categoryCode"),
+    (url) => !url.searchParams.has("cursor") && !url.searchParams.has("family"),
   );
-  assert.ok(initialRequest, "Все должен читать каталог без categoryCode");
+  assert.ok(initialRequest, "Все должен читать каталог без family");
   const allSecondPage = page.waitForRequest((request) => {
     const url = new URL(request.url());
     return (
       request.method() === "GET" &&
       url.pathname === "/api/client-v1/catalog/products" &&
       url.searchParams.get("cursor") === "catalog-next-page" &&
-      !url.searchParams.has("categoryCode")
+      !url.searchParams.has("family")
     );
   });
   await page.getByRole("button", { name: "Показать ещё", exact: true }).click();
@@ -1754,7 +1749,8 @@ async function newOrderCategoryFilters(context: BrowserContext): Promise<void> {
     return (
       response.status() === 200 &&
       url.pathname === "/api/client-v1/catalog/products" &&
-      url.searchParams.get("categoryCode") === coffeeCategoryCode &&
+      url.searchParams.get("family") === coffeeFamily &&
+      !url.searchParams.has("categoryCode") &&
       !url.searchParams.has("cursor")
     );
   });
@@ -1774,7 +1770,8 @@ async function newOrderCategoryFilters(context: BrowserContext): Promise<void> {
       response.status() === 200 &&
       url.pathname === "/api/client-v1/catalog/products" &&
       url.searchParams.get("query") === "капучино" &&
-      url.searchParams.get("categoryCode") === coffeeCategoryCode &&
+      url.searchParams.get("family") === coffeeFamily &&
+      !url.searchParams.has("categoryCode") &&
       !url.searchParams.has("cursor")
     );
   });
@@ -1789,7 +1786,8 @@ async function newOrderCategoryFilters(context: BrowserContext): Promise<void> {
     return (
       response.status() === 200 &&
       url.pathname === "/api/client-v1/catalog/products" &&
-      url.searchParams.get("categoryCode") === teaCategoryCode &&
+      url.searchParams.get("family") === teaFamily &&
+      !url.searchParams.has("categoryCode") &&
       !url.searchParams.has("cursor")
     );
   });
@@ -1805,7 +1803,8 @@ async function newOrderCategoryFilters(context: BrowserContext): Promise<void> {
     return (
       response.status() === 200 &&
       url.pathname === "/api/client-v1/catalog/products" &&
-      url.searchParams.get("categoryCode") === teaCategoryCode &&
+      url.searchParams.get("family") === teaFamily &&
+      !url.searchParams.has("categoryCode") &&
       url.searchParams.get("cursor") === "catalog-next-page"
     );
   });

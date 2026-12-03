@@ -332,9 +332,14 @@ void test("production normalizer uses the offer ID as the domain-separated sourc
   assert.equal(explicitPiece.unit, "piece");
   assert.equal(explicitPiece.categoryName, capture.data[0].category.name);
   assert.equal(explicitPiece.categoryCode, capture.data[0].root.slug);
+  assert.equal(
+    explicitPiece.categorySourceKey,
+    capture.data[0].category.composite_slug,
+  );
   const {
     categoryName: _categoryName,
     categoryCode: _categoryCode,
+    categorySourceKey: _categorySourceKey,
     ...legacyProduct
   } = product;
   assert.equal(

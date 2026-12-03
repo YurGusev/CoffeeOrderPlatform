@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { Ajv2020 } from "ajv/dist/2020.js";
 import {
   catalogContractSchemas,
   catalogResponseSchema,
@@ -54,10 +55,14 @@ void test("Catalog query decoder validates source-contract fields and query erro
   assert.deepEqual(decodeCatalogSearchQuery({ categoryCode: "kofe" }), {
     categoryCode: "kofe",
   });
+  assert.deepEqual(decodeCatalogSearchQuery({ family: "tea" }), {
+    family: "tea",
+  });
   assert.deepEqual(
     decodeCatalogSearchQuery({
       query: "coffee",
       categoryCode: "chai-i-zielionyi-kofie-v-mieshkakh",
+      family: "tea",
       mappedOnly: "true",
       availability: "Available",
       limit: "50",
@@ -66,6 +71,7 @@ void test("Catalog query decoder validates source-contract fields and query erro
     {
       query: "coffee",
       categoryCode: "chai-i-zielionyi-kofie-v-mieshkakh",
+      family: "tea",
       mappedOnly: true,
       availability: "Available",
       limit: 50,
@@ -118,6 +124,10 @@ void test("Catalog query decoder validates source-contract fields and query erro
     { mappedOnly: "" },
     { mappedOnly: true },
     { mappedOnly: ["true", "true"] },
+    { family: "Coffee" },
+    { family: "green" },
+    { family: 42 },
+    { family: ["tea"] },
     { query: "coffee", unexpected: true },
   ])
     assert.equal(
@@ -138,6 +148,21 @@ void test("Catalog query decoder validates source-contract fields and query erro
     catalogSearchQueryError({ query: "coffee", cursor: ["a", "b"] }),
     "VALIDATION_FAILED",
   );
+});
+
+void test("Catalog runtime query schema accepts only the family enum", () => {
+  const validate = new Ajv2020({ allErrors: true, strict: true }).compile(
+    catalogContractSchemas.query,
+  );
+  assert.equal(validate({ family: "coffee" }), true);
+  assert.equal(validate({ family: "tea" }), true);
+  for (const invalid of [
+    { family: "espresso" },
+    { family: 42 },
+    { family: ["coffee"] },
+    { family: "coffee", unexpected: true },
+  ])
+    assert.equal(validate(invalid), false, JSON.stringify(invalid));
 });
 
 void test("Catalog product, variant, search response and pricing input validators follow source schemas", () => {

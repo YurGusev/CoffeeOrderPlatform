@@ -275,6 +275,13 @@ export const internalV1Schemas = {
                   "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
                   "description": "Стабильный код категории поставщика (верхний уровень `root.slug`); отсутствует, если поставщик его не передал."
                 },
+                "categorySourceKey": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200,
+                  "pattern": "^[a-z0-9]+(?:[/-][a-z0-9]+)*$",
+                  "description": "Точный наблюдаемый ключ дочерней/составной категории поставщика; не используется для классификации по имени, SKU или помолу."
+                },
                 "unit": {
                   "type": "string",
                   "enum": [

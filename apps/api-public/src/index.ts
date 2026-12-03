@@ -2033,6 +2033,7 @@ export function createHttpCatalogClient(
         params.set("availability", query.availability);
       if (query.categoryCode !== undefined)
         params.set("categoryCode", query.categoryCode);
+      if (query.family !== undefined) params.set("family", query.family);
       if (query.mappedOnly) params.set("mappedOnly", "true");
       if (query.supplierDiscountBasisPoints !== undefined)
         params.set(

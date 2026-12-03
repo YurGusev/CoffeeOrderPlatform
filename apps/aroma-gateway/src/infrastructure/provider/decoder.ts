@@ -4,6 +4,7 @@ import { toInstant } from "@coffee-platform/platform-time";
 const DECIMAL = /^(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$/u;
 const CANONICAL_NON_NEGATIVE_DECIMAL = /^(?:0|[1-9][0-9]*)(?:\.[0-9]*[1-9])?$/u;
 const ID = /^[0-9]+$/u;
+const CATEGORY_SOURCE_KEY = /^[a-z0-9]+(?:[/-][a-z0-9]+)*$/u;
 const RFC3339_UTC =
   /^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:\.[0-9]+)?Z$/u;
 
@@ -53,6 +54,8 @@ export type ProviderCatalogProduct = Readonly<{
   categoryName?: string;
   /** Stable top-level provider category code (`root.slug`). */
   categoryCode?: string;
+  /** Exact observed child/composite provider category key. */
+  categorySourceKey?: string;
   offers: readonly ProviderCatalogOffer[];
   discounts: readonly ProviderCatalogDiscount[];
   /** These are optional at decode time for legacy test doubles; production normalization requires them. */
@@ -140,6 +143,31 @@ function text(value: unknown): string {
 function nullableText(value: unknown): string | null {
   if (value === null) return null;
   return text(value);
+}
+
+function optionalCategorySourceKey(
+  source: Record<string, unknown>,
+  key: "composite_slug" | "slug",
+): string | undefined {
+  if (!Object.hasOwn(source, key)) return undefined;
+  const value = source[key];
+  if (value === null || value === undefined) return undefined;
+  if (
+    typeof value !== "string" ||
+    value.length > 200 ||
+    !CATEGORY_SOURCE_KEY.test(value)
+  )
+    invalid();
+  return value;
+}
+
+function categorySourceKeyFromCategory(source: unknown): string | undefined {
+  if (source === undefined || source === null) return undefined;
+  const recordValue = record(source);
+  return (
+    optionalCategorySourceKey(recordValue, "composite_slug") ??
+    optionalCategorySourceKey(recordValue, "slug")
+  );
 }
 
 function optionalBoolean(
@@ -608,6 +636,9 @@ export function decodeCatalogPage(body: unknown): ProviderCatalogPage {
     const root = product["root"];
     const categoryCode =
       root === undefined || root === null ? undefined : record(root)["slug"];
+    const categorySourceKey =
+      categorySourceKeyFromCategory(category) ??
+      categorySourceKeyFromCategory(root);
     const images = optionalProviderImages(product);
     const productOnStop = optionalBoolean(product, "product_on_stop");
     const showOnWholesale = optionalBoolean(product, "show_on_wholesale");
@@ -629,6 +660,7 @@ export function decodeCatalogPage(body: unknown): ProviderCatalogPage {
       ...(categoryCode === undefined || categoryCode === null
         ? {}
         : { categoryCode: text(categoryCode) }),
+      ...(categorySourceKey === undefined ? {} : { categorySourceKey }),
       ...(productOnStop === undefined ? {} : { productOnStop }),
       ...(showOnWholesale === undefined ? {} : { showOnWholesale }),
       ...(soldByPiece === undefined ? {} : { soldByPiece }),

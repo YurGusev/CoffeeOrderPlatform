@@ -216,6 +216,7 @@ export function useCatalogSearch(
   input: Readonly<{
     availability: CatalogProductSummary["availability"] | "";
     categoryCode?: string;
+    family?: "coffee" | "tea";
     cursor?: string;
     mappedOnly?: true;
     orderRef: string;
@@ -239,6 +240,7 @@ export function useCatalogSearch(
           signal,
           input.mappedOnly,
           input.categoryCode,
+          input.family,
         );
         assertApplicationSession(session);
         return result;

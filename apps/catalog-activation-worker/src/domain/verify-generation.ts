@@ -36,6 +36,7 @@ type Product = Readonly<{
   image_url: string | null;
   category_name: string | null;
   category_code: string | null;
+  category_source_key: string | null;
 }>;
 type Variant = Readonly<{
   source_variant_key_hash: string;
@@ -240,6 +241,9 @@ export function verifyReceivedGeneration(
           : {}),
         ...(product.category_code
           ? { categoryCode: product.category_code }
+          : {}),
+        ...(product.category_source_key
+          ? { categorySourceKey: product.category_source_key }
           : {}),
         ...(row.supplier_promotions === null
           ? {}
