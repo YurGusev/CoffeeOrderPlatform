@@ -15,6 +15,10 @@ optionalExpansions:
     location: contracts/openapi/internal-v1.yaml#AromaCatalogItem
     property: categoryCode
     fixture: contracts/fixtures/positive/ndjson/aroma-catalog-success.ndjson
+  - schemaPath: contracts/openapi/internal-v1.yaml
+    location: contracts/openapi/internal-v1.yaml#AromaCatalogItem
+    property: categorySourceKey
+    fixture: contracts/fixtures/positive/ndjson/aroma-catalog-success.ndjson
   - schemaPath: contracts/openapi/client-v1.yaml
     location: contracts/openapi/client-v1.yaml#CatalogProductSummary
     property: prices

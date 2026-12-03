@@ -2708,6 +2708,7 @@ async function runCatalogActivationProof({ adminUrl, roleMap, rolePasswords }) {
     "0012_active_supplier_promotions.sql",
     "0013_catalog_category_code.sql",
     "0014_active_catalog_category_code.sql",
+    "0015_catalog_category_source_key.sql",
   ];
   const migrationDirectory = join(REPO_ROOT, "apps/catalog-service/migrations");
   const migrator = await createClient(

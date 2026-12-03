@@ -9,6 +9,10 @@ import type {
   CatalogPricingInputRow,
   CatalogSearchRow,
 } from "../../application/search-catalog.js";
+import {
+  sourceKeysForCatalogFamily,
+  type CatalogFamily,
+} from "../../application/catalog-family.js";
 
 export type CatalogPricingRow = CatalogPricingInputRow;
 type SearchParameters = readonly [
@@ -21,6 +25,7 @@ type SearchParameters = readonly [
   1000 | 3500 | null,
   string | null,
   boolean,
+  string | null,
 ];
 type PricingParameters = readonly [string, string, number | null];
 type SearchDbRow = CatalogSearchRow & Readonly<{ cursorValid: boolean }>;
@@ -53,6 +58,9 @@ const SEARCH_SQL = `WITH metadata AS (
      AND ($2::text IS NULL OR availability.state = $2)
      AND ($8::text IS NULL OR product.category_code = $8)
      AND (NOT $9::boolean OR mapping.mapping_state = 'Active')
+     AND ($10::text[] IS NULL OR product.category_source_key = ANY($10::text[])
+       OR (product.category_source_key IS NULL AND product.category_code IN ('kofe', 'chay')
+           AND product.category_code = ANY($10::text[])))
      AND ($7::integer IS NULL OR variant.supplier_promotions @> jsonb_build_array(jsonb_build_object('discountBasisPoints', $7::integer)))
      AND ($3::text IS NULL OR EXISTS (
        SELECT 1 FROM position WHERE position.sort_key_hash = $3
@@ -108,6 +116,7 @@ export class CatalogRepository {
     input: Readonly<{
       query: string;
       categoryCode: string | null;
+      family?: CatalogFamily;
       mappedOnly?: true;
       availability: CatalogAvailability | null;
       supplierDiscountBasisPoints: 1000 | 3500 | null;
@@ -126,6 +135,9 @@ export class CatalogRepository {
       input.supplierDiscountBasisPoints,
       input.categoryCode,
       input.mappedOnly ?? false,
+      input.family === undefined
+        ? null
+        : `{${sourceKeysForCatalogFamily(input.family).join(",")}}`,
     ] as SearchParameters);
     return result.rows;
   }

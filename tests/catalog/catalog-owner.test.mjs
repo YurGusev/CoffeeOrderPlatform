@@ -158,9 +158,16 @@ void test("catalog search normalizes query and binds signed keyset cursor to rev
       .update(JSON.stringify(["coffee", "Available"]))
       .digest("base64url"),
   );
+  const observedFamilies = [];
   const categoryStore = {
     search: async (input) => {
+      observedFamilies.push(input.family);
       assert.ok(input.categoryCode === null || input.categoryCode === "kofe");
+      assert.ok(
+        input.family === undefined ||
+          input.family === "coffee" ||
+          input.family === "tea",
+      );
       return {
         snapshotRevision: "17",
         cursorValid: true,
@@ -194,6 +201,38 @@ void test("catalog search normalizes query and binds signed keyset cursor to rev
       .update(JSON.stringify(["coffee", null, "kofe"]))
       .digest("base64url"),
   );
+  const familyPage = await searchCatalog(
+    categoryStore,
+    { query: "coffee", family: "coffee", limit: 1 },
+    signer,
+  );
+  const familyPayload = JSON.parse(
+    Buffer.from(familyPage.nextCursor.slice(0, -86), "base64url").toString(
+      "utf8",
+    ),
+  );
+  assert.equal(observedFamilies.at(-1), "coffee");
+  assert.equal(
+    familyPayload.filterHash,
+    createHash("sha256")
+      .update(JSON.stringify(["coffee", null, "coffee"]))
+      .digest("base64url"),
+  );
+  await assert.rejects(
+    () =>
+      searchCatalog(
+        categoryStore,
+        { query: "coffee", family: "tea", cursor: familyPage.nextCursor },
+        signer,
+      ),
+    { code: "INVALID_CURSOR" },
+  );
+  await searchCatalog(
+    categoryStore,
+    { query: "coffee", family: "tea", limit: 1 },
+    signer,
+  );
+  assert.equal(observedFamilies.at(-1), "tea");
   await assert.rejects(
     () =>
       searchCatalog(
@@ -931,6 +970,7 @@ void test("CatalogStore calls its repository with exact search and pricing param
     null,
     null,
     false,
+    null,
   ]);
   assert.match(searchCalls[0].sql, /catalog\.active_snapshot_metadata/u);
   assert.match(searchCalls[0].sql, /catalog\.active_offer_mappings/u);
@@ -990,6 +1030,7 @@ void test("CatalogStore calls its repository with exact search and pricing param
     null,
     null,
     false,
+    null,
   ]);
 
   for (const supplierDiscountBasisPoints of [1000, 3500]) {
@@ -1011,6 +1052,7 @@ void test("CatalogStore calls its repository with exact search and pricing param
       supplierDiscountBasisPoints,
       null,
       false,
+      null,
     ]);
   }
 
@@ -1033,6 +1075,7 @@ void test("CatalogStore calls its repository with exact search and pricing param
     null,
     "kofe",
     true,
+    null,
   ]);
   assert.match(searchCalls.at(-1).sql, /product\.category_code = \$8/u);
 
@@ -1040,6 +1083,61 @@ void test("CatalogStore calls its repository with exact search and pricing param
     searchCalls.at(-1).sql,
     /\$9::boolean[^\n]*mapping\.mapping_state = 'Active'/u,
   );
+
+  await store.search({
+    query: "coffee",
+    categoryCode: null,
+    family: "coffee",
+    availability: "Available",
+    supplierDiscountBasisPoints: null,
+    after,
+    limit: 5,
+  });
+  assert.deepEqual(searchCalls.at(-1).values, [
+    "coffee",
+    "Available",
+    after.sortKeyHash,
+    productRef,
+    variantRef,
+    5,
+    null,
+    null,
+    false,
+    "{kofe,kofe/espresso-smesi,kofe/monosorta,kofe/mikroloty,kofe/aromatizirovannyi-kofe}",
+  ]);
+  assert.ok(
+    searchCalls.at(-1).sql.indexOf("product.category_source_key = ANY") >
+      searchCalls.at(-1).sql.indexOf("$10::text[] IS NULL"),
+    "the tenth parameter must be used as a text-array predicate",
+  );
+  assert.ok(
+    searchCalls.at(-1).sql.indexOf("product.category_source_key = ANY") <
+      searchCalls.at(-1).sql.indexOf("ORDER BY product.display_name_sort_key"),
+    "family filtering must happen before ordering and LIMIT pagination",
+  );
+
+  await store.search({
+    query: "coffee",
+    categoryCode: null,
+    family: "tea",
+    availability: "Available",
+    supplierDiscountBasisPoints: null,
+    after: null,
+    limit: 5,
+  });
+  assert.deepEqual(searchCalls.at(-1).values, [
+    "coffee",
+    "Available",
+    null,
+    null,
+    null,
+    5,
+    null,
+    null,
+    false,
+    "{chay,chai-i-zielionyi-kofie-v-mieshkakh/kitaiskii-cai-meskami}",
+  ]);
+  assert.match(searchCalls.at(-1).sql, /\$10::text\[\]/u);
 
   searchRows = [];
   assert.deepEqual(

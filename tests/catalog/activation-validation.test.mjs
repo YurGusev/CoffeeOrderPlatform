@@ -30,7 +30,14 @@ const PRIOR = `snp_${"1".repeat(26)}`;
 const RETURNING = `snp_${"2".repeat(26)}`;
 
 function fixture() {
-  const product = { source_product_key_hash: P, image_url: null };
+  const product = {
+    source_product_key_hash: P,
+    image_url: null,
+    category_name: "Китайский чай мешками",
+    category_code: "chai-i-zielionyi-kofie-v-mieshkakh",
+    category_source_key:
+      "chai-i-zielionyi-kofie-v-mieshkakh/kitaiskii-cai-meskami",
+  };
   const variant = {
     source_variant_key_hash: V,
     source_product_key_hash: P,
@@ -55,6 +62,10 @@ function fixture() {
       sourceVariantKeyHash: V,
       sourceOfferKeyHash: O,
       displayName: "Кофе",
+      categoryName: "Китайский чай мешками",
+      categoryCode: "chai-i-zielionyi-kofie-v-mieshkakh",
+      categorySourceKey:
+        "chai-i-zielionyi-kofie-v-mieshkakh/kitaiskii-cai-meskami",
       unit: "piece",
       supplierUnitMinor: "12345",
       currency: "RUB",
@@ -811,6 +822,10 @@ void test("reconstitutes canonical items and validates all durable hashes/counts
   assert.equal(result.snapshot.snapshot_ref, S);
   assert.equal(result.items.length, 1);
   assert.equal(result.items[0].sourceOfferKeyHash, O);
+  assert.equal(
+    result.items[0].categorySourceKey,
+    "chai-i-zielionyi-kofie-v-mieshkakh/kitaiskii-cai-meskami",
+  );
 });
 
 void test("missing or out-of-order batch fails closed", () => {

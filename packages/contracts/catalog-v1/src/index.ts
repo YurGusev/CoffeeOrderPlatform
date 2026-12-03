@@ -20,6 +20,46 @@ type CatalogRuntimeSchemas = Readonly<{
   variantRef: RuntimeSchema;
 }>;
 
+function isStrictDateTime(value: string): boolean {
+  const match =
+    /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(Z|[+-]\d{2}:\d{2})$/u.exec(
+      value,
+    );
+  if (match === null) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  const second = Number(match[6]);
+  if (month < 1 || month > 12 || hour > 23 || minute > 59 || second > 59)
+    return false;
+  const leapYear = year % 400 === 0 || (year % 4 === 0 && year % 100 !== 0);
+  const daysInMonth = [
+    31,
+    leapYear ? 29 : 28,
+    31,
+    30,
+    31,
+    30,
+    31,
+    31,
+    30,
+    31,
+    30,
+    31,
+  ][month - 1];
+  if (day < 1 || day > (daysInMonth ?? 0)) return false;
+  const zone = match[7];
+  if (zone === undefined) return false;
+  if (zone !== "Z") {
+    const offset = /^(?:[+-])(\d{2}):(\d{2})$/u.exec(zone);
+    if (offset === null || Number(offset[1]) > 23 || Number(offset[2]) > 59)
+      return false;
+  }
+  return true;
+}
+
 const ajv: Ajv2020 = new Ajv2020({ allErrors: true, strict: true });
 ajv.addFormat("date-time", {
   type: "string",
@@ -29,7 +69,7 @@ ajv.addFormat("date-time", {
         Temporal?: { Instant?: { from: (input: string) => unknown } };
       }
     ).Temporal;
-    if (temporal?.Instant?.from === undefined) return false;
+    if (temporal?.Instant?.from === undefined) return isStrictDateTime(value);
     try {
       temporal.Instant.from(value);
       return true;
@@ -165,6 +205,7 @@ const querySchema = {
       maxLength: 100,
       pattern: "^[a-z0-9]+(?:-[a-z0-9]+)*$",
     },
+    family: { type: "string", enum: ["coffee", "tea"] },
     availability: {
       type: "string",
       enum: ["Available", "Unavailable", "Stopped"],
@@ -233,6 +274,7 @@ export function isCatalogVariantRef(value: unknown): value is string {
 export type CatalogSearchQuery = Readonly<{
   query?: string;
   categoryCode?: string;
+  family?: "coffee" | "tea";
   mappedOnly?: true;
   availability?: "Available" | "Unavailable" | "Stopped";
   supplierDiscountBasisPoints?: 1000 | 3500;
@@ -259,6 +301,7 @@ export function decodeCatalogSearchQuery(
         ![
           "query",
           "categoryCode",
+          "family",
           "mappedOnly",
           "availability",
           "supplierDiscountBasisPoints",
@@ -273,6 +316,9 @@ export function decodeCatalogSearchQuery(
     query !== undefined &&
     (typeof query !== "string" || !validNormalizedQuery(query))
   )
+    return undefined;
+  const family = raw["family"];
+  if (family !== undefined && family !== "coffee" && family !== "tea")
     return undefined;
   const mappedOnly = raw["mappedOnly"];
   if (mappedOnly !== undefined && mappedOnly !== "true") return undefined;
@@ -304,6 +350,7 @@ export function decodeCatalogSearchQuery(
     ...(raw["categoryCode"] === undefined
       ? {}
       : { categoryCode: raw["categoryCode"] }),
+    ...(family === undefined ? {} : { family }),
     ...(raw["availability"] === undefined
       ? {}
       : { availability: raw["availability"] }),

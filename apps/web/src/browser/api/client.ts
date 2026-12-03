@@ -535,6 +535,9 @@ export const api = {
     supplierDiscountBasisPoints: "1000" | "3500" | undefined,
     cursor?: string,
     signal?: AbortSignal,
+    mappedOnly?: true,
+    categoryCode?: string,
+    family?: "coffee" | "tea",
   ): Promise<CatalogSearchResponse> =>
     request({
       expected: [200],
@@ -542,7 +545,10 @@ export const api = {
       path: search("/api/client-v1/catalog/products", {
         availability: availability || undefined,
         cursor,
+        categoryCode,
+        family,
         limit: "20",
+        mappedOnly: mappedOnly ? "true" : undefined,
         query: query || undefined,
         supplierDiscountBasisPoints,
       }),

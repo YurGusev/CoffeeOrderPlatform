@@ -106,6 +106,10 @@ void test("decoder принимает фактическую catalog page и п�
   assert.equal(decoded.currentPage, 1);
   assert.equal(decoded.products[0].categoryName, page.data[0].category.name);
   assert.equal(decoded.products[0].categoryCode, page.data[0].root.slug);
+  assert.equal(
+    decoded.products[0].categorySourceKey,
+    page.data[0].category.composite_slug,
+  );
   for (const category of [undefined, null, {}, { name: null }]) {
     const withoutCategory = decodeCatalogPage({
       ...page,
@@ -129,6 +133,21 @@ void test("decoder принимает фактическую catalog page и п�
         decodeCatalogPage({ ...page, data: [{ ...page.data[0], category }] }),
       { code: "ProviderDecodeInvalid" },
     );
+  for (const composite_slug of ["Tea/Bad", "", "chai/child!"]) {
+    assert.throws(
+      () =>
+        decodeCatalogPage({
+          ...page,
+          data: [
+            {
+              ...page.data[0],
+              category: { ...page.data[0].category, composite_slug },
+            },
+          ],
+        }),
+      { code: "ProviderDecodeInvalid" },
+    );
+  }
   for (const root of ["kofe", { slug: 42 }, { slug: "" }])
     assert.throws(
       () => decodeCatalogPage({ ...page, data: [{ ...page.data[0], root }] }),

@@ -38,6 +38,7 @@ const MIGRATION_IDS = [
   "0012_active_supplier_promotions",
   "0013_catalog_category_code",
   "0014_active_catalog_category_code",
+  "0015_catalog_category_source_key",
 ];
 const pool = {
   max: 4,

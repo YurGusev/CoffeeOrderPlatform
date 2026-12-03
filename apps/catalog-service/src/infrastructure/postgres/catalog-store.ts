@@ -6,6 +6,7 @@ import type {
   CatalogPricingInputRow,
   CatalogSearchRow,
 } from "../../application/search-catalog.js";
+import type { CatalogFamily } from "../../application/catalog-family.js";
 import { CatalogRepository } from "./catalog-repository.js";
 
 export type CatalogOwnerStore = CatalogPageStore &
@@ -30,6 +31,7 @@ export class CatalogStore implements CatalogOwnerStore {
     input: Readonly<{
       query: string;
       categoryCode: string | null;
+      family?: CatalogFamily;
       mappedOnly?: true;
       availability: CatalogAvailability | null;
       supplierDiscountBasisPoints: 1000 | 3500 | null;

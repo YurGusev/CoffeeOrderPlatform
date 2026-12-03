@@ -25,6 +25,8 @@ export type CatalogItem = Readonly<{
   displayName: string;
   categoryName?: string;
   categoryCode?: string;
+  /** Exact observed child/composite provider category key. */
+  categorySourceKey?: string;
   unit: CatalogUnit;
   supplierUnitMinor: string;
   currency: "RUB";

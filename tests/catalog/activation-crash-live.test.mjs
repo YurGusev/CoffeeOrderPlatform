@@ -199,6 +199,7 @@ void test(
         "0011_active_catalog_category",
         "0012_active_supplier_promotions",
         "0014_active_catalog_category_code",
+        "0015_catalog_category_source_key",
       ])
         await adminClient.query(
           await readFile(
@@ -402,6 +403,7 @@ void test(
         "0011_active_catalog_category",
         "0012_active_supplier_promotions",
         "0014_active_catalog_category_code",
+        "0015_catalog_category_source_key",
       ])
         await adminClient.query(
           await readFile(

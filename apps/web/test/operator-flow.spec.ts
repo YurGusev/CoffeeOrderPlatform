@@ -19,10 +19,17 @@ const appRoot = resolve(repoRoot, "apps/web");
 const port = Number(process.env.WEB_OPERATOR_PORT ?? "4175");
 const origin = `http://localhost:${port}`;
 const customerRef = "cus_01ARZ3NDEKTSV4RRFFQ69G5FAV";
+const paginatedCustomerRef = "cus_01ARZ3NDEKTSV4RRFFQ69G5FAY";
 const orderRef = "ord_01ARZ3NDEKTSV4RRFFQ69G5FAV";
 const confirmedOrderRef = "ord_01ARZ3NDEKTSV4RRFFQ69G5FAW";
 const productRef = "prd_01ARZ3NDEKTSV4RRFFQ69G5FAV";
 const variantRef = "var_01ARZ3NDEKTSV4RRFFQ69G5FAV";
+const puerProductRef = "prd_01ARZ3NDEKTSV4RRFFQ69G5FAW";
+const puerVariantRef = "var_01ARZ3NDEKTSV4RRFFQ69G5FAW";
+const coffeeSourceKey = "kofe";
+const teaSourceKey = "chay";
+const coffeeFamily = "coffee";
+const teaFamily = "tea";
 const quoteRef = "prq_01ARZ3NDEKTSV4RRFFQ69G5FAV";
 const policyVersionRef = "pvr_01ARZ3NDEKTSV4RRFFQ69G5FAV";
 const timestamp = "2026-09-28T12:00:00.000Z";
@@ -214,6 +221,10 @@ async function installCommonMocks(
     catalogNextCursor?: boolean;
     catalogMappingUnavailable?: boolean;
     multipleCatalogProducts?: boolean;
+    incrementOrderVersions?: boolean;
+    composerExcludesProduct?: string;
+    composerCustomerPages?: boolean;
+    composerGrindOptions?: boolean;
     catalogRefetchFailure?: Readonly<{ query: string; status: 403 | 503 }>;
     catalogRefetchFailureSequence?: Readonly<{
       query: string;
@@ -494,6 +505,26 @@ async function installCommonMocks(
         );
       if (options.malformedCustomers)
         return fulfillJson(route, { items: "invalid", nextCursor: null });
+      if (options.composerCustomerPages) {
+        const customer = {
+          ...customerSummary(),
+          customerRef: paginatedCustomerRef,
+          displayName: "Наталья Миронова",
+        };
+        if (
+          url.searchParams.get("cursor") === "customer-next-page" ||
+          url.searchParams.get("query") === "Миронова"
+        )
+          return fulfillJson(route, { items: [customer], nextCursor: null });
+        return fulfillJson(route, {
+          items: Array.from({ length: 20 }, (_, i) => ({
+            ...customerSummary(),
+            customerRef: customerRef.slice(0, -2) + String(i).padStart(2, "0"),
+            displayName: `Клиент ${i + 1}`,
+          })),
+          nextCursor: "customer-next-page",
+        });
+      }
       return fulfillJson(route, {
         items: [customerSummary()],
         nextCursor: options.customerNextCursor ? "customer-next-page" : null,
@@ -714,6 +745,7 @@ async function installCommonMocks(
       url.pathname === "/api/client-v1/catalog/products" &&
       method === "GET"
     ) {
+      const family = url.searchParams.get("family");
       const catalogSequenceMatches =
         catalogFailureArmed &&
         options.catalogRefetchFailureSequence?.query ===
@@ -769,6 +801,12 @@ async function installCommonMocks(
       let grindOptions = [
         { sourceGrindKeyHash: grindHash, displayName: "Мелкий помол" },
       ];
+      if (options.composerGrindOptions) {
+        grindOptions.push({
+          sourceGrindKeyHash: replacementGrindHash,
+          displayName: "Крупный помол",
+        });
+      }
       if (options.grindSelectionRefresh) {
         grindOptionSearchCount += 1;
         if (grindOptionSearchCount === 2) grindOptions = [];
@@ -787,6 +825,7 @@ async function installCommonMocks(
             productRef,
             variantRef,
             displayName: "Капучино",
+            categoryCode: coffeeSourceKey,
             ...(options.catalogNextCursor &&
             (url.searchParams.get("supplierDiscountBasisPoints") === "1000" ||
               url.searchParams.get("supplierDiscountBasisPoints") === "3500")
@@ -839,6 +878,7 @@ async function installCommonMocks(
                   productRef: "prd_01ARZ3NDEKTSV4RRFFQ69G5FAW",
                   variantRef: "var_01ARZ3NDEKTSV4RRFFQ69G5FAW",
                   displayName: "Пуэр",
+                  categoryCode: teaSourceKey,
                   categoryName: "Китайский чай",
                   supplierPromotions: [
                     {
@@ -860,7 +900,17 @@ async function installCommonMocks(
                 },
               ]
             : []),
-        ],
+        ].filter((item) => {
+          if (family === coffeeFamily && item.categoryCode !== coffeeSourceKey)
+            return false;
+          if (family === teaFamily && item.categoryCode !== teaSourceKey)
+            return false;
+          return !(
+            options.composerExcludesProduct &&
+            page.url().includes("/app/orders/new") &&
+            item.displayName === options.composerExcludesProduct
+          );
+        }),
         nextCursor: options.catalogNextCursor ? "catalog-next-page" : null,
       });
     }
@@ -1016,13 +1066,15 @@ async function installCommonMocks(
         );
       }
       current = orderCard(
-        options.holdFirstPut
-          ? "3"
-          : options.expiredDraftQuote
+        options.incrementOrderVersions
+          ? String(Number(current.version) + 1)
+          : options.holdFirstPut
             ? "3"
-            : options.conflictPut
-              ? "5"
-              : "2",
+            : options.expiredDraftQuote
+              ? "3"
+              : options.conflictPut
+                ? "5"
+                : "2",
         "Draft",
         true,
         "NotRequested",
@@ -1042,14 +1094,27 @@ async function installCommonMocks(
       ) &&
       method === "DELETE"
     ) {
-      current = orderCard("3", "Draft", false);
+      current = orderCard(
+        options.incrementOrderVersions
+          ? String(Number(current.version) + 1)
+          : "3",
+        "Draft",
+        false,
+      );
       return fulfillJson(route, current);
     }
     if (
       url.pathname === `/api/client-v1/orders/${orderRef}/commands/confirm` &&
       method === "POST"
     ) {
-      current = orderCard("3", "Confirmed", true, "OutOfSync");
+      current = orderCard(
+        options.incrementOrderVersions
+          ? String(Number(current.version) + 1)
+          : "3",
+        "Confirmed",
+        true,
+        "OutOfSync",
+      );
       return fulfillJson(route, current);
     }
     if (
@@ -1106,11 +1171,19 @@ async function assertNoSeriousA11y(page: Page, label: string): Promise<void> {
   assert.deepEqual(violations, [], `${label}: ${JSON.stringify(violations)}`);
 }
 
+async function stageComposerProduct(page: Page): Promise<void> {
+  await page
+    .getByRole("button", { name: /^Добавить .+ в заказ$/u })
+    .first()
+    .click({ timeout: 10_000 });
+}
+
 async function happyPath(context: BrowserContext): Promise<void> {
   const page = await context.newPage();
   await captureBrowserTelemetry(page);
   const telemetry = await installCommonMocks(page, {
     multipleCatalogProducts: true,
+    incrementOrderVersions: true,
   });
   await page.goto(`${origin}/`, { waitUntil: "networkidle" });
   await page.getByRole("heading", { name: "Клиенты" }).waitFor();
@@ -1192,6 +1265,7 @@ async function happyPath(context: BrowserContext): Promise<void> {
     .fill("+79999994567");
   await page.getByRole("button", { name: "Создать и выбрать" }).click();
   await page.getByRole("heading", { name: "Новый заказ" }).waitFor();
+  await stageComposerProduct(page);
   await page.getByRole("button", { name: "Создать черновик" }).click();
   await page.getByRole("heading", { name: "Иван Петров" }).waitFor();
   await page.getByRole("link", { name: "Открыть каталог" }).click();
@@ -1350,10 +1424,16 @@ async function happyPath(context: BrowserContext): Promise<void> {
     .getByRole("textbox", { name: "Количество для Капучино" })
     .fill("2");
   await productRows.first().getByRole("button", { name: "Добавить" }).click();
-  await page.getByText("Товар добавлен").waitFor();
-  assert.equal(telemetry.quoteRequests.length, 1);
-  assert.equal(telemetry.putRequests.length, 1);
-  const put = JSON.parse(telemetry.putRequests[0] ?? "{}") as {
+  try {
+    await page.getByText("Товар добавлен").waitFor({ timeout: 5_000 });
+  } catch {
+    throw new Error(
+      `Товар не добавлен: ${(await page.locator("body").textContent()) ?? ""}`,
+    );
+  }
+  assert.equal(telemetry.quoteRequests.length, 2);
+  assert.equal(telemetry.putRequests.length, 2);
+  const put = JSON.parse(telemetry.putRequests[1] ?? "{}") as {
     quoteHash?: string;
     quoteRef?: string;
   };
@@ -1495,6 +1575,324 @@ async function happyPath(context: BrowserContext): Promise<void> {
   await uncategorizedPage.close();
 }
 
+async function emptyComposerBlocksDraft(
+  context: BrowserContext,
+): Promise<void> {
+  const page = await context.newPage();
+  const telemetry = await installCommonMocks(page);
+  await page.goto(`${origin}/app/orders/new?customerRef=${customerRef}`, {
+    waitUntil: "networkidle",
+  });
+  await page.getByRole("heading", { name: "Новый заказ" }).waitFor();
+  const createDraftButton = page.getByRole("button", {
+    name: "Создать черновик",
+  });
+  assert.equal(
+    await createDraftButton.isDisabled(),
+    true,
+    "пустая подборка не должна разрешать создание черновика",
+  );
+  await page.waitForTimeout(250);
+  assert.equal(telemetry.draftRequests.length, 0);
+  await stageComposerProduct(page);
+  assert.equal(
+    await createDraftButton.isEnabled(),
+    true,
+    "после добавления позиции черновик должен создаваться",
+  );
+  await page.close();
+}
+
+async function directProductLinkWithoutReadShowsExplicitState(
+  context: BrowserContext,
+): Promise<void> {
+  const page = await context.newPage();
+  await installCommonMocks(page);
+  await page.goto(
+    `${origin}/app/orders/new?customerRef=${customerRef}&productRef=${puerProductRef}&variantRef=${puerVariantRef}`,
+    { waitUntil: "networkidle" },
+  );
+  await page.getByRole("heading", { name: "Новый заказ" }).waitFor();
+  await page.getByText("Товар не найден", { exact: true }).waitFor();
+  assert.equal(
+    await page.getByRole("button", { name: "Создать черновик" }).isDisabled(),
+    true,
+  );
+  assert.equal(
+    await page.getByRole("textbox", { name: "Количество Пуэр" }).count(),
+    0,
+    "нельзя подставлять похожий товар вместо выбранного варианта",
+  );
+  await page.close();
+}
+
+async function newOrderComposer(context: BrowserContext): Promise<void> {
+  const page = await context.newPage();
+  const mappedOnlyQueries: Array<string | null> = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.pathname === "/api/client-v1/catalog/products") {
+      mappedOnlyQueries.push(url.searchParams.get("mappedOnly"));
+    }
+  });
+  const telemetry = await installCommonMocks(page, {
+    multipleCatalogProducts: true,
+    composerExcludesProduct: "Пуэр",
+  });
+  await page.goto(`${origin}/app/catalog`, { waitUntil: "networkidle" });
+  await page.getByRole("heading", { name: "Поиск товаров" }).waitFor();
+  await page
+    .getByRole("article")
+    .filter({ hasText: "Пуэр" })
+    .getByRole("button", { name: "Добавить Пуэр в новый заказ" })
+    .click();
+  await page.getByRole("heading", { name: "Новый заказ" }).waitFor();
+  await page
+    .getByRole("combobox", { name: "Клиент" })
+    .selectOption(customerRef);
+  await expect(page.getByText("Пуэр", { exact: true }).first()).toBeVisible();
+  await expect.poll(() => mappedOnlyQueries.includes("true")).toBe(true);
+  assert.equal(mappedOnlyQueries[0], null, "реестр не включает mappedOnly");
+  assert.equal(
+    await page.getByRole("button", { name: "Доступные", exact: true }).count(),
+    0,
+    "фильтр доступности заменён категориями",
+  );
+  const allFilter = page.getByRole("button", { name: "Все", exact: true });
+  const coffeeFilter = page.getByRole("button", { name: "Кофе", exact: true });
+  const teaFilter = page.getByRole("button", { name: "Чай", exact: true });
+  assert.equal(await allFilter.getAttribute("aria-pressed"), "true");
+  assert.equal(await coffeeFilter.isDisabled(), false);
+  assert.equal(await teaFilter.isDisabled(), false);
+  const quantity = page.getByRole("textbox", { name: "Количество Пуэр" });
+  await expect(quantity).toHaveValue("1");
+  await quantity.fill("3");
+  await capture(page, "new-order-composer-1280.png");
+  await assertNoSeriousA11y(page, "new-order-composer");
+
+  await page.getByRole("button", { name: "Создать черновик" }).click();
+  await page.getByRole("heading", { name: "Иван Петров" }).waitFor();
+  await page.getByRole("heading", { name: "Состав заказа" }).waitFor();
+  assert.equal(telemetry.draftRequests.length, 1);
+  const draftRequest = JSON.parse(telemetry.draftRequests[0]?.body ?? "{}");
+  assert.equal(draftRequest.customerRef, customerRef);
+  assert.equal(telemetry.quoteRequests.length, 1);
+  assert.equal(telemetry.putRequests.length, 1);
+  const quoteRequest = JSON.parse(telemetry.quoteRequests[0] ?? "{}");
+  assert.equal(quoteRequest.lines[0].productRef, puerProductRef);
+  assert.equal(quoteRequest.lines[0].variantRef, puerVariantRef);
+  assert.equal(quoteRequest.lines[0].quantity, "3");
+  const putRequest = JSON.parse(telemetry.putRequests[0] ?? "{}");
+  assert.equal(putRequest.productRef, puerProductRef);
+  assert.equal(putRequest.variantRef, puerVariantRef);
+  assert.equal(putRequest.quantity, "3");
+  await page.setViewportSize({ width: 375, height: 812 });
+  const cardOverflow = await page.evaluate(() => ({
+    clientWidth: document.documentElement.clientWidth,
+    scrollWidth: document.documentElement.scrollWidth,
+  }));
+  assert.ok(
+    cardOverflow.scrollWidth <= cardOverflow.clientWidth + 1,
+    `Карточка с позицией переполняет 375px: ${JSON.stringify(cardOverflow)}`,
+  );
+  await page.close();
+}
+
+async function newOrderCategoryFilters(context: BrowserContext): Promise<void> {
+  const page = await context.newPage();
+  const catalogRequests: URL[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (
+      request.method() === "GET" &&
+      url.pathname === "/api/client-v1/catalog/products"
+    )
+      catalogRequests.push(url);
+  });
+  await installCommonMocks(page, {
+    catalogNextCursor: true,
+    multipleCatalogProducts: true,
+  });
+  await page.goto(`${origin}/app/orders/new`, { waitUntil: "networkidle" });
+  await page.getByRole("heading", { name: "Капучино" }).waitFor();
+  await page.getByRole("heading", { name: "Пуэр" }).waitFor();
+
+  const picker = page.getByRole("combobox", { name: "Клиент" });
+  await picker.selectOption(customerRef);
+  const allFilter = page.getByRole("button", { name: "Все", exact: true });
+  const coffeeFilter = page.getByRole("button", { name: "Кофе", exact: true });
+  const teaFilter = page.getByRole("button", { name: "Чай", exact: true });
+  assert.equal(await coffeeFilter.isDisabled(), false);
+  assert.equal(await teaFilter.isDisabled(), false);
+  const quantity = page.getByRole("textbox", { name: "Количество Пуэр" });
+  await page.getByRole("button", { name: "Добавить Пуэр в заказ" }).click();
+  await quantity.fill("3");
+
+  const initialRequest = catalogRequests.find(
+    (url) => !url.searchParams.has("cursor") && !url.searchParams.has("family"),
+  );
+  assert.ok(initialRequest, "Все должен читать каталог без family");
+  const allSecondPage = page.waitForRequest((request) => {
+    const url = new URL(request.url());
+    return (
+      request.method() === "GET" &&
+      url.pathname === "/api/client-v1/catalog/products" &&
+      url.searchParams.get("cursor") === "catalog-next-page" &&
+      !url.searchParams.has("family")
+    );
+  });
+  await page.getByRole("button", { name: "Показать ещё", exact: true }).click();
+  await allSecondPage;
+
+  const coffeeResponse = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return (
+      response.status() === 200 &&
+      url.pathname === "/api/client-v1/catalog/products" &&
+      url.searchParams.get("family") === coffeeFamily &&
+      !url.searchParams.has("categoryCode") &&
+      !url.searchParams.has("cursor")
+    );
+  });
+  await coffeeFilter.click();
+  await coffeeResponse;
+  assert.equal(await allFilter.getAttribute("aria-pressed"), "false");
+  assert.equal(await coffeeFilter.getAttribute("aria-pressed"), "true");
+  assert.equal(await teaFilter.getAttribute("aria-pressed"), "false");
+  await expect(page.getByRole("heading", { name: "Капучино" })).toHaveCount(1);
+  await expect(page.getByRole("heading", { name: "Пуэр" })).toHaveCount(0);
+  await expect(picker).toHaveValue(customerRef);
+  await expect(quantity).toHaveValue("3");
+
+  const combinedSearch = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return (
+      response.status() === 200 &&
+      url.pathname === "/api/client-v1/catalog/products" &&
+      url.searchParams.get("query") === "капучино" &&
+      url.searchParams.get("family") === coffeeFamily &&
+      !url.searchParams.has("categoryCode") &&
+      !url.searchParams.has("cursor")
+    );
+  });
+  await page.getByRole("textbox", { name: "Поиск товара" }).fill("капучино");
+  await combinedSearch;
+
+  await page.getByRole("textbox", { name: "Поиск товара" }).fill("");
+  await expect(page.getByRole("heading", { name: "Капучино" })).toHaveCount(1);
+
+  const teaResponse = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return (
+      response.status() === 200 &&
+      url.pathname === "/api/client-v1/catalog/products" &&
+      url.searchParams.get("family") === teaFamily &&
+      !url.searchParams.has("categoryCode") &&
+      !url.searchParams.has("cursor")
+    );
+  });
+  await teaFilter.click();
+  await teaResponse;
+  assert.equal(await teaFilter.getAttribute("aria-pressed"), "true");
+  await expect(page.getByRole("heading", { name: "Пуэр" })).toHaveCount(1);
+  await expect(page.getByRole("heading", { name: "Капучино" })).toHaveCount(0);
+  await expect(quantity).toHaveValue("3");
+
+  const teaSecondPage = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return (
+      response.status() === 200 &&
+      url.pathname === "/api/client-v1/catalog/products" &&
+      url.searchParams.get("family") === teaFamily &&
+      !url.searchParams.has("categoryCode") &&
+      url.searchParams.get("cursor") === "catalog-next-page"
+    );
+  });
+  await page.getByRole("button", { name: "Показать ещё", exact: true }).click();
+  await teaSecondPage;
+
+  for (const url of catalogRequests) {
+    assert.equal(url.searchParams.get("availability"), "Available");
+    assert.equal(url.searchParams.get("mappedOnly"), "true");
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await capture(page, "after-category-filters-1440.png");
+  await page.setViewportSize({ width: 375, height: 812 });
+  await capture(page, "after-category-filters-375.png");
+  await page.close();
+}
+
+async function composerCustomerSearchAndPagination(
+  context: BrowserContext,
+): Promise<void> {
+  const page = await context.newPage();
+  await installCommonMocks(page, { composerCustomerPages: true });
+  await page.goto(`${origin}/app/orders/new`);
+  const picker = page.getByRole("combobox", { name: "Клиент" });
+  const target = picker.getByRole("option", { name: "Наталья Миронова" });
+  const next = page.getByRole("button", { name: "Показать ещё клиентов" });
+  await expect(next).toBeVisible();
+  await expect(target).toHaveCount(0);
+  await next.click();
+  await expect(target).toHaveCount(1);
+  await expect(
+    picker.getByRole("option", { name: "Клиент 1", exact: true }),
+  ).toHaveCount(1);
+  const search = page.getByRole("textbox", { name: "Поиск клиента" });
+  await search.fill("Миронова");
+  await expect(
+    picker.getByRole("option", { name: "Клиент 1", exact: true }),
+  ).toHaveCount(0);
+  await picker.selectOption(paginatedCustomerRef);
+  await expect(page).toHaveURL(
+    new RegExp(`customerRef=${paginatedCustomerRef}$`),
+  );
+  await search.clear();
+  await expect(next).toBeVisible();
+  await expect(picker).toHaveValue(paginatedCustomerRef);
+  await expect(target).toBeAttached();
+  await page.close();
+}
+
+async function composerKeepsTwoGrinds(context: BrowserContext): Promise<void> {
+  const page = await context.newPage();
+  const telemetry = await installCommonMocks(page, {
+    composerGrindOptions: true,
+    incrementOrderVersions: true,
+  });
+  await page.goto(`${origin}/app/orders/new?customerRef=${customerRef}`);
+  await stageComposerProduct(page);
+  const grind = page.getByRole("combobox", { name: "Помол для Капучино" });
+  await grind.selectOption(replacementGrindHash);
+  await stageComposerProduct(page);
+  await expect(grind).toHaveCount(2);
+  await expect(grind.nth(0)).toHaveValue(replacementGrindHash);
+  await expect(grind.nth(1)).toHaveValue(grindHash);
+  await stageComposerProduct(page);
+  const quantity = page.getByRole("textbox", { name: "Количество Капучино" });
+  await expect(quantity.nth(0)).toHaveValue("1");
+  await expect(quantity.nth(1)).toHaveValue("2");
+  await page.getByRole("button", { name: "Создать черновик" }).click();
+  await expect(page).toHaveURL(`${origin}/app/orders/${orderRef}`);
+  await expect(
+    page.getByRole("heading", { name: "Состав заказа" }),
+  ).toBeVisible();
+  assert.equal(telemetry.draftRequests.length, 1);
+  assert.deepEqual(
+    telemetry.quoteRequests.map(
+      (request) => JSON.parse(request).lines[0].sourceGrindKeyHash,
+    ),
+    [replacementGrindHash, grindHash],
+  );
+  assert.deepEqual(
+    telemetry.putRequests.map(
+      (request) => JSON.parse(request).sourceGrindKeyHash,
+    ),
+    [replacementGrindHash, grindHash],
+  );
+  await page.close();
+}
+
 async function ambiguousRecovery(context: BrowserContext): Promise<void> {
   const page = await context.newPage();
   await captureBrowserTelemetry(page);
@@ -1502,6 +1900,7 @@ async function ambiguousRecovery(context: BrowserContext): Promise<void> {
   await page.goto(`${origin}/app/orders/new?customerRef=${customerRef}`, {
     waitUntil: "networkidle",
   });
+  await stageComposerProduct(page);
   await page.getByRole("button", { name: "Создать черновик" }).click();
   await page.getByText("Исход команды неизвестен").waitFor();
   assert.equal(telemetry.draftRequests.length, 1);
@@ -1546,6 +1945,7 @@ async function actorSwitchBlocksRecovery(
   await page.goto(`${origin}/app/orders/new?customerRef=${customerRef}`, {
     waitUntil: "networkidle",
   });
+  await stageComposerProduct(page);
   await page.getByRole("button", { name: "Создать черновик" }).click();
   await page.getByText("Исход команды неизвестен").waitFor();
   telemetry.switchActor();
@@ -1582,6 +1982,7 @@ async function replayFreshSessionBlocksActorConfusion(
   await page.goto(`${origin}/app/orders/new?customerRef=${customerRef}`, {
     waitUntil: "networkidle",
   });
+  await stageComposerProduct(page);
   await page.getByRole("button", { name: "Создать черновик" }).click();
   await page.getByText("Исход команды неизвестен").waitFor();
   telemetry.switchActor();
@@ -1618,6 +2019,7 @@ async function replayRejectsTerminalFromAnotherOperation(
   await page.goto(`${origin}/app/orders/new?customerRef=${customerRef}`, {
     waitUntil: "networkidle",
   });
+  await stageComposerProduct(page);
   await page.getByRole("button", { name: "Создать черновик" }).click();
   await page.getByText("Исход команды неизвестен").waitFor();
   await page
@@ -1653,6 +2055,7 @@ async function sameActorReauthPreservesExplicitRecovery(
   await page.goto(`${origin}/app/orders/new?customerRef=${customerRef}`, {
     waitUntil: "networkidle",
   });
+  await stageComposerProduct(page);
   await page.getByRole("button", { name: "Создать черновик" }).click();
   await page.getByText("Исход команды неизвестен").waitFor();
   telemetry.setSessionAvailable(false);
@@ -1713,6 +2116,7 @@ async function missingCsrfBlocksMutation(
     ),
     false,
   );
+  await stageComposerProduct(page);
   await page.getByRole("button", { name: "Создать черновик" }).click();
   const alert = page
     .getByRole("alert")
@@ -1752,6 +2156,7 @@ async function freshSessionBlocksActorConfusion(
     waitUntil: "networkidle",
   });
   telemetry.switchActor();
+  await stageComposerProduct(page);
   await page.getByRole("button", { name: "Создать черновик" }).click();
   await page.getByText("operator-2").waitFor();
   assert.equal(new URL(page.url()).pathname, "/app/customers");
@@ -1803,6 +2208,7 @@ async function csrfChangeDuringIntentPreparationBlocksMutation(
   await page.goto(`${origin}/app/orders/new?customerRef=${customerRef}`, {
     waitUntil: "networkidle",
   });
+  await stageComposerProduct(page);
   await page.getByRole("button", { name: "Создать черновик" }).click();
   await page.waitForFunction(() => {
     const scope = window as Window & { __coffeeCsrfInvalidated?: boolean };
@@ -1863,6 +2269,7 @@ async function logoutDuringFingerprintDoesNotCreateIntent(
   await page.goto(`${origin}/app/orders/new?customerRef=${customerRef}`, {
     waitUntil: "networkidle",
   });
+  await stageComposerProduct(page);
   await page.getByRole("button", { name: "Создать черновик" }).click();
   await page.waitForFunction(
     () =>
@@ -1904,6 +2311,7 @@ async function mismatchedProblemStatusRetainsIntent(
   await page.goto(`${origin}/app/orders/new?customerRef=${customerRef}`, {
     waitUntil: "networkidle",
   });
+  await stageComposerProduct(page);
   await page.getByRole("button", { name: "Создать черновик" }).click();
   await page.getByText(/HTTP status 500 не совпадает/u).waitFor();
   await page.getByText("Исход команды неизвестен").waitFor();
@@ -2130,6 +2538,7 @@ async function replayDoesNotPublishHistoricalCard(
   await page.goto(`${origin}/app/orders/new?customerRef=${customerRef}`, {
     waitUntil: "networkidle",
   });
+  await stageComposerProduct(page);
   await page.getByRole("button", { name: "Создать черновик" }).click();
   await page.getByText("Исход команды неизвестен").waitFor();
   await page
@@ -2451,6 +2860,7 @@ async function explicitLogoutClearsRecovery(
   await page.goto(`${origin}/app/orders/new?customerRef=${customerRef}`, {
     waitUntil: "networkidle",
   });
+  await stageComposerProduct(page);
   await page.getByRole("button", { name: "Создать черновик" }).click();
   await page.getByText("Исход команды неизвестен").waitFor();
   await page.getByRole("button", { name: "Выйти" }).click();
@@ -3644,7 +4054,10 @@ async function routeSemantics(context: BrowserContext): Promise<void> {
   );
   assert.equal(await page.getByLabel("Количество для Капучино").count(), 0);
   assert.equal(await page.getByLabel("Помол для Капучино").count(), 0);
-  assert.equal(await page.getByRole("button", { name: "Добавить" }).count(), 0);
+  assert.equal(
+    await page.getByRole("button", { name: "Добавить", exact: true }).count(),
+    0,
+  );
   await page
     .getByRole("link", { name: "Выбрать клиента и создать заказ" })
     .waitFor();
@@ -4011,6 +4424,7 @@ async function browserBackDoesNotRepeatDraft(
   });
   await page.getByRole("button", { name: "Выбрать" }).click();
   await page.getByRole("heading", { name: "Новый заказ" }).waitFor();
+  await stageComposerProduct(page);
   await page.getByRole("button", { name: "Создать черновик" }).click();
   await page.getByRole("heading", { name: "Иван Петров" }).waitFor();
   assert.equal(new URL(page.url()).pathname, `/app/orders/${orderRef}`);
@@ -5396,6 +5810,15 @@ async function main(): Promise<void> {
     }
     if (["all", "accessibility", "routes"].includes(group))
       await happyPath(context);
+    if (["all", "routes"].includes(group)) await newOrderComposer(context);
+    if (["all", "routes"].includes(group))
+      await newOrderCategoryFilters(context);
+    if (["all", "routes"].includes(group)) {
+      await emptyComposerBlocksDraft(context);
+      await directProductLinkWithoutReadShowsExplicitState(context);
+      await composerCustomerSearchAndPagination(context);
+      await composerKeepsTwoGrinds(context);
+    }
     if (["all", "routes"].includes(group)) {
       await orderRouteDialogsResetOnBrowserBack(context);
       await ordersCatalogFiltersAndCardReturn(context);
@@ -5613,6 +6036,9 @@ export async function runServedBrowser(
     );
     await press(dialog.getByRole("button", { name: "Создать и выбрать" }));
     await page.getByRole("heading", { name: "Новый заказ" }).waitFor();
+    await press(
+      page.getByRole("button", { name: /^Добавить .+ в заказ$/u }).first(),
+    );
     await press(page.getByRole("button", { name: "Создать черновик" }));
     await page.getByRole("heading", { name: "Иван Петров" }).waitFor();
     await press(page.getByRole("link", { name: "Открыть каталог" }));

@@ -261,6 +261,9 @@ export function normalizeProviderCatalogOffer(
     ...(product.categoryCode === undefined
       ? {}
       : { categoryCode: product.categoryCode }),
+    ...(product.categorySourceKey === undefined
+      ? {}
+      : { categorySourceKey: product.categorySourceKey }),
     unit: normalizeProviderUnit(product),
     supplierUnitMinor: money.supplierUnitMinor,
     currency: money.currency,

@@ -215,7 +215,10 @@ export function useCatalogSearch(
   actorRef: string,
   input: Readonly<{
     availability: CatalogProductSummary["availability"] | "";
+    categoryCode?: string;
+    family?: "coffee" | "tea";
     cursor?: string;
+    mappedOnly?: true;
     orderRef: string;
     q: string;
     supplierDiscountBasisPoints?: "1000" | "3500";
@@ -235,6 +238,9 @@ export function useCatalogSearch(
           input.supplierDiscountBasisPoints,
           input.cursor,
           signal,
+          input.mappedOnly,
+          input.categoryCode,
+          input.family,
         );
         assertApplicationSession(session);
         return result;

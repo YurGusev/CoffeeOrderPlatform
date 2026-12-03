@@ -2,7 +2,10 @@ export const queryKeys = {
   catalogSearch: (
     input: Readonly<{
       availability: string;
+      categoryCode?: string;
+      family?: "coffee" | "tea";
       cursor?: string;
+      mappedOnly?: true;
       orderRef: string;
       q: string;
       supplierDiscountBasisPoints?: "1000" | "3500";

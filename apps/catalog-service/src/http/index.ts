@@ -86,6 +86,7 @@ export type CatalogOwner = Readonly<{
     input: Readonly<{
       query?: string;
       categoryCode?: string;
+      family?: "coffee" | "tea";
       mappedOnly?: true;
       availability?: CatalogAvailability;
       supplierDiscountBasisPoints?: 1000 | 3500;

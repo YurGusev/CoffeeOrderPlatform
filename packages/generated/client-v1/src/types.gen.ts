@@ -575,6 +575,11 @@ export type CatalogQuery = string;
 export type CatalogCategoryCode = string;
 
 /**
+ * Optional server-mapped catalog family. Only exact confirmed provider source keys are included; unknown keys remain in the unfiltered catalog.
+ */
+export type CatalogFamily = 'coffee' | 'tea';
+
+/**
  * При значении true возвращает только варианты с активной привязкой к предложению. Без параметра фильтр не применяется.
  */
 export type CatalogMappedOnly = 'true';
@@ -747,6 +752,10 @@ export type SearchCatalogProductsData = {
      * Необязательный фильтр по стабильному коду категории поставщика (верхний уровень `root.slug`). Без параметра фильтр не применяется.
      */
     categoryCode?: string;
+    /**
+     * Optional server-mapped catalog family. Only exact confirmed provider source keys are included; unknown keys remain in the unfiltered catalog.
+     */
+    family?: 'coffee' | 'tea';
     /**
      * При значении true возвращает только варианты с активной привязкой к предложению. Без параметра фильтр не применяется.
      */

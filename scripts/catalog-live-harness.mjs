@@ -70,8 +70,18 @@ async function migrations() {
     "0001_supplier_snapshots",
     "0002_snapshot_batches",
     "0003_snapshot_staging",
+    "0004_catalog_active",
+    "0005_catalog_identity",
+    "0006_catalog_outbox",
+    "0007_catalog_grants",
+    "0008_catalog_active_read",
+    "0009_active_snapshot_freshness",
     "0010_catalog_category",
+    "0011_active_catalog_category",
+    "0012_active_supplier_promotions",
     "0013_catalog_category_code",
+    "0014_active_catalog_category_code",
+    "0015_catalog_category_source_key",
   ];
   return Promise.all(
     names.map(async (id) => {
@@ -159,12 +169,10 @@ async function proveMigrations(database, adminClient, set) {
   ).rows;
   const remaining = await applyMigrations(database, set, options);
   assert.deepEqual(first, ["0001_supplier_snapshots"]);
-  assert.deepEqual(remaining, [
-    "0002_snapshot_batches",
-    "0003_snapshot_staging",
-    "0010_catalog_category",
-    "0013_catalog_category_code",
-  ]);
+  assert.deepEqual(
+    remaining,
+    set.slice(1).map(({ id }) => id),
+  );
   const after = (
     await adminClient.query(
       "SELECT * FROM catalog.supplier_snapshots ORDER BY snapshot_ref",
@@ -380,6 +388,8 @@ export async function withCatalogPostgres(
       await adminClient.query(
         `CREATE ROLE coffee_catalog_import_rw LOGIN PASSWORD '${runtimePassword}'`,
       );
+      await adminClient.query("CREATE ROLE coffee_catalog_activate_rw NOLOGIN");
+      await adminClient.query("CREATE ROLE coffee_catalog_api_ro NOLOGIN");
       adminDatabase = createDatabase({
         owner: "catalog-migrator-proof",
         database: databaseName,

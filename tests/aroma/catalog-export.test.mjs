@@ -236,6 +236,29 @@ void test("catalog export emits exact canonical bytes, hashes, links, and distin
   ]);
 });
 
+void test("catalog export preserves the confirmed tea source key", async () => {
+  const lines = await collect(
+    makeStream([
+      {
+        ...offer(0, 1, 7),
+        categoryName: "Китайский чай мешками",
+        categoryCode: "chai-i-zielionyi-kofie-v-mieshkakh",
+        categorySourceKey:
+          "chai-i-zielionyi-kofie-v-mieshkakh/kitaiskii-cai-meskami",
+      },
+    ]),
+  );
+  const records = parse(lines);
+  assert.equal(
+    records[1].items[0].categorySourceKey,
+    "chai-i-zielionyi-kofie-v-mieshkakh/kitaiskii-cai-meskami",
+  );
+  assert.equal(
+    records[1].items[0].categoryCode,
+    "chai-i-zielionyi-kofie-v-mieshkakh",
+  );
+});
+
 void test("catalog telemetry spans one completed persistence/emission boundary per exported batch", async () => {
   const events = [];
   const telemetry = recordingTelemetry(events);
