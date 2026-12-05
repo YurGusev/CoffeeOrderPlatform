@@ -217,6 +217,7 @@ paths:
         - $ref: "#/components/parameters/CatalogCategoryCode"
         - $ref: "#/components/parameters/CatalogFamily"
         - $ref: "#/components/parameters/CatalogMappedOnly"
+        - $ref: "#/components/parameters/CatalogIncludeCounts"
         - $ref: "#/components/parameters/Availability"
         - $ref: "#/components/parameters/SupplierDiscountBasisPoints"
         - $ref: "#/components/parameters/PageLimit"
@@ -1026,6 +1027,14 @@ components:
       schema:
         type: string
         enum: ["true"]
+    CatalogIncludeCounts:
+      name: includeCounts
+      in: query
+      required: false
+      description: При значении true добавляет в ответ счётчики вариантов и помола — `grindOptionCount` в каждой строке и `countsByAvailability` по полному фильтрованному набору до курсора. Без параметра ответ не меняется.
+      schema:
+        type: string
+        enum: ["true"]
     SupplierDiscountBasisPoints:
       name: supplierDiscountBasisPoints
       in: query
@@ -1472,6 +1481,11 @@ components:
           maxItems: 100
           items:
             $ref: "#/components/schemas/GrindOption"
+        grindOptionCount:
+          type: integer
+          minimum: 0
+          maximum: 100
+          description: Число валидных вариантов помола в `grindOptions`; возвращается только при `includeCounts=true`.
     GrindOption:
       type: object
       additionalProperties: false
@@ -1500,6 +1514,21 @@ components:
         nextCursor:
           type: [string, "null"]
           maxLength: 512
+        countsByAvailability:
+          type: object
+          additionalProperties: false
+          required: [Available, Unavailable, Stopped]
+          description: Число вариантов полного фильтрованного набора по состояниям доступности до курсора, из того же снимка; возвращается только при `includeCounts=true`.
+          properties:
+            Available:
+              type: integer
+              minimum: 0
+            Unavailable:
+              type: integer
+              minimum: 0
+            Stopped:
+              type: integer
+              minimum: 0
     CatalogPriceMinor:
       allOf:
         - $ref: "#/components/schemas/MoneyMinor"

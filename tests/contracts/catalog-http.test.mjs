@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import {
@@ -150,6 +151,36 @@ void test("Catalog query decoder validates source-contract fields and query erro
   );
 });
 
+void test("Catalog query decoder accepts includeCounts only as the opt-in literal", () => {
+  assert.deepEqual(decodeCatalogSearchQuery({ includeCounts: "true" }), {
+    includeCounts: true,
+  });
+  assert.deepEqual(
+    decodeCatalogSearchQuery({
+      query: "coffee",
+      availability: "Available",
+      includeCounts: "true",
+    }),
+    { query: "coffee", availability: "Available", includeCounts: true },
+  );
+  for (const includeCounts of ["false", "1", "True", "", true, ["true"]])
+    assert.equal(
+      decodeCatalogSearchQuery({ includeCounts }),
+      undefined,
+      JSON.stringify(includeCounts),
+    );
+  const validate = new Ajv2020({ allErrors: true, strict: true }).compile(
+    catalogContractSchemas.query,
+  );
+  assert.equal(validate({ includeCounts: "true" }), true);
+  for (const includeCounts of ["false", "1", true, ["true"]])
+    assert.equal(
+      validate({ includeCounts }),
+      false,
+      JSON.stringify(includeCounts),
+    );
+});
+
 void test("Catalog runtime query schema accepts only the family enum", () => {
   const validate = new Ajv2020({ allErrors: true, strict: true }).compile(
     catalogContractSchemas.query,
@@ -271,6 +302,45 @@ void test("Catalog product, variant, search response and pricing input validator
     false,
   );
 
+  for (const grindOptionCount of [0, 3, 100])
+    assert.equal(
+      isCatalogSearchResponse({
+        ...searchResponse,
+        items: [{ ...searchResponse.items[0], grindOptionCount }],
+      }),
+      true,
+    );
+  for (const grindOptionCount of [-1, 101, 1.5, "3", null])
+    assert.equal(
+      isCatalogSearchResponse({
+        ...searchResponse,
+        items: [{ ...searchResponse.items[0], grindOptionCount }],
+      }),
+      false,
+    );
+  for (const countsByAvailability of [
+    { Available: 0, Unavailable: 0, Stopped: 0 },
+    { Available: 4, Unavailable: 2, Stopped: 1 },
+  ])
+    assert.equal(
+      isCatalogSearchResponse({ ...searchResponse, countsByAvailability }),
+      true,
+    );
+  for (const countsByAvailability of [
+    null,
+    {},
+    { Available: 1, Unavailable: 1 },
+    { Available: 1, Unavailable: 1, Stopped: 1, Extra: 0 },
+    { Available: -1, Unavailable: 1, Stopped: 1 },
+    { Available: 1.5, Unavailable: 1, Stopped: 1 },
+    { Available: "1", Unavailable: 1, Stopped: 1 },
+  ])
+    assert.equal(
+      isCatalogSearchResponse({ ...searchResponse, countsByAvailability }),
+      false,
+      JSON.stringify(countsByAvailability),
+    );
+
   const pricingInput = {
     productRef,
     variantRef,
@@ -389,4 +459,23 @@ void test("Catalog response schemas include declared problem statuses and reject
     ),
     false,
   );
+});
+
+void test("Catalog opt-in counts fixture stays inside the declared response contract", async () => {
+  const [fixture] = JSON.parse(
+    await readFile(
+      new URL(
+        "../../contracts/fixtures/positive/http/catalog-counts.json",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+  );
+  assert.equal(isCatalogSearchResponse(fixture.body), true);
+  assert.deepEqual(fixture.body.countsByAvailability, {
+    Available: 5,
+    Unavailable: 2,
+    Stopped: 1,
+  });
+  assert.equal(fixture.body.items[0].grindOptionCount, 2);
 });

@@ -67,6 +67,14 @@ const pricedSearchResponse = {
     },
   })),
 };
+const countedSearchResponse = {
+  ...pricedSearchResponse,
+  items: pricedSearchResponse.items.map((item) => ({
+    ...item,
+    grindOptionCount: 2,
+  })),
+  countsByAvailability: { Available: 5, Unavailable: 2, Stopped: 1 },
+};
 const pricingInput = {
   productRef,
   variantRef,
@@ -266,6 +274,16 @@ void test("public Catalog route validates actor/query, forwards to owner, and re
   assert.equal(state.search.query.query, undefined);
   assert.equal(state.search.query.limit, undefined);
   assert.equal(state.search.claims.operationId, "searchCatalogProducts");
+  state.result = { status: 200, body: countedSearchResponse };
+  const counted = await app.inject({
+    method: "GET",
+    url: "/api/client-v1/catalog/products?query=coffee&includeCounts=true",
+    headers: { "x-actor-context": "signed-edge-context" },
+  });
+  assert.equal(counted.statusCode, 200);
+  assert.deepEqual(counted.json(), countedSearchResponse);
+  assert.equal(state.search.query.includeCounts, true);
+  state.result = undefined;
   assert.equal(
     (
       await app.inject({
@@ -561,7 +579,12 @@ void test("public Catalog owner client signs delegation, fixes path, and rejects
     (_actor, owner, operationId) => `delegated:${owner}:${operationId}`,
   );
   const result = await client.search(
-    { query: "coffee", supplierDiscountBasisPoints: 3500, limit: 5 },
+    {
+      query: "coffee",
+      includeCounts: true,
+      supplierDiscountBasisPoints: 3500,
+      limit: 5,
+    },
     {
       actor: { iss: "edge-gateway" },
       context: {
@@ -573,7 +596,7 @@ void test("public Catalog owner client signs delegation, fixes path, and rejects
   assert.deepEqual(result, { status: 200, body: searchResponse });
   assert.equal(
     call.path,
-    "/api/client-v1/catalog/products?query=coffee&supplierDiscountBasisPoints=3500&limit=5",
+    "/api/client-v1/catalog/products?query=coffee&includeCounts=true&supplierDiscountBasisPoints=3500&limit=5",
   );
   assert.equal(call.options.method, "GET");
   assert.equal(

@@ -623,6 +623,129 @@ void test("Catalog exposes only complete persisted grind options and rejects dup
   }
 });
 
+void test("Catalog opt-in counts expose per-row grind option counts and the page aggregate", async () => {
+  const keys = generateKeyPairSync("ed25519");
+  const signer = createCatalogCursorSigner(keys.privateKey, keys.publicKey);
+  const firstOption = {
+    sourceGrindKeyHash: "a".repeat(64),
+    displayName: "Espresso",
+  };
+  const secondOption = {
+    sourceGrindKeyHash: "b".repeat(64),
+    displayName: "Фильтр",
+  };
+  const rows = [
+    row({ grindOptions: [firstOption, secondOption] }),
+    row({
+      productRef: "prd_01ARZ3NDEKTSV4RRFFQ69G5FAW",
+      variantRef: "var_01ARZ3NDEKTSV4RRFFQ69G5FAW",
+      displayName: "Coffee Robusta",
+      displayNameSortKey: "coffee robusta",
+    }),
+  ];
+  const countsByAvailability = {
+    Available: 5,
+    Unavailable: 2,
+    Stopped: 1,
+  };
+  const seen = [];
+  const store = {
+    search: async (input) => {
+      seen.push(input);
+      const start =
+        input.after === null
+          ? 0
+          : rows.findIndex(
+              (item) =>
+                createHash("sha256")
+                  .update(item.displayNameSortKey)
+                  .digest("hex") === input.after.sortKeyHash &&
+                item.productRef === input.after.productRef &&
+                item.variantRef === input.after.variantRef,
+            ) + 1;
+      return {
+        snapshotRevision: "17",
+        cursorValid: true,
+        rows: rows.slice(start, start + input.limit),
+        countsByAvailability,
+      };
+    },
+  };
+
+  const first = await searchCatalog(
+    store,
+    { query: "coffee", includeCounts: true, limit: 1 },
+    signer,
+  );
+  assert.equal(seen[0].includeCounts, true);
+  assert.equal(first.items[0].grindOptionCount, 2);
+  assert.deepEqual(first.countsByAvailability, countsByAvailability);
+  const second = await searchCatalog(
+    store,
+    {
+      query: "coffee",
+      includeCounts: true,
+      limit: 1,
+      cursor: first.nextCursor,
+    },
+    signer,
+  );
+  assert.equal(second.items[0].grindOptionCount, 0);
+  assert.deepEqual(second.countsByAvailability, countsByAvailability);
+
+  const plain = await searchCatalog(
+    store,
+    { query: "coffee", limit: 1 },
+    signer,
+  );
+  assert.equal(seen.at(-1).includeCounts, undefined);
+  assert.equal("grindOptionCount" in plain.items[0], false);
+  assert.equal("countsByAvailability" in plain, false);
+
+  const empty = await searchCatalog(
+    {
+      search: async () => ({
+        snapshotRevision: "17",
+        cursorValid: true,
+        rows: [],
+        countsByAvailability: { Available: 0, Unavailable: 0, Stopped: 0 },
+      }),
+    },
+    { query: "coffee", includeCounts: true },
+    signer,
+  );
+  assert.deepEqual(empty.items, []);
+  assert.deepEqual(empty.countsByAvailability, {
+    Available: 0,
+    Unavailable: 0,
+    Stopped: 0,
+  });
+
+  for (const counts of [
+    null,
+    undefined,
+    { Available: -1, Unavailable: 0, Stopped: 0 },
+    { Available: 1.5, Unavailable: 0, Stopped: 0 },
+  ]) {
+    await assert.rejects(
+      () =>
+        searchCatalog(
+          {
+            search: async () => ({
+              snapshotRevision: "17",
+              cursorValid: true,
+              rows: [],
+              countsByAvailability: counts,
+            }),
+          },
+          { query: "coffee", includeCounts: true },
+          signer,
+        ),
+      { code: "CATALOG_UNAVAILABLE" },
+    );
+  }
+});
+
 void test("Catalog pricing refuses unavailable and non-RUB offer mappings", async () => {
   const { createCatalogOwner } =
     await import("../../apps/catalog-service/dist/http/index.js");
@@ -773,11 +896,12 @@ void test("catalog owner reads only active views in one parameterized SELECT and
     ),
     "utf8",
   );
-  assert.equal(
-    (repository.match(/const (?:SEARCH|PRICING)_SQL = `WITH metadata/g) ?? [])
-      .length,
-    2,
+  assert.match(repository, /const SEARCH_SQL = `WITH \$\{SEARCH_METADATA\}/u);
+  assert.match(
+    repository,
+    /const SEARCH_WITH_COUNTS_SQL = `WITH \$\{SEARCH_METADATA\}/u,
   );
+  assert.match(repository, /const PRICING_SQL = `WITH metadata AS \(/u);
   assert.match(repository, /catalog\.active_snapshot_metadata/u);
   assert.match(
     repository,
@@ -785,7 +909,7 @@ void test("catalog owner reads only active views in one parameterized SELECT and
   );
   assert.match(
     repository,
-    /ORDER BY product\.display_name_sort_key, product\.product_ref, variant\.variant_ref/u,
+    /ORDER BY "displayNameSortKey", "productRef", "variantRef"/u,
   );
   assert.doesNotMatch(
     repository,
@@ -959,6 +1083,7 @@ void test("CatalogStore calls its repository with exact search and pricing param
     snapshotRevision: "42",
     cursorValid: true,
     rows: [{ ...searchRow, cursorValid: true }],
+    countsByAvailability: null,
   });
   assert.deepEqual(searchCalls[0].values, [
     "coffee",
@@ -1112,7 +1237,7 @@ void test("CatalogStore calls its repository with exact search and pricing param
   );
   assert.ok(
     searchCalls.at(-1).sql.indexOf("product.category_source_key = ANY") <
-      searchCalls.at(-1).sql.indexOf("ORDER BY product.display_name_sort_key"),
+      searchCalls.at(-1).sql.indexOf('ORDER BY "displayNameSortKey"'),
     "family filtering must happen before ordering and LIMIT pagination",
   );
 
@@ -1149,7 +1274,12 @@ void test("CatalogStore calls its repository with exact search and pricing param
       after: null,
       limit: 5,
     }),
-    { snapshotRevision: null, cursorValid: false, rows: [] },
+    {
+      snapshotRevision: null,
+      cursorValid: false,
+      rows: [],
+      countsByAvailability: null,
+    },
   );
   const pricing = await store.pricingInput(
     productRef,

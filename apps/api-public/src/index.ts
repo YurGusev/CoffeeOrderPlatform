@@ -1395,6 +1395,11 @@ export function registerPublicRoutes(
           snapshotRevision: catalogPage.body.snapshotRevision,
           items,
           nextCursor: catalogPage.body.nextCursor,
+          ...(catalogPage.body.countsByAvailability === undefined
+            ? {}
+            : {
+                countsByAvailability: catalogPage.body.countsByAvailability,
+              }),
         };
         if (eligible.length > 0) {
           const previewRequest = {
@@ -2035,6 +2040,7 @@ export function createHttpCatalogClient(
         params.set("categoryCode", query.categoryCode);
       if (query.family !== undefined) params.set("family", query.family);
       if (query.mappedOnly) params.set("mappedOnly", "true");
+      if (query.includeCounts) params.set("includeCounts", "true");
       if (query.supplierDiscountBasisPoints !== undefined)
         params.set(
           "supplierDiscountBasisPoints",
