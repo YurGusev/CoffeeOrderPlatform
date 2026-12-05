@@ -74,6 +74,7 @@ function OrderCardContent({
     useState<string>();
   const dialogReturnFocusRef = useRef<HTMLButtonElement>(null);
   const confirmCancelRef = useRef<HTMLButtonElement>(null);
+  const settledConflictRef = useRef<unknown>(undefined);
   const reconcileReasonRef = useRef<HTMLInputElement>(null);
   const orderKey = queryKeys.orderDetail(orderRef);
   const order = useOrderCard(session.actorRef, orderRef);
@@ -105,11 +106,16 @@ function OrderCardContent({
   const reconcileReasonError = problemFieldError(reconcile.error, "reason");
 
   useEffect(() => {
-    if (!conflictError) return;
+    if (!conflictError) {
+      settledConflictRef.current = undefined;
+      return;
+    }
+    if (settledConflictRef.current === conflictError) return;
+    settledConflictRef.current = conflictError;
     setConfirmOpen(false);
     setReconcileOpen(false);
-    void settleConflict();
-  }, [conflictError, settleConflict]);
+    void settleConflict(order.data?.version);
+  }, [conflictError, order.data?.version, settleConflict]);
 
   useEffect(() => {
     if (reconcile.isError && reconcileReasonError)
@@ -318,6 +324,7 @@ function OrderCardContent({
         card={card}
         onDirtyChange={setItemsDirty}
         onPendingChange={setItemsPending}
+        writeBlocked={conflictBlocked}
       />
 
       {editable ? (
@@ -348,10 +355,11 @@ function OrderCardContent({
               Отмена
             </Button>
             <Button
-              isDisabled={hasUnsavedQuantities}
+              isDisabled={pending || conflictBlocked || hasUnsavedQuantities}
               isPending={confirmOrder.isPending}
               onPress={() => {
-                if (!hasUnsavedQuantities) confirmOrder.mutate();
+                if (!pending && !conflictBlocked && !hasUnsavedQuantities)
+                  confirmOrder.mutate();
               }}
             >
               Подтвердить
@@ -380,11 +388,16 @@ function OrderCardContent({
             </Button>
             <Button
               isDisabled={
+                pending ||
+                conflictBlocked ||
                 reconcileReason.trim().length < 1 ||
                 reconcileReason.trim().length > 500
               }
               isPending={reconcile.isPending}
-              onPress={() => reconcile.mutate(reconcileReason.trim())}
+              onPress={() => {
+                if (!pending && !conflictBlocked)
+                  reconcile.mutate(reconcileReason.trim());
+              }}
             >
               Отправить запрос
             </Button>

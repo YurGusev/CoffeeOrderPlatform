@@ -21,6 +21,7 @@ import {
   SESSION_INVALIDATED,
   type OrderListQuery,
 } from "./client.js";
+import { compareDecimalVersion } from "./format.js";
 import {
   clearPendingIntents,
   dismissRecoveryDiscardedWarning,
@@ -198,32 +199,35 @@ export function useOrderConflictRefresh(actorRef: string, orderRef: string) {
   const queryClient = useQueryClient();
   const [state, setState] = useState<OrderConflictReadState>("idle");
   const reading = useRef(false);
-  const settle = useCallback(async (): Promise<void> => {
-    if (reading.current) return;
-    reading.current = true;
-    setState("refreshing");
-    const orderKey = queryKeys.orderDetail(orderRef);
-    const versionBefore =
-      queryClient.getQueryData<OrderCardResponse>(orderKey)?.version;
-    try {
-      await queryClient.cancelQueries({ exact: true, queryKey: orderKey });
-      await queryClient.fetchQuery({
-        ...orderCardQueryOptions(queryClient, actorRef, orderRef),
-        retry: false,
-      });
-      const versionAfter =
+  const settle = useCallback(
+    async (conflictVersion?: string): Promise<void> => {
+      if (reading.current) return;
+      reading.current = true;
+      setState("refreshing");
+      const orderKey = queryKeys.orderDetail(orderRef);
+      const versionBefore =
+        conflictVersion ??
         queryClient.getQueryData<OrderCardResponse>(orderKey)?.version;
-      setState(
-        versionBefore !== undefined && versionBefore === versionAfter
-          ? "failed"
-          : "refreshed",
-      );
-    } catch {
-      setState("failed");
-    } finally {
-      reading.current = false;
-    }
-  }, [actorRef, orderRef, queryClient]);
+      try {
+        await queryClient.cancelQueries({ exact: true, queryKey: orderKey });
+        const accepted = await queryClient.fetchQuery({
+          ...orderCardQueryOptions(queryClient, actorRef, orderRef),
+          retry: false,
+        });
+        setState(
+          versionBefore !== undefined &&
+            compareDecimalVersion(accepted.version, versionBefore) <= 0
+            ? "failed"
+            : "refreshed",
+        );
+      } catch {
+        setState("failed");
+      } finally {
+        reading.current = false;
+      }
+    },
+    [actorRef, orderRef, queryClient],
+  );
   return { settle, state };
 }
 

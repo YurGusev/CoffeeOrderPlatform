@@ -14,6 +14,7 @@ import type {
   CustomerSummary,
 } from "@coffee-platform/generated-client-v1";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { ApiError } from "../api/client.js";
 import { formatMoney } from "../api/format.js";
 import { storeAcceptedOrderCard } from "../api/order-card.js";
 import { ProblemAlert } from "../api/problem.js";
@@ -22,6 +23,7 @@ import {
   useCatalogSearch,
   useCreateDraft,
   useCustomerSearch,
+  useOrderConflictRefresh,
   useQuoteAndPutItem,
 } from "../api/remote.js";
 import { PageHeader } from "../app/PageHeader.js";
@@ -31,6 +33,12 @@ const quantityPattern =
   /^(?:[1-9][0-9]{0,5})(?:\.[0-9]{1,3})?$|^0\.(?!0{1,3}$)[0-9]{1,3}$/u;
 const customerRefPattern = /^cus_[0-9A-HJKMNP-TV-Z]{26}$/u;
 type CatalogFamily = "coffee" | "tea";
+
+function isConflict(error: unknown): boolean {
+  return (
+    error instanceof ApiError && error.problem.code === "ORDER_VERSION_CONFLICT"
+  );
+}
 
 const unitLabels: Readonly<Record<CatalogProductSummary["unit"], string>> = {
   gram: "грамм",
@@ -156,6 +164,8 @@ export function NewOrderPage(): ReactElement {
   const quoteAndPut = useQuoteAndPutItem(session.actorRef, draftRef ?? "");
   const quoteAndPutRef = useRef(quoteAndPut);
   quoteAndPutRef.current = quoteAndPut;
+  const { settle: settleConflict, state: conflictReadState } =
+    useOrderConflictRefresh(session.actorRef, draftRef ?? "");
   const [customerQuery, setCustomerQuery] = useState("");
   const [customerSearch, setCustomerSearch] = useState<{
     query: string;
@@ -294,7 +304,6 @@ export function NewOrderPage(): ReactElement {
     const apply = async (): Promise<void> => {
       for (const [index, line] of pendingLines.entries()) {
         if (cancelled) return;
-        setAppliedCount(index + 1);
         try {
           await quoteAndPutRef.current.mutateAsync({
             itemRef: line.itemRef,
@@ -304,8 +313,10 @@ export function NewOrderPage(): ReactElement {
               ? { sourceGrindKeyHash: line.sourceGrindKeyHash }
               : {}),
           });
+          if (!cancelled) setAppliedCount(index + 1);
         } catch (error) {
           if (cancelled) return;
+          if (isConflict(error)) void settleConflict();
           setApplyError(error);
           setPhase("idle");
           return;
@@ -320,7 +331,7 @@ export function NewOrderPage(): ReactElement {
     return () => {
       cancelled = true;
     };
-  }, [draftRef, phase, navigate]);
+  }, [draftRef, phase, navigate, settleConflict]);
 
   const selectCustomer = (value: string): void => {
     setPickedCustomer(
@@ -754,6 +765,16 @@ export function NewOrderPage(): ReactElement {
           {applyError && draftRef ? (
             <Alert title="Добавление остановлено" tone="warning">
               <ProblemAlert error={applyError} />
+              {isConflict(applyError) ? (
+                <p>
+                  {conflictReadState === "idle" ||
+                  conflictReadState === "refreshing"
+                    ? "Перечитываем черновик с сервера…"
+                    : conflictReadState === "failed"
+                      ? "Не удалось перечитать черновик. Автоматического повтора нет; строки сохранены."
+                      : `Черновик перечитан с сервера. Добавлено ${appliedCount} из ${lines.length}; отклонённая и оставшиеся строки сохранены, автоматического повтора нет.`}
+                </p>
+              ) : null}
               <Link href={`/app/orders/${encodeURIComponent(draftRef)}`}>
                 Открыть черновик
               </Link>

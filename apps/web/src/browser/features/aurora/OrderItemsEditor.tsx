@@ -52,17 +52,20 @@ export function OrderItemsEditor({
   card,
   onDirtyChange,
   onPendingChange,
+  writeBlocked = false,
 }: Readonly<{
   actorRef: string;
   card: OrderCardResponse;
   onDirtyChange?: (dirty: boolean) => void;
   onPendingChange?: (pending: boolean) => void;
+  writeBlocked?: boolean;
 }>): ReactElement {
   const [quantities, setQuantities] = useState<Record<string, string>>({});
   const [deleteTarget, setDeleteTarget] = useState<OrderItem>();
   const headingRef = useRef<HTMLHeadingElement>(null);
   const deleteCancelRef = useRef<HTMLButtonElement>(null);
   const dialogReturnFocusRef = useRef<HTMLButtonElement>(null);
+  const settledConflictRef = useRef<unknown>(undefined);
   const quoteAndPut = useQuoteAndPutItem(actorRef, card.orderRef);
   const removeItem = useDeleteOrderItem(actorRef, card.orderRef, () => {
     setDeleteTarget(undefined);
@@ -80,6 +83,7 @@ export function OrderItemsEditor({
   const conflictError = errors.find(isConflict);
   const conflictBlocked =
     Boolean(conflictError) && conflictReadState !== "refreshed";
+  const commandBlocked = conflictBlocked || writeBlocked;
   const currentError = errors.find((error) => error && !isConflict(error));
   const hasUnsavedQuantities =
     editable &&
@@ -103,17 +107,23 @@ export function OrderItemsEditor({
   }, [card.items, editable]);
 
   useEffect(() => {
-    onPendingChange?.(pending || conflictBlocked);
+    onPendingChange?.(pending || commandBlocked);
     return () => onPendingChange?.(false);
-  }, [conflictBlocked, pending, onPendingChange]);
+  }, [commandBlocked, pending, onPendingChange]);
 
   useEffect(() => {
-    if (!conflictError) return;
+    if (!conflictError) {
+      settledConflictRef.current = undefined;
+      return;
+    }
+    if (settledConflictRef.current === conflictError) return;
+    settledConflictRef.current = conflictError;
     setDeleteTarget(undefined);
-    void settleConflict();
-  }, [conflictError, settleConflict]);
+    void settleConflict(card.version);
+  }, [card.version, conflictError, settleConflict]);
 
   const updateItem = (item: OrderItem): void => {
+    if (commandBlocked) return;
     const quantity = quantities[item.itemRef] ?? item.quantity;
     quoteAndPut.mutate(
       {
@@ -277,7 +287,7 @@ export function OrderItemsEditor({
                       <td>
                         <div className="item-actions">
                           <Button
-                            isDisabled={pending || conflictBlocked}
+                            isDisabled={pending || commandBlocked}
                             onPress={() => updateItem(item)}
                             size="compact"
                             variant="secondary"
@@ -285,7 +295,7 @@ export function OrderItemsEditor({
                             Обновить
                           </Button>
                           <Button
-                            isDisabled={pending || conflictBlocked}
+                            isDisabled={pending || commandBlocked}
                             onPress={(event) => {
                               dialogReturnFocusRef.current =
                                 event.target as HTMLButtonElement;
@@ -334,9 +344,11 @@ export function OrderItemsEditor({
               Отмена
             </Button>
             <Button
+              isDisabled={commandBlocked}
               isPending={removeItem.isPending}
               onPress={() => {
-                if (deleteTarget) removeItem.mutate(deleteTarget.itemRef);
+                if (!commandBlocked && deleteTarget)
+                  removeItem.mutate(deleteTarget.itemRef);
               }}
               variant="danger"
             >
