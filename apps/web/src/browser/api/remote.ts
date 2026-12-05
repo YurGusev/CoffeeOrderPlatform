@@ -1,3 +1,4 @@
+import { useCallback, useRef, useState } from "react";
 import {
   useMutation,
   useQuery,
@@ -188,6 +189,42 @@ export function useOrderCard(actorRef: string, orderRef: string) {
     ...orderCardQueryOptions(queryClient, actorRef, orderRef),
     enabled: /^ord_[0-9A-HJKMNP-TV-Z]{26}$/u.test(orderRef),
   });
+}
+
+export type OrderConflictReadState =
+  "idle" | "refreshing" | "refreshed" | "failed";
+
+export function useOrderConflictRefresh(actorRef: string, orderRef: string) {
+  const queryClient = useQueryClient();
+  const [state, setState] = useState<OrderConflictReadState>("idle");
+  const reading = useRef(false);
+  const settle = useCallback(async (): Promise<void> => {
+    if (reading.current) return;
+    reading.current = true;
+    setState("refreshing");
+    const orderKey = queryKeys.orderDetail(orderRef);
+    const versionBefore =
+      queryClient.getQueryData<OrderCardResponse>(orderKey)?.version;
+    try {
+      await queryClient.cancelQueries({ exact: true, queryKey: orderKey });
+      await queryClient.fetchQuery({
+        ...orderCardQueryOptions(queryClient, actorRef, orderRef),
+        retry: false,
+      });
+      const versionAfter =
+        queryClient.getQueryData<OrderCardResponse>(orderKey)?.version;
+      setState(
+        versionBefore !== undefined && versionBefore === versionAfter
+          ? "failed"
+          : "refreshed",
+      );
+    } catch {
+      setState("failed");
+    } finally {
+      reading.current = false;
+    }
+  }, [actorRef, orderRef, queryClient]);
+  return { settle, state };
 }
 
 export function useOrderList(actorRef: string, input: OrderListQuery) {

@@ -40,10 +40,14 @@ const grindHash = "b".repeat(64);
 const replacementGrindHash = "c".repeat(64);
 const screenshotDir = process.env.WEB_SCREENSHOT_DIR;
 
-async function capture(page: Page, name: string): Promise<void> {
+async function capture(
+  page: Page,
+  name: string,
+  fullPage = true,
+): Promise<void> {
   if (!screenshotDir) return;
   await mkdir(screenshotDir, { recursive: true });
-  await page.screenshot({ fullPage: true, path: resolve(screenshotDir, name) });
+  await page.screenshot({ fullPage, path: resolve(screenshotDir, name) });
 }
 
 export function customerSummary() {
@@ -231,6 +235,7 @@ async function installCommonMocks(
       statuses: readonly (200 | 403 | 503)[];
     }>;
     conflictPut?: boolean;
+    confirmConflict?: boolean;
     customerNextCursor?: boolean;
     customersUnavailable?: boolean;
     grindSelectionRefresh?: boolean;
@@ -266,6 +271,7 @@ async function installCommonMocks(
   } = {},
 ): Promise<MockTelemetry> {
   let draftAttempt = 0;
+  let confirmConflictTriggered = false;
   let firstPutAborted = false;
   let firstPutHeld = false;
   let releaseFirstPut = (): void => undefined;
@@ -1107,6 +1113,24 @@ async function installCommonMocks(
       url.pathname === `/api/client-v1/orders/${orderRef}/commands/confirm` &&
       method === "POST"
     ) {
+      if (options.confirmConflict && !confirmConflictTriggered) {
+        confirmConflictTriggered = true;
+        current = orderCard("4", "Draft", true);
+        return fulfillJson(
+          route,
+          {
+            type: "about:blank",
+            title: "Order changed",
+            status: 409,
+            code: "ORDER_VERSION_CONFLICT",
+            detail: "Заказ изменился на сервере",
+            instance: url.pathname,
+            correlationId: "00000000-0000-4000-8000-000000000004",
+            errors: [],
+          },
+          409,
+        );
+      }
       current = orderCard(
         options.incrementOrderVersions
           ? String(Number(current.version) + 1)
@@ -1511,7 +1535,7 @@ async function happyPath(context: BrowserContext): Promise<void> {
     "Проверка расхождения оператором",
   ]);
   await assertNoSeriousA11y(page, "happy path");
-  for (const width of [375, 768, 1280]) {
+  for (const width of [375, 768, 800, 1280]) {
     await page.setViewportSize({ width, height: 900 });
     const size = await page.evaluate(() => ({
       client: document.documentElement.clientWidth,
@@ -1521,7 +1545,7 @@ async function happyPath(context: BrowserContext): Promise<void> {
       size.scroll <= size.client + 1,
       `${width}px overflow: ${JSON.stringify(size)}`,
     );
-    if (width === 375 || width === 1280)
+    if (width === 375 || width === 800 || width === 1280)
       await capture(page, `order-${width}.png`);
   }
   const events = await browserTelemetry(page);
@@ -1668,6 +1692,11 @@ async function newOrderComposer(context: BrowserContext): Promise<void> {
   await expect(quantity).toHaveValue("1");
   await quantity.fill("3");
   await capture(page, "new-order-composer-1280.png");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await capture(page, "new-order-composer-1440.png", false);
+  await page.setViewportSize({ width: 800, height: 900 });
+  await capture(page, "new-order-composer-800.png", false);
+  await page.setViewportSize({ width: 1280, height: 900 });
   await assertNoSeriousA11y(page, "new-order-composer");
 
   await page.getByRole("button", { name: "Создать черновик" }).click();
@@ -1816,7 +1845,9 @@ async function newOrderCategoryFilters(context: BrowserContext): Promise<void> {
     assert.equal(url.searchParams.get("mappedOnly"), "true");
   }
   await page.setViewportSize({ width: 1440, height: 900 });
-  await capture(page, "after-category-filters-1440.png");
+  await capture(page, "after-category-filters-1440.png", false);
+  await page.setViewportSize({ width: 800, height: 900 });
+  await capture(page, "after-category-filters-800.png", false);
   await page.setViewportSize({ width: 375, height: 812 });
   await capture(page, "after-category-filters-375.png");
   await page.close();
@@ -4483,29 +4514,17 @@ async function staleQuoteAndConcurrentChange(
   });
   await updateQuantity.fill("3");
   await conflictPage.getByRole("button", { name: "Обновить" }).click();
-  const conflictDialog = conflictPage.getByRole("dialog", {
-    name: "Заказ изменился на сервере",
-  });
-  await conflictDialog.waitFor();
-  assert.equal(await updateQuantity.inputValue(), "3");
-  assert.ok(
-    baselineOrderCardStatusCount >= 1 &&
-      orderCardStatuses.every((status) => status === 200),
-  );
-  await conflictDialog
-    .getByRole("button", { name: "Обновить карточку" })
-    .click();
-  await expect
-    .poll(() => orderCardStatuses.slice(baselineOrderCardStatusCount))
-    .toEqual([503, 503]);
-  await conflictPage
-    .getByText("Не удалось проверить актуальность карточки", { exact: true })
+  const failedConflictStatus = conflictPage
+    .getByRole("status")
+    .filter({ hasText: "Заказ изменился на сервере" });
+  await failedConflictStatus
+    .getByText("Не удалось перечитать карточку", { exact: false })
     .waitFor();
-  await conflictDialog.waitFor();
-  assert.equal(
-    await updateQuantity.inputValue(),
-    "3",
-    "failed refresh keeps the unsaved quantity and conflict choice",
+  assert.equal(await updateQuantity.inputValue(), "3");
+  assert.deepEqual(
+    orderCardStatuses.slice(baselineOrderCardStatusCount),
+    [503],
+    "a failed post-conflict read is attempted once and is not retried automatically",
   );
   assert.equal(
     conflict.putRequests.length,
@@ -4517,50 +4536,104 @@ async function staleQuoteAndConcurrentChange(
     1,
     "failed refresh must not create another quote",
   );
-  await conflictDialog
-    .getByRole("button", { name: "Обновить карточку" })
-    .click();
-  await conflictDialog.waitFor({ state: "hidden" });
-  assert.deepEqual(
-    orderCardStatuses.slice(baselineOrderCardStatusCount),
-    [503, 503, 200],
+  assert.equal(
+    await conflictPage
+      .getByRole("dialog", { name: "Заказ изменился на сервере" })
+      .count(),
+    0,
+    "conflict is a non-modal status, not a dialog",
   );
-  await conflictPage
+  assert.equal(
+    await conflictPage
+      .getByRole("button", { name: "Обновить", exact: true })
+      .isDisabled(),
+    true,
+    "failed refresh keeps stale-version writes blocked",
+  );
+  await conflictPage.close();
+
+  const recoveredConflictPage = await context.newPage();
+  const recoveredConflict = await installCommonMocks(recoveredConflictPage, {
+    conflictPut: true,
+    initialItem: true,
+  });
+  const recoveredStatuses: number[] = [];
+  recoveredConflictPage.on("response", (response) => {
+    if (
+      new URL(response.url()).pathname ===
+        `/api/client-v1/orders/${orderRef}` &&
+      response.request().method() === "GET"
+    )
+      recoveredStatuses.push(response.status());
+  });
+  await recoveredConflictPage.goto(`${origin}/app/orders/${orderRef}`, {
+    waitUntil: "networkidle",
+  });
+  const recoveredStatusBaseline = recoveredStatuses.length;
+  const recoveredQuantity = recoveredConflictPage.getByRole("textbox", {
+    name: "Количество Капучино",
+  });
+  await recoveredQuantity.fill("3");
+  await recoveredConflictPage
+    .getByRole("button", { name: "Обновить", exact: true })
+    .click();
+  const recoveredConflictStatus = recoveredConflictPage
+    .getByRole("status")
+    .filter({ hasText: "Заказ изменился на сервере" });
+  await recoveredConflictStatus
+    .getByText("Карточка перечитана с сервера", { exact: false })
+    .waitFor();
+  assert.deepEqual(
+    recoveredStatuses.slice(recoveredStatusBaseline),
+    [200],
+    "one fresh GET is issued after a version conflict",
+  );
+  await recoveredConflictPage
     .getByText("Версия заказа")
     .locator("..")
     .getByText("4", { exact: true })
     .waitFor();
-  assert.equal(await updateQuantity.inputValue(), "3");
+  assert.equal(await recoveredQuantity.inputValue(), "3");
+  await recoveredConflictPage.setViewportSize({ width: 1440, height: 900 });
+  await capture(recoveredConflictPage, "order-conflict-status-1440.png", false);
+  await recoveredConflictPage.setViewportSize({ width: 800, height: 900 });
+  await capture(recoveredConflictPage, "order-conflict-status-800.png", false);
+  await recoveredConflictPage.setViewportSize({ width: 1280, height: 900 });
   assert.equal(
-    conflict.putRequests.length,
+    recoveredConflict.putRequests.length,
     1,
-    "successful fresh GET must not automatically retry the PUT",
+    "fresh GET must not automatically retry the PUT",
   );
-  await conflictPage
+  assert.equal(
+    recoveredConflict.quoteRequests.length,
+    1,
+    "fresh GET must not automatically create another quote",
+  );
+  await recoveredConflictPage
     .getByRole("button", { name: "Обновить", exact: true })
     .click();
-  await conflictPage
+  await recoveredConflictPage
     .getByText("Версия заказа")
     .locator("..")
     .getByText("5", { exact: true })
     .waitFor();
   assert.equal(
-    conflict.putRequests.length,
+    recoveredConflict.putRequests.length,
     2,
     "only the explicit update after successful GET sends another PUT",
   );
-  const recoveredPut = JSON.parse(conflict.putRequests[1] ?? "{}") as {
+  const recoveredPut = JSON.parse(recoveredConflict.putRequests[1] ?? "{}") as {
     expectedVersion?: string;
     quantity?: string;
   };
   assert.equal(recoveredPut.expectedVersion, "4");
   assert.equal(recoveredPut.quantity, "3");
   assert.notEqual(
-    conflict.putIntentKeys[1],
-    conflict.putIntentKeys[0],
+    recoveredConflict.putIntentKeys[1],
+    recoveredConflict.putIntentKeys[0],
     "explicit recovery must use a fresh idempotency key",
   );
-  await conflictPage.close();
+  await recoveredConflictPage.close();
 
   const catalogConflictPage = await context.newPage();
   const catalogConflict = await installCommonMocks(catalogConflictPage, {
@@ -4635,6 +4708,57 @@ async function staleQuoteAndConcurrentChange(
     "manual retry must use a fresh idempotency key",
   );
   await catalogConflictPage.close();
+}
+
+async function confirmConflictClosesDialog(
+  context: BrowserContext,
+): Promise<void> {
+  const page = await context.newPage();
+  await installCommonMocks(page, { confirmConflict: true, initialItem: true });
+  let confirmRequests = 0;
+  const cardStatuses: number[] = [];
+  page.on("request", (request) => {
+    if (
+      request.method() === "POST" &&
+      new URL(request.url()).pathname ===
+        `/api/client-v1/orders/${orderRef}/commands/confirm`
+    )
+      confirmRequests += 1;
+  });
+  page.on("response", (response) => {
+    if (
+      new URL(response.url()).pathname ===
+        `/api/client-v1/orders/${orderRef}` &&
+      response.request().method() === "GET"
+    )
+      cardStatuses.push(response.status());
+  });
+  await page.goto(`${origin}/app/orders/${orderRef}`, {
+    waitUntil: "networkidle",
+  });
+  const baseline = cardStatuses.length;
+  await page.getByRole("button", { name: "Подтвердить заказ" }).click();
+  const confirmDialog = page.getByRole("dialog", {
+    name: "Подтвердить заказ?",
+  });
+  await confirmDialog
+    .getByRole("button", { name: "Подтвердить", exact: true })
+    .click();
+  await confirmDialog.waitFor({ state: "hidden" });
+  await page
+    .getByRole("status")
+    .filter({ hasText: "Заказ изменился на сервере" })
+    .getByText("Карточка перечитана с сервера", { exact: false })
+    .waitFor();
+  assert.equal(confirmRequests, 1, "confirm is not retried automatically");
+  assert.deepEqual(cardStatuses.slice(baseline), [200]);
+  assert.equal(
+    await page
+      .getByRole("dialog", { name: "Заказ изменился на сервере" })
+      .count(),
+    0,
+  );
+  await page.close();
 }
 
 async function expiredQuoteCanBeRefreshedAtSameQuantity(
@@ -4799,15 +4923,19 @@ async function orderCardConfirmationRequiresSavedQuantities(
   await confirmedPage
     .getByRole("button", { name: "Обновить", exact: true })
     .click();
-  const conflictDialog = confirmedPage.getByRole("dialog", {
-    name: "Заказ изменился на сервере",
-  });
-  await conflictDialog.waitFor();
-  await conflictDialog
-    .getByRole("button", { name: "Обновить карточку" })
-    .click();
-  await conflictDialog.waitFor({ state: "hidden" });
+  await confirmedPage
+    .getByRole("status")
+    .filter({ hasText: "Заказ изменился на сервере" })
+    .getByText("Карточка перечитана с сервера", { exact: false })
+    .waitFor();
   await confirmedPage.getByText("Подтверждён").waitFor();
+  assert.equal(
+    await confirmedPage
+      .getByRole("dialog", { name: "Заказ изменился на сервере" })
+      .count(),
+    0,
+    "a version conflict on confirm is not a dialog",
+  );
   assert.equal(
     await confirmedQuantity.inputValue(),
     "2",
@@ -5827,6 +5955,7 @@ async function main(): Promise<void> {
       await fatalOrderRefetchHidesCachedCard(context);
       await browserBackDoesNotRepeatDraft(context);
       await staleQuoteAndConcurrentChange(context);
+      await confirmConflictClosesDialog(context);
       await expiredQuoteCanBeRefreshedAtSameQuantity(context);
       await quoteUsesCanonicalQuantity(context);
       await orderCardConfirmationRequiresSavedQuantities(context);
@@ -6273,22 +6402,18 @@ export async function runServedBrowser(
     });
     controls.conflict();
     await page.getByRole("textbox", { name: "Количество Капучино" }).fill("3");
-    await press(page.getByRole("button", { name: "Обновить", exact: true }));
-    await page
-      .getByRole("dialog", { name: "Заказ изменился на сервере" })
-      .waitFor();
     const commandsBefore = controls
       .records()
       .filter((r) => r.operation === "upsertOrderItem").length;
     const readsBefore = controls
       .records()
       .filter((r) => r.operation === "getOrderCard").length;
-    await press(
-      page.getByRole("button", { name: "Обновить карточку", exact: true }),
-    );
+    await press(page.getByRole("button", { name: "Обновить", exact: true }));
     await page
-      .getByRole("dialog", { name: "Заказ изменился на сервере" })
-      .waitFor({ state: "hidden" });
+      .getByRole("status")
+      .filter({ hasText: "Заказ изменился на сервере" })
+      .getByText("Карточка перечитана с сервера", { exact: false })
+      .waitFor();
     assert.ok(
       controls.records().filter((r) => r.operation === "getOrderCard").length >
         readsBefore,
@@ -6297,6 +6422,12 @@ export async function runServedBrowser(
       controls.records().filter((r) => r.operation === "upsertOrderItem")
         .length,
       commandsBefore,
+    );
+    assert.equal(
+      await page
+        .getByRole("dialog", { name: "Заказ изменился на сервере" })
+        .count(),
+      0,
     );
     await passed("conflict-explicit-owner-get-no-resubmit");
     for (const fatalStatus of [403, 404] as const) {

@@ -1968,7 +1968,7 @@
     flex-wrap: nowrap;
   }
 
-  @media (max-width: 68.75em) {
+  @media (max-width: 48em) {
     .composer {
       grid-template-columns: minmax(0, 1fr);
     }

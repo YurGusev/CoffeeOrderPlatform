@@ -18,8 +18,10 @@ import { ProblemAlert, problemFieldError } from "../api/problem.js";
 import {
   useConfirmOrder,
   useOrderCard,
+  useOrderConflictRefresh,
   useRequestReconciliation,
 } from "../api/remote.js";
+import { OrderConflictStatus } from "../features/aurora/OrderConflictStatus.js";
 import { OrderItemsEditor } from "../features/aurora/OrderItemsEditor.js";
 import { PageHeader } from "../app/PageHeader.js";
 import { queryKeys } from "../app/query-keys.js";
@@ -85,13 +87,29 @@ function OrderCardContent({
     setReconcileOpen(false);
     setReconcileReason("");
   });
+  const { settle: settleConflict, state: conflictReadState } =
+    useOrderConflictRefresh(session.actorRef, orderRef);
   const mutationErrors = [confirmOrder.error, reconcile.error];
   const conflictError = mutationErrors.find(isConflict);
   const currentError = mutationErrors.find(
     (error) => error && !isConflict(error),
   );
-  const pending = itemsPending || confirmOrder.isPending || reconcile.isPending;
+  const conflictPending = conflictReadState === "refreshing";
+  const conflictBlocked =
+    Boolean(conflictError) && conflictReadState !== "refreshed";
+  const pending =
+    itemsPending ||
+    confirmOrder.isPending ||
+    reconcile.isPending ||
+    conflictPending;
   const reconcileReasonError = problemFieldError(reconcile.error, "reason");
+
+  useEffect(() => {
+    if (!conflictError) return;
+    setConfirmOpen(false);
+    setReconcileOpen(false);
+    void settleConflict();
+  }, [conflictError, settleConflict]);
 
   useEffect(() => {
     if (reconcile.isError && reconcileReasonError)
@@ -102,11 +120,6 @@ function OrderCardContent({
     if (reconcile.isPending) return;
     setReconcileOpen(false);
     setReconcileReason("");
-    reconcile.reset();
-  };
-
-  const resetMutationErrors = (): void => {
-    confirmOrder.reset();
     reconcile.reset();
   };
 
@@ -178,7 +191,10 @@ function OrderCardContent({
         {confirmable ? (
           <Button
             isDisabled={
-              pending || hasUnsavedQuantities || card.items.length === 0
+              pending ||
+              conflictBlocked ||
+              hasUnsavedQuantities ||
+              card.items.length === 0
             }
             onPress={(event) => {
               dialogReturnFocusRef.current = event.target as HTMLButtonElement;
@@ -200,7 +216,10 @@ function OrderCardContent({
         {canReconcile ? (
           <Button
             isDisabled={
-              pending || order.isFetching || waitingForReconciliationRefresh
+              pending ||
+              conflictBlocked ||
+              order.isFetching ||
+              waitingForReconciliationRefresh
             }
             onPress={(event) => {
               dialogReturnFocusRef.current = event.target as HTMLButtonElement;
@@ -286,6 +305,12 @@ function OrderCardContent({
         </Alert>
       ))}
       {currentError ? <ProblemAlert error={currentError} /> : null}
+      {conflictError instanceof ApiError ? (
+        <OrderConflictStatus
+          correlationId={conflictError.problem.correlationId}
+          state={conflictReadState}
+        />
+      ) : null}
       {card.status === "Confirmed" ? actionPanel : null}
 
       <OrderItemsEditor
@@ -391,42 +416,6 @@ function OrderCardContent({
           ref={reconcileReasonRef}
           value={reconcileReason}
         />
-      </Dialog>
-
-      <Dialog
-        {...(conflictError instanceof ApiError
-          ? {
-              description: `Correlation ID: ${conflictError.problem.correlationId}`,
-            }
-          : {})}
-        footer={
-          <Button
-            onPress={() => {
-              void queryClient
-                .invalidateQueries({
-                  exact: true,
-                  queryKey: orderKey,
-                  refetchType: "none",
-                })
-                .then(() => order.refetch())
-                .then((result) => {
-                  if (result.isSuccess) resetMutationErrors();
-                });
-            }}
-            isDisabled={order.isFetching}
-          >
-            Обновить карточку
-          </Button>
-        }
-        isKeyboardDismissDisabled
-        isOpen={Boolean(conflictError)}
-        onOpenChange={() => undefined}
-        title="Заказ изменился на сервере"
-      >
-        <p>
-          Введённое количество сохранено. После обновления снова проверьте заказ
-          и явно повторите действие.
-        </p>
       </Dialog>
     </>
   );
