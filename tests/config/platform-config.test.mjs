@@ -1514,7 +1514,7 @@ void test("NGINX reference admission retains 512 streams and a separate full pro
   const routes = readRoutes(spec);
   const previewPath = "/api/client-v1/pricing/catalog-preview";
   const listOrdersPath = "/api/client-v1/orders";
-  assert.equal(routes.length, 13);
+  assert.equal(routes.length, 14);
   assert.deepEqual(
     routes.find((route) => route.path === previewPath),
     { path: previewPath, method: "POST" },

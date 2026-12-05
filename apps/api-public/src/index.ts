@@ -49,6 +49,8 @@ import {
   isOrderCardResponse,
   isOrderConfirmRequest,
   isOrderDraftCreateRequest,
+  isCustomerOrderStatsResponse,
+  isCustomerRef,
   isOrderItemPutRequest,
   isOrderListResponse,
   isOrderRef,
@@ -137,11 +139,13 @@ type OrdersOperationId =
   | "confirmOrder"
   | "requestAromaReconciliation"
   | "getOrderCard"
-  | "listOrders";
+  | "listOrders"
+  | "getCustomerOrderStats";
 const ordersPermissionByOperation = {
   createOrderDraft: "orders:create",
   getOrderCard: "orders:read:any",
   listOrders: "orders:read:any",
+  getCustomerOrderStats: "orders:read:any",
   upsertOrderItem: "orders:edit:any",
   removeOrderItem: "orders:edit:any",
   confirmOrder: "orders:confirm:any",
@@ -570,6 +574,14 @@ const ordersAllowedProblemCodes: Readonly<
     403: ["ACTOR_CONTEXT_INVALID"],
     500: ["INTERNAL_ERROR"],
   },
+  getCustomerOrderStats: {
+    400: ["VALIDATION_FAILED"],
+    401: ["AUTHENTICATION_REQUIRED"],
+    403: ["ACTOR_CONTEXT_INVALID"],
+    404: ["CUSTOMER_NOT_FOUND"],
+    500: ["INTERNAL_ERROR"],
+    503: ["CUSTOMER_UNAVAILABLE"],
+  },
 });
 
 function sendOrdersForward(
@@ -592,6 +604,7 @@ function sendOrdersForward(
     requestAromaReconciliation: 202,
     getOrderCard: 200,
     listOrders: 200,
+    getCustomerOrderStats: 200,
   };
   if (result.status === successStatus[operationId]) {
     const validBody =
@@ -599,7 +612,9 @@ function sendOrdersForward(
         ? isReconciliationAcceptedResponse(result.body)
         : operationId === "listOrders"
           ? isOrderListResponse(result.body)
-          : isOrderCardResponse(result.body);
+          : operationId === "getCustomerOrderStats"
+            ? isCustomerOrderStatsResponse(result.body)
+            : isOrderCardResponse(result.body);
     if (!validBody)
       return sendProblem(
         reply,
@@ -644,7 +659,8 @@ function sendOrdersForward(
     if (
       result.replayed === true &&
       operationId !== "getOrderCard" &&
-      operationId !== "listOrders"
+      operationId !== "listOrders" &&
+      operationId !== "getCustomerOrderStats"
     )
       reply.header("idempotency-replayed", "true");
     return reply.code(result.status).send(result.body);
@@ -739,6 +755,20 @@ function ordersHasNoQuery(request: Request): boolean {
   );
 }
 
+function ordersCustomerStats(request: Request): readonly string[] | undefined {
+  const query = request.query;
+  if (query === null || typeof query !== "object" || Array.isArray(query))
+    return undefined;
+  const keys = Object.keys(query);
+  if (keys.length !== 1 || keys[0] !== "customerRef") return undefined;
+  const raw = (query as Readonly<Record<string, unknown>>)["customerRef"];
+  const values = Array.isArray(raw) ? raw : [raw];
+  if (values.length < 1 || values.length > 50) return undefined;
+  if (!values.every((value) => isCustomerRef(value))) return undefined;
+  if (new Set(values).size !== values.length) return undefined;
+  return values as readonly string[];
+}
+
 function ordersReplayOnly(request: Request): boolean | Problem {
   const raw = header(request, "idempotency-replay-only");
   const value = Array.isArray(raw) ? (raw.length === 1 ? raw[0] : null) : raw;
@@ -814,7 +844,7 @@ async function forwardOrder(
     request,
     operationId === "getOrderCard"
       ? 1_000
-      : operationId === "listOrders"
+      : operationId === "listOrders" || operationId === "getCustomerOrderStats"
         ? 2_000
         : undefined,
   );
@@ -1832,6 +1862,49 @@ export function registerPublicRoutes(
     });
   }
 
+  app.get("/api/client-v1/orders/customer-stats", {
+    config: { runtimeDeadlineProfile: "defaultMs" },
+    schema: {
+      response: {
+        200: ordersContractSchemas.customerStatsResponse,
+        400: ordersContractSchemas.problem,
+        401: ordersContractSchemas.problem,
+        403: ordersContractSchemas.problem,
+        404: ordersContractSchemas.problem,
+        500: ordersContractSchemas.problem,
+        503: ordersContractSchemas.problem,
+      },
+    },
+    handler: async (request, rawReply) => {
+      const reply = rawReply as unknown as Reply;
+      if (
+        request.body !== undefined ||
+        ["idempotency-key", "idempotency-replay-only", "if-match-version"].some(
+          (name) => header(request, name) !== undefined,
+        ) ||
+        ordersCustomerStats(request) === undefined
+      )
+        return sendProblem(
+          reply,
+          problem(
+            request,
+            400,
+            "VALIDATION_FAILED",
+            "Request path or headers are invalid",
+          ),
+        );
+      return forwardOrder(
+        request,
+        reply,
+        adapters,
+        "getCustomerOrderStats",
+        "GET",
+        request.url,
+        undefined,
+      );
+    },
+  });
+
   app.get("/api/client-v1/orders/:orderRef", {
     config: { runtimeDeadlineProfile: "defaultMs" },
     schema: {
@@ -2258,6 +2331,7 @@ export function createHttpOrdersClient(
               requestAromaReconciliation: 202,
               getOrderCard: 200,
               listOrders: 200,
+              getCustomerOrderStats: 200,
             } satisfies Record<OrdersOperationId, number>
           )[operationId] ||
         ordersAllowedProblemCodes[operationId][response.status] !== undefined;
@@ -2274,6 +2348,7 @@ export function createHttpOrdersClient(
             requestAromaReconciliation: 202,
             getOrderCard: 200,
             listOrders: 200,
+            getCustomerOrderStats: 200,
           } satisfies Record<OrdersOperationId, number>
         )[operationId];
       if (
@@ -2297,7 +2372,9 @@ export function createHttpOrdersClient(
             ? isReconciliationAcceptedResponse(responseBody)
             : operationId === "listOrders"
               ? isOrderListResponse(responseBody)
-              : isOrderCardResponse(responseBody);
+              : operationId === "getCustomerOrderStats"
+                ? isCustomerOrderStatsResponse(responseBody)
+                : isOrderCardResponse(responseBody);
         if (!valid)
           throw new Error("orders owner returned invalid response body");
       } else if (

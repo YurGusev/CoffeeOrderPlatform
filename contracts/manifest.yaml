@@ -177,6 +177,19 @@ contracts:
       compatibility: additive,
     }
   - {
+      id: getCustomerOrderStats,
+      kind: http,
+      owner: orders,
+      operation: "GET /api/client-v1/orders/customer-stats",
+      statuses: [200, 400, 401, 403, 404, 500, 503],
+      audience: browser,
+      producers: [api-public],
+      consumers: [orders-service, web],
+      pii: customer-ref,
+      secrets: forbidden,
+      compatibility: additive,
+    }
+  - {
       id: streamOrderInvalidations,
       kind: sse,
       owner: realtime,
@@ -264,6 +277,19 @@ contracts:
       producers: [api-internal],
       consumers: [customer-service],
       pii: display-name,
+      secrets: forbidden,
+      compatibility: additive,
+    }
+  - {
+      id: getCustomerExistence,
+      kind: http,
+      owner: customer,
+      operation: "GET /api/internal-v1/customer-existence",
+      statuses: [200, 400, 401, 403, 500],
+      audience: orders-service,
+      producers: [api-internal],
+      consumers: [customer-service],
+      pii: customer-ref,
       secrets: forbidden,
       compatibility: additive,
     }

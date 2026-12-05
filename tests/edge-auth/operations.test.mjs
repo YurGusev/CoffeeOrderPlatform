@@ -36,6 +36,12 @@ void test("client-v1 browser operation inventory is contract-derived and permiss
       },
       {
         method: "GET",
+        path: "/api/client-v1/orders/customer-stats",
+        operationId: "getCustomerOrderStats",
+        permission: "orders:read:any",
+      },
+      {
+        method: "GET",
         path: "/api/client-v1/orders/{orderRef}",
         operationId: "getOrderCard",
         permission: "orders:read:any",
@@ -101,6 +107,7 @@ void test("client-v1 browser operation inventory is contract-derived and permiss
     confirmOrder: "orders:confirm:any",
     createOrderDraft: "orders:create",
     createPricingQuote: "pricing:create",
+    getCustomerOrderStats: "orders:read:any",
     getOrderCard: "orders:read:any",
     listOrders: "orders:read:any",
     previewCatalogPrices: "catalog:read",
@@ -111,7 +118,7 @@ void test("client-v1 browser operation inventory is contract-derived and permiss
     streamOrderInvalidations: "orders:read:any",
     upsertOrderItem: "orders:edit:any",
   });
-  assert.equal(clientV1BrowserOperations.length, 13);
+  assert.equal(clientV1BrowserOperations.length, 14);
   assert.equal(
     clientV1BrowserOperations.filter(
       (operation) => operation.permission === undefined,

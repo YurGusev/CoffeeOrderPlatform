@@ -1889,6 +1889,78 @@ void test("Customer internal order-input reads only a validated customer for ord
   assert.equal(calls.length, 2);
 });
 
+void test("Customer internal customer-existence answers only validated refs for orders-service", async (t) => {
+  const calls = [];
+  const secondRef = "cus_01ARZ3NDEKTSV4RRFFQ69G5FAW";
+  const adapters = customerAdapters({ create: 0, replay: 0 });
+  let internalClaims = {
+    ...claims("getCustomerExistence", []),
+    iss: "api-internal",
+    aud: "customer-service",
+    originalCaller: "orders-service",
+    operationId: "getCustomerExistence",
+  };
+  adapters.verifyTransport = (_request, expectedCaller) =>
+    expectedCaller === "api-internal";
+  adapters.verifyInternalDelegation = () => internalClaims;
+  adapters.owner.existence = async (input) => {
+    calls.push(input);
+    return {
+      status: 200,
+      body: {
+        items: input.customerRefs.map((ref) => ({
+          customerRef: ref,
+          exists: ref === customerRef,
+        })),
+      },
+    };
+  };
+  const app = await runtime(t, (value) =>
+    registerCustomerRoutes(value, adapters),
+  );
+  const url = `/api/internal-v1/customer-existence?customerRef=${customerRef}&customerRef=${secondRef}`;
+  const result = await app.inject({
+    method: "GET",
+    url,
+    headers: { "x-service-delegation": "signed-service-test" },
+  });
+  assert.equal(result.statusCode, 200);
+  assert.equal(result.headers["cache-control"], "no-store");
+  assert.deepEqual(result.json(), {
+    items: [
+      { customerRef, exists: true },
+      { customerRef: secondRef, exists: false },
+    ],
+  });
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].customerRefs, [customerRef, secondRef]);
+  assert.equal(calls[0].context.actorRef, "orders-service");
+
+  for (const query of [
+    "",
+    `?customerRef=${customerRef}&customerRef=${customerRef}`,
+    `?customerRef=${customerRef}&limit=20`,
+    `?customerRef=invalid`,
+  ]) {
+    const denied = await app.inject({
+      method: "GET",
+      url: `/api/internal-v1/customer-existence${query}`,
+      headers: { "x-service-delegation": "signed-service-test" },
+    });
+    assertProblem(denied, 400, "VALIDATION_FAILED");
+  }
+  assert.equal(calls.length, 1, "invalid ref lists must not reach the owner");
+
+  internalClaims = { ...internalClaims, operationId: "getCustomerOrderInput" };
+  const wrongOperation = await app.inject({
+    method: "GET",
+    url,
+    headers: { "x-service-delegation": "signed-service-test" },
+  });
+  assertProblem(wrongOperation, 403, "SERVICE_DELEGATION_INVALID");
+  assert.equal(calls.length, 1);
+});
+
 void test("api-internal configured Customer client forwards and validates order-input safely", async (t) => {
   const orders = generateKeyPairSync("ed25519");
   const pricing = generateKeyPairSync("ed25519");
@@ -2041,6 +2113,40 @@ void test("api-internal configured Customer client forwards and validates order-
   assertProblem(aborted, 503, "CUSTOMER_UNAVAILABLE");
   assert.equal(aborted.body.includes("private customer detail"), false);
   assert.equal(calls.length, 5);
+
+  abortOwnerCall = false;
+  ownerResponse = {
+    status: 200,
+    body: {
+      items: [
+        { customerRef, exists: true },
+        { customerRef: "cus_01ARZ3NDEKTSV4RRFFQ69G5FAW", exists: false },
+      ],
+    },
+  };
+  const existenceUrl = `/api/internal-v1/customer-existence?customerRef=${customerRef}&customerRef=cus_01ARZ3NDEKTSV4RRFFQ69G5FAW`;
+  const existence = await app.inject({
+    method: "GET",
+    url: existenceUrl,
+    headers: { "x-service-delegation": "signed-orders" },
+  });
+  assert.equal(existence.statusCode, 200);
+  assert.deepEqual(existence.json(), ownerResponse.body);
+  assert.equal(calls.length, 6);
+  assert.equal(calls[5].path, existenceUrl);
+  assert.equal(calls[5].options.method, "GET");
+  const existenceDelegation = verifyServiceDelegationWithKeySet(
+    calls[5].options.headers["x-service-delegation"],
+    {
+      publicKeys: [apiInternal.publicKey],
+      issuer: "api-internal",
+      audience: "customer-service",
+      nowEpochSeconds: Math.floor(Date.now() / 1_000),
+      clockSkewSeconds: 5,
+    },
+  );
+  assert.equal(existenceDelegation.operationId, "getCustomerExistence");
+  assert.equal(existenceDelegation.originalCaller, "orders-service");
 });
 
 void test("Customer internal order-input rejects spoofed service identity before owner access", async (t) => {
