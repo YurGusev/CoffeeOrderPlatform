@@ -1985,6 +1985,36 @@ void test(
               [hash("b"), "Крупный"],
             ],
           );
+          const duplicateLine = await runtime.app.inject({
+            method: "PUT",
+            url: `${orderPath(orderRef)}/items/itm_${String(2).padStart(26, "0")}`,
+            headers: requestHeaders(actor),
+            payload: payload(2, "4"),
+          });
+          assert.equal(duplicateLine.statusCode, 409, duplicateLine.body);
+          assert.equal(duplicateLine.json().code, "ORDER_QUOTE_SCOPE_MISMATCH");
+          assert.deepEqual(
+            (
+              await admin.query(
+                "SELECT item_ref,source_grind_key_hash FROM orders.order_items WHERE order_ref=$1 ORDER BY item_ref",
+                [orderRef],
+              )
+            ).rows,
+            [
+              {
+                item_ref: `itm_${String(1).padStart(26, "0")}`,
+                source_grind_key_hash: null,
+              },
+              {
+                item_ref: `itm_${String(2).padStart(26, "0")}`,
+                source_grind_key_hash: hash("a"),
+              },
+              {
+                item_ref: `itm_${String(3).padStart(26, "0")}`,
+                source_grind_key_hash: hash("b"),
+              },
+            ],
+          );
           const beforeConfirm = { ...counters };
           const confirmed = await runtime.app.inject({
             method: "POST",
@@ -2045,6 +2075,43 @@ void test(
               quantity_milli: "1500",
             },
           ]);
+          const switchedOrder = await newDraft();
+          const switchedItem = `itm_${String(1).padStart(26, "0")}`;
+          const switchedPath = `${orderPath(switchedOrder)}/items/${switchedItem}`;
+          const grindA = await runtime.app.inject({
+            method: "PUT",
+            url: switchedPath,
+            headers: requestHeaders(actor),
+            payload: payload(1, "1"),
+          });
+          assert.equal(grindA.statusCode, 200, grindA.body);
+          assert.deepEqual(
+            grindA
+              .json()
+              .items.map((line) => [
+                line.itemRef,
+                line.sourceGrindKeyHash,
+                line.grindDisplayName,
+              ]),
+            [[switchedItem, hash("a"), "Средний"]],
+          );
+          const grindB = await runtime.app.inject({
+            method: "PUT",
+            url: switchedPath,
+            headers: requestHeaders(actor),
+            payload: payload(2, "2"),
+          });
+          assert.equal(grindB.statusCode, 200, grindB.body);
+          assert.deepEqual(
+            grindB
+              .json()
+              .items.map((line) => [
+                line.itemRef,
+                line.sourceGrindKeyHash,
+                line.grindDisplayName,
+              ]),
+            [[switchedItem, hash("b"), "Крупный"]],
+          );
           await assert.rejects(
             admin.query(
               "UPDATE pricing.pricing_quote_lines SET source_grind_key_hash=NULL,grind_display_name=NULL WHERE quote_ref=$1 AND line_number=2",

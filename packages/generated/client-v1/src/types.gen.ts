@@ -114,6 +114,17 @@ export type CatalogProductSummary = {
   grindOptions?: Array<GrindOption>;
 };
 
+/**
+ * Вариант товара и все варианты помола из той же активной ревизии снимка.
+ */
+export type CatalogProductVariant = {
+  productRef: IdentifiersV1SchemaProductRef;
+  variantRef: IdentifiersV1SchemaVariantRef;
+  snapshotRevision: IdentifiersV1SchemaVersion;
+  availability: 'Available' | 'Unavailable' | 'Stopped';
+  grindOptions: Array<GrindOption>;
+};
+
 export type GrindOption = {
   sourceGrindKeyHash: HashSha256;
   displayName: string;
@@ -800,6 +811,60 @@ export type SearchCatalogProductsResponses = {
 };
 
 export type SearchCatalogProductsResponse = SearchCatalogProductsResponses[keyof SearchCatalogProductsResponses];
+
+export type GetCatalogProductVariantData = {
+  body?: never;
+  headers?: {
+    'X-Correlation-ID'?: Uuid2;
+    traceparent?: MoneyVersionTimeV1SchemaTraceparent;
+  };
+  path: {
+    /**
+     * Ссылка на товар из активного снимка.
+     */
+    productRef: IdentifiersV1SchemaProductRef;
+    /**
+     * Ссылка на вариант того же товара из того же активного снимка.
+     */
+    variantRef: IdentifiersV1SchemaVariantRef;
+  };
+  query?: never;
+  url: '/api/client-v1/catalog/products/{productRef}/variants/{variantRef}';
+};
+
+export type GetCatalogProductVariantErrors = {
+  /**
+   * Неверная ссылка на товар или вариант.
+   */
+  400: ErrorValidationFailed;
+  /**
+   * No valid authenticated actor context was supplied.
+   */
+  401: ErrorAuthenticationRequired;
+  /**
+   * The trusted actor assertion is invalid or expired.
+   */
+  403: ErrorActorContextInvalid;
+  /**
+   * Пары товар/вариант нет в активном снимке.
+   */
+  404: ErrorCatalogProductNotFound;
+  /**
+   * Активный снимок неполон или владелец недоступен.
+   */
+  503: ErrorCatalogSnapshotIncomplete | ErrorCatalogUnavailable;
+};
+
+export type GetCatalogProductVariantError = GetCatalogProductVariantErrors[keyof GetCatalogProductVariantErrors];
+
+export type GetCatalogProductVariantResponses = {
+  /**
+   * Вариант товара и его варианты помола из одной активной ревизии снимка.
+   */
+  200: CatalogProductVariant;
+};
+
+export type GetCatalogProductVariantResponse = GetCatalogProductVariantResponses[keyof GetCatalogProductVariantResponses];
 
 export type PreviewCatalogPricesData = {
   body: PricingPreviewRequest;
