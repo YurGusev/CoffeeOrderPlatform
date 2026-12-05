@@ -8,6 +8,7 @@ import { ApiError } from "../../api/client.js";
 import { formatMoney } from "../../api/format.js";
 import { ProblemAlert } from "../../api/problem.js";
 import {
+  attemptedVersion,
   useDeleteOrderItem,
   useOrderConflictRefresh,
   useQuoteAndPutItem,
@@ -119,8 +120,8 @@ export function OrderItemsEditor({
     if (settledConflictRef.current === conflictError) return;
     settledConflictRef.current = conflictError;
     setDeleteTarget(undefined);
-    void settleConflict(card.version);
-  }, [card.version, conflictError, settleConflict]);
+    void settleConflict(attemptedVersion(conflictError));
+  }, [conflictError, settleConflict]);
 
   const updateItem = (item: OrderItem): void => {
     if (commandBlocked) return;

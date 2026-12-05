@@ -18,6 +18,7 @@ import { ProblemAlert, problemFieldError } from "../api/problem.js";
 import {
   useConfirmOrder,
   useOrderCard,
+  attemptedVersion,
   useOrderConflictRefresh,
   useRequestReconciliation,
 } from "../api/remote.js";
@@ -114,8 +115,8 @@ function OrderCardContent({
     settledConflictRef.current = conflictError;
     setConfirmOpen(false);
     setReconcileOpen(false);
-    void settleConflict(order.data?.version);
-  }, [conflictError, order.data?.version, settleConflict]);
+    void settleConflict(attemptedVersion(conflictError));
+  }, [conflictError, settleConflict]);
 
   useEffect(() => {
     if (reconcile.isError && reconcileReasonError)

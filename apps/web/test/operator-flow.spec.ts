@@ -193,6 +193,7 @@ type MockTelemetry = Readonly<{
     }>
   >;
   putReplayOnly: boolean[];
+  orderReadVersions: string[];
   logoutRequests: string[];
   quoteRequests: string[];
   putRequests: string[];
@@ -236,6 +237,8 @@ async function installCommonMocks(
     }>;
     conflictPut?: boolean;
     conflictPutAt?: number;
+    initialOrderVersion?: string;
+    staleConflictRead?: boolean;
     confirmConflict?: boolean;
     customerNextCursor?: boolean;
     customersUnavailable?: boolean;
@@ -305,7 +308,7 @@ async function installCommonMocks(
       )
     : options.initialItem
       ? orderCard(
-          options.conflictPut ? "1" : "2",
+          options.initialOrderVersion ?? (options.conflictPut ? "1" : "2"),
           "Draft",
           true,
           "NotRequested",
@@ -335,6 +338,7 @@ async function installCommonMocks(
   const putRequests: string[] = [];
   const putIntentKeys: string[] = [];
   const putReplayOnly: boolean[] = [];
+  const orderReadVersions: string[] = [];
   let quotedCanonicalQuantity = "2";
   const reconciliationExpectedVersions: string[] = [];
   const reconciliationKeys: string[] = [];
@@ -352,6 +356,7 @@ async function installCommonMocks(
     putRequests,
     putIntentKeys,
     putReplayOnly,
+    orderReadVersions,
     reconciliationReasons: [],
     reconciliationExpectedVersions,
     reconciliationKeys,
@@ -746,6 +751,7 @@ async function installCommonMocks(
           503,
         );
       }
+      orderReadVersions.push(current.version);
       return fulfillJson(route, current);
     }
     if (
@@ -1050,10 +1056,18 @@ async function installCommonMocks(
           409,
         );
       const putAttempt = putRequests.length;
+      const staleConflictThisPut =
+        options.staleConflictRead === true && putAttempt === 1;
+      if (staleConflictThisPut) {
+        current = orderCard("5", "Draft", true);
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        current = orderCard("4", "Draft", true);
+      }
       const conflictThisPut =
-        options.conflictPutAt !== undefined
+        staleConflictThisPut ||
+        (options.conflictPutAt !== undefined
           ? putAttempt === options.conflictPutAt
-          : options.conflictPut && putRequest.expectedVersion === "1";
+          : options.conflictPut && putRequest.expectedVersion === "1");
       if (conflictThisPut) {
         if (options.orderRefetchUnavailableAfterConflict)
           orderRefetchFailuresRemaining = 2;
@@ -4785,6 +4799,41 @@ async function confirmAndEditorConflictShareWriteGuard(
   await editorPage.close();
 }
 
+async function staleConflictReadKeepsWritesBlocked(
+  context: BrowserContext,
+): Promise<void> {
+  const page = await context.newPage();
+  const telemetry = await installCommonMocks(page, {
+    initialItem: true,
+    initialOrderVersion: "4",
+    staleConflictRead: true,
+  });
+  await page.goto(`${origin}/app/orders/${orderRef}`);
+  const putRequest = page.waitForRequest(
+    (request) =>
+      request.method() === "PUT" &&
+      new URL(request.url()).pathname ===
+        `/api/client-v1/orders/${orderRef}/items/itm_01ARZ3NDEKTSV4RRFFQ69G5FAV`,
+  );
+  await page.getByRole("button", { name: "Обновить" }).click();
+  await putRequest;
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event("offline"));
+    window.dispatchEvent(new Event("online"));
+  });
+  await page.getByText(/версия представления 5/u).waitFor();
+  await page.getByText("Не удалось перечитать карточку").waitFor();
+  await expect(page.getByRole("button", { name: "Обновить" })).toBeDisabled();
+  await expect(
+    page.getByRole("button", { name: "Удалить", exact: true }),
+  ).toBeDisabled();
+  assert.equal(telemetry.putRequests.length, 1);
+  assert.deepEqual(telemetry.orderReadVersions.slice(-3), ["4", "5", "4"]);
+  await page.waitForTimeout(300);
+  assert.equal(telemetry.putRequests.length, 1);
+  await page.close();
+}
+
 async function stagedBatchConflictReadsDraftOnce(
   context: BrowserContext,
 ): Promise<void> {
@@ -6083,6 +6132,7 @@ async function main(): Promise<void> {
       await staleQuoteAndConcurrentChange(context);
       await confirmConflictClosesDialog(context);
       await confirmAndEditorConflictShareWriteGuard(context);
+      await staleConflictReadKeepsWritesBlocked(context);
       await stagedBatchConflictReadsDraftOnce(context);
       await expiredQuoteCanBeRefreshedAtSameQuantity(context);
       await quoteUsesCanonicalQuantity(context);

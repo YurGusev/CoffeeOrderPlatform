@@ -148,6 +148,7 @@ function orderCardQueryOptions(
   queryClient: QueryClient,
   actorRef: string,
   orderRef: string,
+  onResponse?: (version: string) => void,
 ) {
   const orderKey = queryKeys.orderDetail(orderRef);
   return {
@@ -161,6 +162,7 @@ function orderCardQueryOptions(
           orderFetchCorrelation(queryClient, orderKey, signal),
         );
         assertApplicationSession(session);
+        onResponse?.(next.version);
         const accepted = acceptOrderCard(
           queryClient.getQueryData<OrderCardResponse>(orderKey),
           next,
@@ -208,18 +210,26 @@ export function useOrderConflictRefresh(actorRef: string, orderRef: string) {
       const versionBefore =
         conflictVersion ??
         queryClient.getQueryData<OrderCardResponse>(orderKey)?.version;
+      let responseVersion: string | undefined;
       try {
         await queryClient.cancelQueries({ exact: true, queryKey: orderKey });
         const accepted = await queryClient.fetchQuery({
-          ...orderCardQueryOptions(queryClient, actorRef, orderRef),
+          ...orderCardQueryOptions(
+            queryClient,
+            actorRef,
+            orderRef,
+            (version) => {
+              responseVersion = version;
+            },
+          ),
           retry: false,
         });
-        setState(
+        const fresh =
+          responseVersion !== undefined &&
           versionBefore !== undefined &&
-            compareDecimalVersion(accepted.version, versionBefore) <= 0
-            ? "failed"
-            : "refreshed",
-        );
+          compareDecimalVersion(responseVersion, versionBefore) > 0 &&
+          accepted.version === responseVersion;
+        setState(fresh ? "refreshed" : "failed");
       } catch {
         setState("failed");
       } finally {
@@ -303,6 +313,19 @@ export type QuoteAndPutInput = Readonly<{
   sourceGrindKeyHash?: string;
 }>;
 
+const attemptedVersions = new WeakMap<object, string>();
+
+export function attemptedVersion(error: unknown): string | undefined {
+  return error !== null && typeof error === "object"
+    ? attemptedVersions.get(error)
+    : undefined;
+}
+
+function rememberAttemptedVersion(error: unknown, version: string): void {
+  if (error !== null && typeof error === "object")
+    attemptedVersions.set(error, version);
+}
+
 export function useQuoteAndPutItem(actorRef: string, orderRef: string) {
   const queryClient = useQueryClient();
   const orderKey = queryKeys.orderDetail(orderRef);
@@ -318,34 +341,46 @@ export function useQuoteAndPutItem(actorRef: string, orderRef: string) {
           "Текущее состояние заказа не разрешает изменение состава",
         );
       }
-      const quote = await api.createQuote(actorRef, {
-        customerRef: current.customer.customerRef,
-        lines: [
+      try {
+        const quote = await api.createQuote(actorRef, {
+          customerRef: current.customer.customerRef,
+          lines: [
+            {
+              productRef: input.product.productRef,
+              quantity: input.quantity,
+              variantRef: input.product.variantRef,
+              ...(input.sourceGrindKeyHash
+                ? { sourceGrindKeyHash: input.sourceGrindKeyHash }
+                : {}),
+            },
+          ],
+        });
+        const line = quote.lines[0];
+        if (!line)
+          throw new ProtocolError(
+            "Сервис Pricing вернул цену без строки товара",
+          );
+        return await api.putOrderItem(
+          actorRef,
+          current.orderRef,
+          input.itemRef,
           {
+            expectedVersion: current.version,
             productRef: input.product.productRef,
-            quantity: input.quantity,
+            quantity: line.quantity,
+            quoteHash: quote.hash,
+            quoteLineNumber: line.lineNumber,
+            quoteRef: quote.quoteRef,
             variantRef: input.product.variantRef,
             ...(input.sourceGrindKeyHash
               ? { sourceGrindKeyHash: input.sourceGrindKeyHash }
               : {}),
           },
-        ],
-      });
-      const line = quote.lines[0];
-      if (!line)
-        throw new ProtocolError("Сервис Pricing вернул цену без строки товара");
-      return api.putOrderItem(actorRef, current.orderRef, input.itemRef, {
-        expectedVersion: current.version,
-        productRef: input.product.productRef,
-        quantity: line.quantity,
-        quoteHash: quote.hash,
-        quoteLineNumber: line.lineNumber,
-        quoteRef: quote.quoteRef,
-        variantRef: input.product.variantRef,
-        ...(input.sourceGrindKeyHash
-          ? { sourceGrindKeyHash: input.sourceGrindKeyHash }
-          : {}),
-      });
+        );
+      } catch (error) {
+        rememberAttemptedVersion(error, current.version);
+        throw error;
+      }
     },
     onMutate: () => queryClient.cancelQueries({ queryKey: orderKey }),
     onSuccess: (next) => storeAcceptedOrderCard(queryClient, next),
@@ -360,15 +395,20 @@ export function useDeleteOrderItem(
   const queryClient = useQueryClient();
   const orderKey = queryKeys.orderDetail(orderRef);
   return useMutation({
-    mutationFn: (itemRef: string) => {
+    mutationFn: async (itemRef: string) => {
       const current = queryClient.getQueryData<OrderCardResponse>(orderKey);
       if (!current) throw new ProtocolError("Карточка заказа недоступна");
-      return api.deleteOrderItem(
-        actorRef,
-        current.orderRef,
-        itemRef,
-        current.version,
-      );
+      try {
+        return await api.deleteOrderItem(
+          actorRef,
+          current.orderRef,
+          itemRef,
+          current.version,
+        );
+      } catch (error) {
+        rememberAttemptedVersion(error, current.version);
+        throw error;
+      }
     },
     onMutate: () => queryClient.cancelQueries({ queryKey: orderKey }),
     onSuccess: (next) => {
@@ -386,10 +426,19 @@ export function useConfirmOrder(
   const queryClient = useQueryClient();
   const orderKey = queryKeys.orderDetail(orderRef);
   return useMutation({
-    mutationFn: () => {
+    mutationFn: async () => {
       const current = queryClient.getQueryData<OrderCardResponse>(orderKey);
       if (!current) throw new ProtocolError("Карточка заказа недоступна");
-      return api.confirmOrder(actorRef, current.orderRef, current.version);
+      try {
+        return await api.confirmOrder(
+          actorRef,
+          current.orderRef,
+          current.version,
+        );
+      } catch (error) {
+        rememberAttemptedVersion(error, current.version);
+        throw error;
+      }
     },
     onMutate: () => queryClient.cancelQueries({ queryKey: orderKey }),
     onSuccess: (next) => {
@@ -407,15 +456,20 @@ export function useRequestReconciliation(
   const queryClient = useQueryClient();
   const orderKey = queryKeys.orderDetail(orderRef);
   return useMutation({
-    mutationFn: (reason: string) => {
+    mutationFn: async (reason: string) => {
       const current = queryClient.getQueryData<OrderCardResponse>(orderKey);
       if (!current) throw new ProtocolError("Карточка заказа недоступна");
-      return api.requestReconciliation(
-        actorRef,
-        current.orderRef,
-        current.version,
-        reason,
-      );
+      try {
+        return await api.requestReconciliation(
+          actorRef,
+          current.orderRef,
+          current.version,
+          reason,
+        );
+      } catch (error) {
+        rememberAttemptedVersion(error, current.version);
+        throw error;
+      }
     },
     onMutate: () => queryClient.cancelQueries({ queryKey: orderKey }),
     onSuccess: () => {

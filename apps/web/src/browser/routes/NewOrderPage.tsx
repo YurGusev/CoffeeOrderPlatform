@@ -20,6 +20,7 @@ import { storeAcceptedOrderCard } from "../api/order-card.js";
 import { ProblemAlert } from "../api/problem.js";
 import { newUlidRef } from "../api/ulid.js";
 import {
+  attemptedVersion,
   useCatalogSearch,
   useCreateDraft,
   useCustomerSearch,
@@ -316,7 +317,7 @@ export function NewOrderPage(): ReactElement {
           if (!cancelled) setAppliedCount(index + 1);
         } catch (error) {
           if (cancelled) return;
-          if (isConflict(error)) void settleConflict();
+          if (isConflict(error)) void settleConflict(attemptedVersion(error));
           setApplyError(error);
           setPhase("idle");
           return;
