@@ -148,7 +148,7 @@ function orderCardQueryOptions(
   queryClient: QueryClient,
   actorRef: string,
   orderRef: string,
-  onResponse?: (version: string) => void,
+  onResponse?: (card: OrderCardResponse) => void,
 ) {
   const orderKey = queryKeys.orderDetail(orderRef);
   return {
@@ -162,7 +162,7 @@ function orderCardQueryOptions(
           orderFetchCorrelation(queryClient, orderKey, signal),
         );
         assertApplicationSession(session);
-        onResponse?.(next.version);
+        onResponse?.(next);
         const accepted = acceptOrderCard(
           queryClient.getQueryData<OrderCardResponse>(orderKey),
           next,
@@ -210,25 +210,21 @@ export function useOrderConflictRefresh(actorRef: string, orderRef: string) {
       const versionBefore =
         conflictVersion ??
         queryClient.getQueryData<OrderCardResponse>(orderKey)?.version;
-      let responseVersion: string | undefined;
+      let response: OrderCardResponse | undefined;
       try {
         await queryClient.cancelQueries({ exact: true, queryKey: orderKey });
         const accepted = await queryClient.fetchQuery({
-          ...orderCardQueryOptions(
-            queryClient,
-            actorRef,
-            orderRef,
-            (version) => {
-              responseVersion = version;
-            },
-          ),
+          ...orderCardQueryOptions(queryClient, actorRef, orderRef, (next) => {
+            response = next;
+          }),
           retry: false,
         });
         const fresh =
-          responseVersion !== undefined &&
+          response !== undefined &&
           versionBefore !== undefined &&
-          compareDecimalVersion(responseVersion, versionBefore) > 0 &&
-          accepted.version === responseVersion;
+          compareDecimalVersion(response.version, versionBefore) > 0 &&
+          accepted.version === response.version &&
+          accepted.projectionVersion === response.projectionVersion;
         setState(fresh ? "refreshed" : "failed");
       } catch {
         setState("failed");

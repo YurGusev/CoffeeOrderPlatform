@@ -80,11 +80,12 @@ export function orderCard(
   sourceGrindKeyHash?: string,
   aromaBlockerCode:
     "MAPPING_MISSING" | "AROMA_QUANTITY_NOT_SUPPORTED" = "MAPPING_MISSING",
+  projectionVersion = version,
 ) {
   return {
     orderRef,
     version,
-    projectionVersion: version,
+    projectionVersion,
     status,
     customer: { customerRef, displayName: "Иван Петров" },
     items: withItem
@@ -194,6 +195,7 @@ type MockTelemetry = Readonly<{
   >;
   putReplayOnly: boolean[];
   orderReadVersions: string[];
+  orderReadProjectionVersions: string[];
   logoutRequests: string[];
   quoteRequests: string[];
   putRequests: string[];
@@ -238,7 +240,9 @@ async function installCommonMocks(
     conflictPut?: boolean;
     conflictPutAt?: number;
     initialOrderVersion?: string;
+    initialOrderProjectionVersion?: string;
     staleConflictRead?: boolean;
+    staleProjectionConflict?: boolean;
     confirmConflict?: boolean;
     customerNextCursor?: boolean;
     customersUnavailable?: boolean;
@@ -313,6 +317,8 @@ async function installCommonMocks(
           true,
           "NotRequested",
           options.initialItemGrind ? grindHash : undefined,
+          undefined,
+          options.initialOrderProjectionVersion,
         )
       : orderCard();
   if (options.expiredDraftQuote && current.pricing) {
@@ -339,6 +345,7 @@ async function installCommonMocks(
   const putIntentKeys: string[] = [];
   const putReplayOnly: boolean[] = [];
   const orderReadVersions: string[] = [];
+  const orderReadProjectionVersions: string[] = [];
   let quotedCanonicalQuantity = "2";
   const reconciliationExpectedVersions: string[] = [];
   const reconciliationKeys: string[] = [];
@@ -357,6 +364,7 @@ async function installCommonMocks(
     putIntentKeys,
     putReplayOnly,
     orderReadVersions,
+    orderReadProjectionVersions,
     reconciliationReasons: [],
     reconciliationExpectedVersions,
     reconciliationKeys,
@@ -752,6 +760,7 @@ async function installCommonMocks(
         );
       }
       orderReadVersions.push(current.version);
+      orderReadProjectionVersions.push(current.projectionVersion);
       return fulfillJson(route, current);
     }
     if (
@@ -1058,24 +1067,58 @@ async function installCommonMocks(
       const putAttempt = putRequests.length;
       const staleConflictThisPut =
         options.staleConflictRead === true && putAttempt === 1;
+      const staleProjectionThisPut =
+        options.staleProjectionConflict === true && putAttempt === 1;
       if (staleConflictThisPut) {
         current = orderCard("5", "Draft", true);
         await new Promise((resolve) => setTimeout(resolve, 1500));
         current = orderCard("4", "Draft", true);
       }
+      if (staleProjectionThisPut) {
+        current = orderCard(
+          "5",
+          "Draft",
+          true,
+          "NotRequested",
+          undefined,
+          undefined,
+          "7",
+        );
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        current = orderCard(
+          "5",
+          "Draft",
+          true,
+          "NotRequested",
+          undefined,
+          undefined,
+          "6",
+        );
+      }
       const conflictThisPut =
         staleConflictThisPut ||
+        staleProjectionThisPut ||
         (options.conflictPutAt !== undefined
           ? putAttempt === options.conflictPutAt
           : options.conflictPut && putRequest.expectedVersion === "1");
       if (conflictThisPut) {
         if (options.orderRefetchUnavailableAfterConflict)
           orderRefetchFailuresRemaining = 2;
-        current = orderCard(
-          "4",
-          options.conflictRefetchConfirmed ? "Confirmed" : "Draft",
-          true,
-        );
+        current = staleProjectionThisPut
+          ? orderCard(
+              "5",
+              "Draft",
+              true,
+              "NotRequested",
+              undefined,
+              undefined,
+              "6",
+            )
+          : orderCard(
+              "4",
+              options.conflictRefetchConfirmed ? "Confirmed" : "Draft",
+              true,
+            );
         return fulfillJson(
           route,
           {
@@ -4834,6 +4877,47 @@ async function staleConflictReadKeepsWritesBlocked(
   await page.close();
 }
 
+async function staleProjectionAcceptanceKeepsWritesBlocked(
+  context: BrowserContext,
+): Promise<void> {
+  const page = await context.newPage();
+  const telemetry = await installCommonMocks(page, {
+    initialItem: true,
+    initialOrderVersion: "4",
+    initialOrderProjectionVersion: "4",
+    staleProjectionConflict: true,
+  });
+  await page.goto(`${origin}/app/orders/${orderRef}`);
+  const putRequest = page.waitForRequest(
+    (request) =>
+      request.method() === "PUT" &&
+      new URL(request.url()).pathname ===
+        `/api/client-v1/orders/${orderRef}/items/itm_01ARZ3NDEKTSV4RRFFQ69G5FAV`,
+  );
+  await page.getByRole("button", { name: "Обновить" }).click();
+  await putRequest;
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event("offline"));
+    window.dispatchEvent(new Event("online"));
+  });
+  await page.getByText(/версия представления 7/u).waitFor();
+  await page.getByText("Не удалось перечитать карточку").waitFor();
+  await expect(page.getByRole("button", { name: "Обновить" })).toBeDisabled();
+  await expect(
+    page.getByRole("button", { name: "Удалить", exact: true }),
+  ).toBeDisabled();
+  assert.equal(telemetry.putRequests.length, 1);
+  assert.deepEqual(telemetry.orderReadVersions.slice(-3), ["4", "5", "5"]);
+  assert.deepEqual(telemetry.orderReadProjectionVersions.slice(-3), [
+    "4",
+    "7",
+    "6",
+  ]);
+  await page.waitForTimeout(300);
+  assert.equal(telemetry.putRequests.length, 1);
+  await page.close();
+}
+
 async function stagedBatchConflictReadsDraftOnce(
   context: BrowserContext,
 ): Promise<void> {
@@ -6133,6 +6217,7 @@ async function main(): Promise<void> {
       await confirmConflictClosesDialog(context);
       await confirmAndEditorConflictShareWriteGuard(context);
       await staleConflictReadKeepsWritesBlocked(context);
+      await staleProjectionAcceptanceKeepsWritesBlocked(context);
       await stagedBatchConflictReadsDraftOnce(context);
       await expiredQuoteCanBeRefreshedAtSameQuantity(context);
       await quoteUsesCanonicalQuantity(context);
