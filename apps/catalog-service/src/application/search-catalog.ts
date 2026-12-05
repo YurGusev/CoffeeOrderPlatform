@@ -362,6 +362,8 @@ export async function searchCatalog(
       mappingAvailable: row.mappingAvailable,
       ...(row.imageUrl === null ? {} : { imageUrl: row.imageUrl }),
       ...(grindOptions === undefined ? {} : { grindOptions }),
+      // Единица счёта — вариант: строка без помолов тоже считается (0 опций),
+      // как «Вариантов» в эталоне; счётчик не зависит от цен.
       ...(input.includeCounts
         ? { grindOptionCount: grindOptions?.length ?? 0 }
         : {}),

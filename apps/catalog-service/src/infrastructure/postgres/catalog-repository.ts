@@ -87,6 +87,8 @@ ${SEARCH_SELECT_PAGE}
   FROM metadata LEFT JOIN candidates ON true
  ORDER BY candidates."displayNameSortKey" NULLS LAST, candidates."productRef" NULLS LAST, candidates."variantRef" NULLS LAST`;
 
+// counts считается по filtered (до курсора) в той же инструкции, поэтому любая
+// страница одного фильтра получает один агрегат из одного снимка.
 const SEARCH_WITH_COUNTS_SQL = `WITH ${SEARCH_METADATA}, counts AS (
   SELECT count(*) FILTER (WHERE filtered."availability" = 'Available')::integer AS "Available",
          count(*) FILTER (WHERE filtered."availability" = 'Unavailable')::integer AS "Unavailable",
