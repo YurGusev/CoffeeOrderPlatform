@@ -1514,7 +1514,7 @@ void test("NGINX reference admission retains 512 streams and a separate full pro
   const routes = readRoutes(spec);
   const previewPath = "/api/client-v1/pricing/catalog-preview";
   const listOrdersPath = "/api/client-v1/orders";
-  assert.equal(routes.length, 13);
+  assert.equal(routes.length, 14);
   assert.deepEqual(
     routes.find((route) => route.path === previewPath),
     { path: previewPath, method: "POST" },
@@ -1522,6 +1522,17 @@ void test("NGINX reference admission retains 512 streams and a separate full pro
   assert.deepEqual(
     routes.find((route) => route.path === listOrdersPath),
     { path: listOrdersPath, method: "GET" },
+  );
+  assert.deepEqual(
+    routes.find(
+      (route) =>
+        route.path ===
+        "/api/client-v1/catalog/products/{productRef}/variants/{variantRef}",
+    ),
+    {
+      path: "/api/client-v1/catalog/products/{productRef}/variants/{variantRef}",
+      method: "GET",
+    },
   );
   const missingPreview = structuredClone(spec);
   delete missingPreview.paths[previewPath];

@@ -9,6 +9,7 @@ import { createRuntime } from "../../packages/platform-runtime/dist/index.js";
 import {
   CatalogOwnerError,
   createCatalogCursorSigner,
+  readCatalogVariant,
   searchCatalog,
 } from "../../apps/catalog-service/dist/application/search-catalog.js";
 import { CatalogStore } from "../../apps/catalog-service/dist/infrastructure/postgres/catalog-store.js";
@@ -1174,6 +1175,39 @@ void test("CatalogStore calls its repository with exact search and pricing param
   assert.equal(adaptedPricing.status, 200);
   assert.equal(adaptedPricing.body.offerRef, searchRow.offerRef);
   assert.deepEqual(pricingCalls[1].values, [productRef, variantRef, 60_000]);
+  const adaptedVariant = await adapters.owner.variant({
+    productRef,
+    variantRef,
+    context: {
+      signal: new AbortController().signal,
+      correlationId: "catalog-adapter-variant",
+    },
+  });
+  assert.equal(adaptedVariant.status, 200);
+  assert.deepEqual(adaptedVariant.body, {
+    productRef,
+    variantRef,
+    snapshotRevision: "42",
+    availability: "Available",
+    grindOptions: [],
+  });
+  assert.deepEqual(pricingCalls[2].values, [productRef, variantRef, null]);
+  assert.match(pricingCalls[2].sql, /catalog\.active_variants/u);
+  assert.doesNotMatch(
+    pricingCalls[2].sql,
+    /catalog\.(?:catalog_state|offer_mappings|snapshot_[a-z_]+)/u,
+  );
+  pricingRows = [{ ...searchRow, snapshotFresh: false }];
+  const staleVariant = await adapters.owner.variant({
+    productRef,
+    variantRef,
+    context: {
+      signal: new AbortController().signal,
+      correlationId: "catalog-adapter-variant-stale",
+    },
+  });
+  assert.equal(staleVariant.status, 200);
+  assert.equal(staleVariant.body.snapshotRevision, "42");
   pricingRows = [];
   assert.equal(await store.pricingInput(productRef, variantRef), undefined);
 });
@@ -1735,3 +1769,387 @@ void test("Catalog pricing rejects malformed successful owner DTOs", async (t) =
     false,
   );
 });
+
+void test("Catalog variant point read keeps known pairs readable and refuses incomplete or malformed facts", () => {
+  assert.deepEqual(readCatalogVariant(row()), {
+    productRef,
+    variantRef,
+    snapshotRevision: "17",
+    availability: "Available",
+    grindOptions: [],
+  });
+  assert.deepEqual(
+    readCatalogVariant(
+      row({
+        availability: "Unavailable",
+        grindOptions: [
+          { sourceGrindKeyHash: "a".repeat(64), displayName: "Средний помол" },
+          { sourceGrindKeyHash: "b".repeat(64), displayName: "Крупный помол" },
+        ],
+      }),
+    ),
+    {
+      productRef,
+      variantRef,
+      snapshotRevision: "17",
+      availability: "Unavailable",
+      grindOptions: [
+        { sourceGrindKeyHash: "a".repeat(64), displayName: "Средний помол" },
+        { sourceGrindKeyHash: "b".repeat(64), displayName: "Крупный помол" },
+      ],
+    },
+  );
+  assert.equal(
+    readCatalogVariant(row({ snapshotFresh: false })).snapshotRevision,
+    "17",
+  );
+  for (const malformed of [
+    row({
+      grindOptions: [{ sourceGrindKeyHash: "A".repeat(64), displayName: "x" }],
+    }),
+    row({
+      grindOptions: [
+        { sourceGrindKeyHash: "a".repeat(64), displayName: "x" },
+        { sourceGrindKeyHash: "a".repeat(64), displayName: "y" },
+      ],
+    }),
+    row({ grindOptions: [{ displayName: "x" }] }),
+  ])
+    assert.throws(
+      () => readCatalogVariant(malformed),
+      (error) =>
+        error instanceof CatalogOwnerError &&
+        error.code === "CATALOG_UNAVAILABLE",
+    );
+  assert.throws(
+    () => readCatalogVariant(row({ snapshotRevision: null })),
+    (error) =>
+      error instanceof CatalogOwnerError &&
+      error.code === "CATALOG_SNAPSHOT_INCOMPLETE",
+  );
+  assert.throws(
+    () => readCatalogVariant(undefined),
+    (error) =>
+      error instanceof CatalogOwnerError &&
+      error.code === "CATALOG_SNAPSHOT_INCOMPLETE",
+  );
+  for (const unknownPair of [
+    row({ productRef: null, variantRef: null }),
+    row({ productRef: "prd_invalid" }),
+    row({ availability: null }),
+  ])
+    assert.throws(
+      () => readCatalogVariant(unknownPair),
+      (error) =>
+        error instanceof CatalogOwnerError &&
+        error.code === "CATALOG_PRODUCT_NOT_FOUND",
+    );
+});
+
+void test("Catalog variant route requires the accepted operation and maps typed refusals", async (t) => {
+  const { registerCatalogRoutes } =
+    await import("../../apps/catalog-service/dist/http/index.js");
+  const calls = [];
+  const missingPairRef = "prd_01ARZ3NDEKTSV4RRFFQ69G5FAZ";
+  const incompleteRef = "prd_01ARZ3NDEKTSV4RRFFQ69G5FAY";
+  const unavailableRef = "prd_01ARZ3NDEKTSV4RRFFQ69G5FAW";
+  const owner = {
+    search: async () => {
+      throw new Error("search must not handle a variant read");
+    },
+    pricingInput: async () => {
+      throw new Error("pricingInput must not handle a variant read");
+    },
+    variant: async (input) => {
+      calls.push({
+        productRef: input.productRef,
+        variantRef: input.variantRef,
+      });
+      if (input.productRef === missingPairRef)
+        throw new CatalogOwnerError("CATALOG_PRODUCT_NOT_FOUND");
+      if (input.productRef === incompleteRef)
+        throw new CatalogOwnerError("CATALOG_SNAPSHOT_INCOMPLETE");
+      return {
+        status: 200,
+        body: {
+          productRef: input.productRef,
+          variantRef: input.variantRef,
+          snapshotRevision: "17",
+          availability:
+            input.productRef === unavailableRef ? "Unavailable" : "Available",
+          grindOptions: [
+            {
+              sourceGrindKeyHash: "a".repeat(64),
+              displayName: "Средний помол",
+            },
+          ],
+        },
+      };
+    },
+  };
+  const app = await runtime(t, (value) =>
+    registerCatalogRoutes(value, adapters(owner)),
+  );
+  const call = (
+    product = productRef,
+    variant = variantRef,
+    headers = { "x-actor-context": "signed-test" },
+  ) =>
+    app.inject({
+      method: "GET",
+      url: `/api/client-v1/catalog/products/${product}/variants/${variant}`,
+      headers,
+    });
+
+  assert.equal((await call(productRef, variantRef, {})).statusCode, 401);
+
+  const available = await call();
+  assert.equal(available.statusCode, 200, available.body);
+  assert.deepEqual(available.json(), {
+    productRef,
+    variantRef,
+    snapshotRevision: "17",
+    availability: "Available",
+    grindOptions: [
+      { sourceGrindKeyHash: "a".repeat(64), displayName: "Средний помол" },
+    ],
+  });
+  assert.deepEqual(calls.at(-1), { productRef, variantRef });
+
+  const unavailable = await call(unavailableRef);
+  assert.equal(unavailable.statusCode, 200, unavailable.body);
+  assert.equal(unavailable.json().availability, "Unavailable");
+
+  const invalidRef = await call("prd_invalid");
+  assert.equal(invalidRef.statusCode, 400);
+  assert.equal(invalidRef.json().code, "VALIDATION_FAILED");
+
+  const missingPair = await call(missingPairRef);
+  assert.equal(missingPair.statusCode, 404);
+  assert.equal(missingPair.json().code, "CATALOG_PRODUCT_NOT_FOUND");
+
+  const incomplete = await call(incompleteRef);
+  assert.equal(incomplete.statusCode, 503);
+  assert.equal(incomplete.json().code, "CATALOG_SNAPSHOT_INCOMPLETE");
+});
+
+void test(
+  "LIVE: Catalog variant point read serves one active snapshot revision over HTTP",
+  {
+    timeout: 180_000,
+    skip:
+      process.env.COFFEE_DB_LIVE_PROOF !== "1"
+        ? "disposable PostgreSQL required"
+        : false,
+  },
+  async (t) => {
+    const { withCatalogPostgres } =
+      await import("../../scripts/catalog-live-harness.mjs");
+    const { createCatalogAdapters, registerCatalogRoutes } =
+      await import("../../apps/catalog-service/dist/http/index.js");
+    const hashA = "a".repeat(64);
+    const hashB = "b".repeat(64);
+    const snapshotRef = "snp_01ARZ3NDEKTSV4RRFFQ69G5FAV";
+    const supplierRef = "sup_01ARZ3NDEKTSV4RRFFQ69G5FAV";
+    const otherProductRef = "prd_01ARZ3NDEKTSV4RRFFQ69G5FAW";
+    const otherVariantRef = "var_01ARZ3NDEKTSV4RRFFQ69G5FAW";
+    const unavailableVariantRef = "var_01ARZ3NDEKTSV4RRFFQ69G5FAX";
+    await withCatalogPostgres(
+      async ({ adminClient: admin, port, databaseName }) => {
+        await admin.query(
+          "INSERT INTO catalog.supplier_snapshots (snapshot_ref, supplier_ref, provider_snapshot_ref, state) VALUES ($1, $2, 'provider-snapshot-1', 'Created')",
+          [snapshotRef, supplierRef],
+        );
+        await admin.query(
+          `UPDATE catalog.catalog_state
+              SET active_snapshot_ref = $1,
+                  active_snapshot_revision = 7,
+                  active_content_hash = $2,
+                  updated_at = clock_timestamp()`,
+          [snapshotRef, "c".repeat(64)],
+        );
+        await admin.query(
+          `INSERT INTO catalog.products (snapshot_ref, product_ref, display_name, display_name_sort_key, category_code)
+           VALUES ($1, $2, 'Coffee Arabica', 'coffee arabica', 'kofe'),
+                  ($1, $3, 'Coffee Robusta', 'coffee robusta', 'kofe')`,
+          [snapshotRef, productRef, otherProductRef],
+        );
+        await admin.query(
+          `INSERT INTO catalog.variants (snapshot_ref, variant_ref, product_ref, unit, image_url, grind_options)
+           VALUES ($1, $2, $3, 'gram', NULL, $4::jsonb),
+                  ($1, $5, $3, 'gram', NULL, '[]'::jsonb),
+                  ($1, $6, $7, 'gram', NULL, '[]'::jsonb)`,
+          [
+            snapshotRef,
+            variantRef,
+            productRef,
+            JSON.stringify([
+              { sourceGrindKeyHash: hashA, displayName: "Средний помол" },
+              { sourceGrindKeyHash: hashB, displayName: "Крупный помол" },
+            ]),
+            unavailableVariantRef,
+            otherVariantRef,
+            otherProductRef,
+          ],
+        );
+        await admin.query(
+          `INSERT INTO catalog.availability (snapshot_ref, variant_ref, state, checked_at)
+           VALUES ($1, $2, 'Available', clock_timestamp()),
+                  ($1, $3, 'Unavailable', clock_timestamp()),
+                  ($1, $4, 'Available', clock_timestamp())`,
+          [snapshotRef, variantRef, unavailableVariantRef, otherVariantRef],
+        );
+
+        await admin.query(
+          "CREATE ROLE catalog_variant_proof LOGIN PASSWORD 'variant-proof' IN ROLE coffee_catalog_api_ro",
+        );
+        const database = createDatabase({
+          owner: "catalog-variant-proof",
+          database: databaseName,
+          allowedDatabase: databaseName,
+          host: "127.0.0.1",
+          port,
+          user: "catalog_variant_proof",
+          password: "variant-proof",
+          ssl: false,
+          pool: {
+            max: 4,
+            checkoutTimeoutMs: 2_000,
+            lockTimeoutMs: 1_000,
+            interactiveStatementTimeoutMs: 5_000,
+            backgroundStatementTimeoutMs: 10_000,
+            terminalTimeoutMs: 3_000,
+            transactionTimeoutMs: 20_000,
+            idleTimeoutMs: 30_000,
+            maxLifetimeMs: 1_800_000,
+          },
+          shutdownGraceMs: 40_000,
+        });
+        const keys = generateKeyPairSync("ed25519");
+        const signer = createCatalogCursorSigner(
+          keys.privateKey,
+          keys.publicKey,
+        );
+        const security = {
+          verifyTransport: (_request, expected) => expected === "api-public",
+          verifyPublicDelegation: (_token, operationId) => claims(operationId),
+          verifyInternalDelegation: () => {
+            throw new Error("SERVICE_DELEGATION_INVALID");
+          },
+        };
+        try {
+          await database.resource.start(AbortSignal.timeout(5_000));
+          const adapters = createCatalogAdapters(database, security, signer);
+          const app = await runtime(t, (value) =>
+            registerCatalogRoutes(value, adapters),
+          );
+          const url = (ref0, ref1) =>
+            `/api/client-v1/catalog/products/${ref0}/variants/${ref1}`;
+          const available = await app.inject({
+            method: "GET",
+            url: url(productRef, variantRef),
+            headers: { "x-actor-context": "signed-test" },
+          });
+          assert.equal(available.statusCode, 200, available.body);
+          assert.deepEqual(available.json(), {
+            productRef,
+            variantRef,
+            snapshotRevision: "7",
+            availability: "Available",
+            grindOptions: [
+              { sourceGrindKeyHash: hashA, displayName: "Средний помол" },
+              { sourceGrindKeyHash: hashB, displayName: "Крупный помол" },
+            ],
+          });
+
+          const unavailable = await app.inject({
+            method: "GET",
+            url: url(productRef, unavailableVariantRef),
+            headers: { "x-actor-context": "signed-test" },
+          });
+          assert.equal(unavailable.statusCode, 200, unavailable.body);
+          assert.deepEqual(unavailable.json(), {
+            productRef,
+            variantRef: unavailableVariantRef,
+            snapshotRevision: "7",
+            availability: "Unavailable",
+            grindOptions: [],
+          });
+
+          const foreignPair = await app.inject({
+            method: "GET",
+            url: url(productRef, otherVariantRef),
+            headers: { "x-actor-context": "signed-test" },
+          });
+          assert.equal(foreignPair.statusCode, 404);
+          assert.equal(foreignPair.json().code, "CATALOG_PRODUCT_NOT_FOUND");
+
+          const noActor = await app.inject({
+            method: "GET",
+            url: url(productRef, variantRef),
+          });
+          assert.equal(noActor.statusCode, 401);
+          const invalidRef = await app.inject({
+            method: "GET",
+            url: url("prd_invalid", variantRef),
+            headers: { "x-actor-context": "signed-test" },
+          });
+          assert.equal(invalidRef.statusCode, 400);
+          assert.equal(invalidRef.json().code, "VALIDATION_FAILED");
+
+          const underScoped = await runtime(t, (value) =>
+            registerCatalogRoutes(
+              value,
+              createCatalogAdapters(
+                database,
+                {
+                  ...security,
+                  verifyPublicDelegation: (_token, operationId) => ({
+                    ...claims(operationId),
+                    permissions: [],
+                  }),
+                },
+                signer,
+              ),
+            ),
+          );
+          const forbidden = await underScoped.inject({
+            method: "GET",
+            url: url(productRef, variantRef),
+            headers: { "x-actor-context": "signed-test" },
+          });
+          assert.equal(forbidden.statusCode, 403);
+          assert.equal(forbidden.json().code, "ACTOR_CONTEXT_INVALID");
+
+          const wrongOperation = await runtime(t, (value) =>
+            registerCatalogRoutes(
+              value,
+              createCatalogAdapters(
+                database,
+                {
+                  ...security,
+                  verifyPublicDelegation: () => claims("searchCatalogProducts"),
+                },
+                signer,
+              ),
+            ),
+          );
+          assert.equal(
+            (
+              await wrongOperation.inject({
+                method: "GET",
+                url: url(productRef, variantRef),
+                headers: { "x-actor-context": "signed-test" },
+              })
+            ).statusCode,
+            403,
+          );
+        } finally {
+          await database.resource
+            .stop(AbortSignal.timeout(5_000))
+            .catch(() => undefined);
+        }
+      },
+    );
+  },
+);
