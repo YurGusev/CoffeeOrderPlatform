@@ -6188,6 +6188,21 @@ async function main(): Promise<void> {
       },
     ]);
     const group = process.env.WEB_TEST_GROUP ?? "all";
+    // Точечный выбор сценария нужен QA для адресуемых утверждений по
+    // acceptance criteria: один запуск — один сценарий и один exit code.
+    const selectedScenarios = process.env.WEB_TEST_SCENARIO?.split(",")
+      .map((name) => name.trim())
+      .filter((name) => name.length > 0);
+    let scenariosExecuted = 0;
+    const scenario = async (
+      name: string,
+      run: () => Promise<void>,
+    ): Promise<void> => {
+      if (selectedScenarios && !selectedScenarios.includes(name)) return;
+      await run();
+      scenariosExecuted += 1;
+      console.log(`scenario PASS ${name}`);
+    };
     if (["all", "realtime"].includes(group)) {
       const executed = await realtimeScenarios(context, fixture);
       console.log(`realtime: executed ${executed} scenarios`);
@@ -6195,64 +6210,153 @@ async function main(): Promise<void> {
     if (["all", "accessibility", "routes"].includes(group))
       await happyPath(context);
     if (["all", "routes"].includes(group)) {
-      await newOrderEmptyParity(context);
-      await newOrderComposer(context);
-    }
-    if (["all", "routes"].includes(group))
-      await newOrderCategoryFilters(context);
-    if (["all", "routes"].includes(group)) {
-      await emptyComposerBlocksDraft(context);
-      await directProductLinkWithoutReadShowsExplicitState(context);
-      await composerCustomerSearchAndPagination(context);
-      await composerKeepsTwoGrinds(context);
-    }
-    if (["all", "routes"].includes(group)) {
-      await orderRouteDialogsResetOnBrowserBack(context);
-      await ordersCatalogFiltersAndCardReturn(context);
-      await routeSemantics(context);
-      await missingOrderUsesRouteRecovery(context);
-      await fatalOrderRefetchHidesCachedCard(context);
-      await browserBackDoesNotRepeatDraft(context);
-      await staleQuoteAndConcurrentChange(context);
-      await confirmConflictClosesDialog(context);
-      await confirmAndEditorConflictShareWriteGuard(context);
-      await staleConflictReadKeepsWritesBlocked(context);
-      await staleProjectionAcceptanceKeepsWritesBlocked(context);
-      await stagedBatchConflictReadsDraftOnce(context);
-      await expiredQuoteCanBeRefreshedAtSameQuantity(context);
-      await quoteUsesCanonicalQuantity(context);
-      await orderCardConfirmationRequiresSavedQuantities(context);
-      await deleteItemReturnsFocusToItemsHeading(context);
-      await actorChangeClearsCustomerFormAfterPeriodicSessionCheck(context);
-      await unavailableSessionHidesPrivateRoutes(context);
-      await forbiddenResourceKeepsSessionAndShowsRightsError(context);
-      await cachedCustomersAreHiddenAfterForbiddenRefetch(context);
-      await cachedCatalogRefetchKeepsAccessAndAvailabilitySeparate(context);
-      await unavailableDependenciesPreserveOperatorContext(context);
-      await grindSelectionFlows(context);
-      await aromaBlockedAndUnknownOutcomeUseOwnerActions(context);
+      await scenario("newOrderEmptyParity", () => newOrderEmptyParity(context));
+      await scenario("newOrderComposer", () => newOrderComposer(context));
+      await scenario("newOrderCategoryFilters", () =>
+        newOrderCategoryFilters(context),
+      );
+      await scenario("emptyComposerBlocksDraft", () =>
+        emptyComposerBlocksDraft(context),
+      );
+      await scenario("directProductLinkWithoutReadShowsExplicitState", () =>
+        directProductLinkWithoutReadShowsExplicitState(context),
+      );
+      await scenario("composerCustomerSearchAndPagination", () =>
+        composerCustomerSearchAndPagination(context),
+      );
+      await scenario("composerKeepsTwoGrinds", () =>
+        composerKeepsTwoGrinds(context),
+      );
+      await scenario("orderRouteDialogsResetOnBrowserBack", () =>
+        orderRouteDialogsResetOnBrowserBack(context),
+      );
+      await scenario("ordersCatalogFiltersAndCardReturn", () =>
+        ordersCatalogFiltersAndCardReturn(context),
+      );
+      await scenario("routeSemantics", () => routeSemantics(context));
+      await scenario("missingOrderUsesRouteRecovery", () =>
+        missingOrderUsesRouteRecovery(context),
+      );
+      await scenario("fatalOrderRefetchHidesCachedCard", () =>
+        fatalOrderRefetchHidesCachedCard(context),
+      );
+      await scenario("browserBackDoesNotRepeatDraft", () =>
+        browserBackDoesNotRepeatDraft(context),
+      );
+      await scenario("staleQuoteAndConcurrentChange", () =>
+        staleQuoteAndConcurrentChange(context),
+      );
+      await scenario("confirmConflictClosesDialog", () =>
+        confirmConflictClosesDialog(context),
+      );
+      await scenario("confirmAndEditorConflictShareWriteGuard", () =>
+        confirmAndEditorConflictShareWriteGuard(context),
+      );
+      await scenario("staleConflictReadKeepsWritesBlocked", () =>
+        staleConflictReadKeepsWritesBlocked(context),
+      );
+      await scenario("staleProjectionAcceptanceKeepsWritesBlocked", () =>
+        staleProjectionAcceptanceKeepsWritesBlocked(context),
+      );
+      await scenario("stagedBatchConflictReadsDraftOnce", () =>
+        stagedBatchConflictReadsDraftOnce(context),
+      );
+      await scenario("expiredQuoteCanBeRefreshedAtSameQuantity", () =>
+        expiredQuoteCanBeRefreshedAtSameQuantity(context),
+      );
+      await scenario("quoteUsesCanonicalQuantity", () =>
+        quoteUsesCanonicalQuantity(context),
+      );
+      await scenario("orderCardConfirmationRequiresSavedQuantities", () =>
+        orderCardConfirmationRequiresSavedQuantities(context),
+      );
+      await scenario("deleteItemReturnsFocusToItemsHeading", () =>
+        deleteItemReturnsFocusToItemsHeading(context),
+      );
+      await scenario(
+        "actorChangeClearsCustomerFormAfterPeriodicSessionCheck",
+        () => actorChangeClearsCustomerFormAfterPeriodicSessionCheck(context),
+      );
+      await scenario("unavailableSessionHidesPrivateRoutes", () =>
+        unavailableSessionHidesPrivateRoutes(context),
+      );
+      await scenario("forbiddenResourceKeepsSessionAndShowsRightsError", () =>
+        forbiddenResourceKeepsSessionAndShowsRightsError(context),
+      );
+      await scenario("cachedCustomersAreHiddenAfterForbiddenRefetch", () =>
+        cachedCustomersAreHiddenAfterForbiddenRefetch(context),
+      );
+      await scenario(
+        "cachedCatalogRefetchKeepsAccessAndAvailabilitySeparate",
+        () => cachedCatalogRefetchKeepsAccessAndAvailabilitySeparate(context),
+      );
+      await scenario("unavailableDependenciesPreserveOperatorContext", () =>
+        unavailableDependenciesPreserveOperatorContext(context),
+      );
+      await scenario("grindSelectionFlows", () => grindSelectionFlows(context));
+      await scenario("aromaBlockedAndUnknownOutcomeUseOwnerActions", () =>
+        aromaBlockedAndUnknownOutcomeUseOwnerActions(context),
+      );
+      await scenario("malformedResponse", () => malformedResponse(context));
     }
     if (["all", "idempotency"].includes(group)) {
-      await ambiguousRecovery(context);
-      await actorSwitchBlocksRecovery(context);
-      await replayFreshSessionBlocksActorConfusion(context);
-      await replayRejectsTerminalFromAnotherOperation(context);
-      await sameActorReauthPreservesExplicitRecovery(context);
-      await missingCsrfBlocksMutation(context);
-      await freshSessionBlocksActorConfusion(context);
-      await csrfChangeDuringIntentPreparationBlocksMutation(context);
-      await logoutDuringFingerprintDoesNotCreateIntent(context);
-      await mismatchedProblemStatusRetainsIntent(context);
-      await reconciliationAcceptanceCannotBeResubmitted(context);
-      await reconciliationUnlocksAfterNewOwnerProjection(context);
-      await reconciliationStaysBlockedDuringOwnerRefresh(context);
-      await replayDoesNotPublishHistoricalCard(context);
-      await replayVerificationUpdatesExactOrderQuery(context);
-      await lateMutationCannotRestoreAfterFatalOwnerRead(context);
-      await explicitLogoutClearsRecovery(context);
-      await expiredSessionHidesPrivateRoutes(context);
+      await scenario("ambiguousRecovery", () => ambiguousRecovery(context));
+      await scenario("actorSwitchBlocksRecovery", () =>
+        actorSwitchBlocksRecovery(context),
+      );
+      await scenario("replayFreshSessionBlocksActorConfusion", () =>
+        replayFreshSessionBlocksActorConfusion(context),
+      );
+      await scenario("replayRejectsTerminalFromAnotherOperation", () =>
+        replayRejectsTerminalFromAnotherOperation(context),
+      );
+      await scenario("sameActorReauthPreservesExplicitRecovery", () =>
+        sameActorReauthPreservesExplicitRecovery(context),
+      );
+      await scenario("missingCsrfBlocksMutation", () =>
+        missingCsrfBlocksMutation(context),
+      );
+      await scenario("freshSessionBlocksActorConfusion", () =>
+        freshSessionBlocksActorConfusion(context),
+      );
+      await scenario("csrfChangeDuringIntentPreparationBlocksMutation", () =>
+        csrfChangeDuringIntentPreparationBlocksMutation(context),
+      );
+      await scenario("logoutDuringFingerprintDoesNotCreateIntent", () =>
+        logoutDuringFingerprintDoesNotCreateIntent(context),
+      );
+      await scenario("mismatchedProblemStatusRetainsIntent", () =>
+        mismatchedProblemStatusRetainsIntent(context),
+      );
+      await scenario("reconciliationAcceptanceCannotBeResubmitted", () =>
+        reconciliationAcceptanceCannotBeResubmitted(context),
+      );
+      await scenario("reconciliationUnlocksAfterNewOwnerProjection", () =>
+        reconciliationUnlocksAfterNewOwnerProjection(context),
+      );
+      await scenario("reconciliationStaysBlockedDuringOwnerRefresh", () =>
+        reconciliationStaysBlockedDuringOwnerRefresh(context),
+      );
+      await scenario("replayDoesNotPublishHistoricalCard", () =>
+        replayDoesNotPublishHistoricalCard(context),
+      );
+      await scenario("replayVerificationUpdatesExactOrderQuery", () =>
+        replayVerificationUpdatesExactOrderQuery(context),
+      );
+      await scenario("lateMutationCannotRestoreAfterFatalOwnerRead", () =>
+        lateMutationCannotRestoreAfterFatalOwnerRead(context),
+      );
+      await scenario("explicitLogoutClearsRecovery", () =>
+        explicitLogoutClearsRecovery(context),
+      );
+      await scenario("expiredSessionHidesPrivateRoutes", () =>
+        expiredSessionHidesPrivateRoutes(context),
+      );
     }
-    if (["all", "routes"].includes(group)) await malformedResponse(context);
+    if (selectedScenarios && scenariosExecuted !== selectedScenarios.length)
+      throw new Error(
+        `WEB_TEST_SCENARIO=${selectedScenarios.join(",")}: выполнено ${scenariosExecuted} из ${selectedScenarios.length} сценариев группы ${group}`,
+      );
     if (["all", "accessibility"].includes(group))
       await serverValidationIsAssociated(context);
     assert.deepEqual(
