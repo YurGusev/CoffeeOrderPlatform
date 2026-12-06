@@ -30,6 +30,16 @@ export type CatalogSearchRow = Readonly<{
 }>;
 export type CatalogPricingInputRow = CatalogSearchRow &
   Readonly<{ snapshotFresh: boolean }>;
+export type CatalogVariantDetail = Readonly<{
+  productRef: string;
+  variantRef: string;
+  snapshotRevision: string;
+  availability: CatalogAvailability;
+  grindOptions: readonly Readonly<{
+    sourceGrindKeyHash: string;
+    displayName: string;
+  }>[];
+}>;
 export type CatalogPageStore = Readonly<{
   search: (
     input: Readonly<{
@@ -253,6 +263,24 @@ export function validatedGrindOptions(
       displayName: option["displayName"],
     };
   });
+}
+
+export function readCatalogVariant(
+  row: CatalogSearchRow | undefined,
+): CatalogVariantDetail {
+  if (row === undefined || row.snapshotRevision === null)
+    throw new CatalogOwnerError("CATALOG_SNAPSHOT_INCOMPLETE");
+  if (!/^[1-9][0-9]*$/u.test(row.snapshotRevision))
+    throw new CatalogOwnerError("CATALOG_UNAVAILABLE");
+  if (!validRow(row)) throw new CatalogOwnerError("CATALOG_PRODUCT_NOT_FOUND");
+  const grindOptions = validatedGrindOptions(row.grindOptions) ?? [];
+  return {
+    productRef: row.productRef,
+    variantRef: row.variantRef,
+    snapshotRevision: row.snapshotRevision,
+    availability: row.availability,
+    grindOptions,
+  };
 }
 
 export async function searchCatalog(

@@ -253,6 +253,69 @@ paths:
                 oneOf:
                   - $ref: "#/components/schemas/ErrorCatalogSnapshotIncomplete"
                   - $ref: "#/components/schemas/ErrorCatalogUnavailable"
+  /api/client-v1/catalog/products/{productRef}/variants/{variantRef}:
+    get:
+      tags: [catalog]
+      operationId: getCatalogProductVariant
+      summary: Прочитать вариант товара и все варианты помола из активного снимка
+      x-permission: catalog:read
+      x-owner: catalog-service
+      x-audience: api-public
+      x-caller: edge-gateway
+      x-exposure: public
+      x-deadline: 1s
+      x-side-effects: none
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: productRef
+          in: path
+          required: true
+          description: Ссылка на товар из активного снимка.
+          schema:
+            $ref: "#/components/schemas/ProductRef"
+        - name: variantRef
+          in: path
+          required: true
+          description: Ссылка на вариант того же товара из того же активного снимка.
+          schema:
+            $ref: "#/components/schemas/VariantRef"
+        - $ref: "#/components/parameters/CorrelationId"
+        - $ref: "#/components/parameters/Traceparent"
+      responses:
+        "200":
+          description: Вариант товара и его варианты помола из одной активной ревизии снимка.
+          headers:
+            X-Correlation-ID:
+              $ref: "#/components/headers/CorrelationResponse"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CatalogProductVariant"
+        "400":
+          description: Неверная ссылка на товар или вариант.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorValidationFailed"
+        "401":
+          $ref: "#/components/responses/AuthenticationRequired"
+        "403":
+          $ref: "#/components/responses/ActorContextInvalid"
+        "404":
+          description: Пары товар/вариант нет в активном снимке.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorCatalogProductNotFound"
+        "503":
+          description: Активный снимок неполон или владелец недоступен.
+          content:
+            application/problem+json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/ErrorCatalogSnapshotIncomplete"
+                  - $ref: "#/components/schemas/ErrorCatalogUnavailable"
   /api/client-v1/pricing/catalog-preview:
     post:
       tags: [pricing]
@@ -1467,6 +1530,27 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/CatalogSupplierPromotion"
+        grindOptions:
+          type: array
+          maxItems: 100
+          items:
+            $ref: "#/components/schemas/GrindOption"
+    CatalogProductVariant:
+      type: object
+      additionalProperties: false
+      description: Вариант товара и все варианты помола из той же активной ревизии снимка.
+      required:
+        [productRef, variantRef, snapshotRevision, availability, grindOptions]
+      properties:
+        productRef:
+          $ref: "#/components/schemas/ProductRef"
+        variantRef:
+          $ref: "#/components/schemas/VariantRef"
+        snapshotRevision:
+          $ref: "../schemas/common/identifiers.v1.schema.json#/$defs/Version"
+        availability:
+          type: string
+          enum: [Available, Unavailable, Stopped]
         grindOptions:
           type: array
           maxItems: 100

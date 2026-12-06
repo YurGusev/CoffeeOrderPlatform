@@ -60,6 +60,19 @@ contracts:
       compatibility: additive,
     }
   - {
+      id: getCatalogProductVariant,
+      kind: http,
+      owner: catalog,
+      operation: "GET /api/client-v1/catalog/products/{productRef}/variants/{variantRef}",
+      statuses: [200, 400, 401, 403, 404, 503],
+      audience: browser,
+      producers: [api-public],
+      consumers: [catalog-service, web],
+      pii: none,
+      secrets: forbidden,
+      compatibility: additive,
+    }
+  - {
       id: previewCatalogPrices,
       kind: http,
       owner: pricing,

@@ -10,6 +10,7 @@ import {
   isCatalogProblem,
   isCatalogOperationProblem,
   isCatalogProductRef,
+  isCatalogProductVariant,
   isCatalogSearchResponse,
   isCatalogVariantRef,
 } from "../../packages/contracts/catalog-v1/dist/index.js";
@@ -388,5 +389,118 @@ void test("Catalog response schemas include declared problem statuses and reject
       404,
     ),
     false,
+  );
+});
+
+void test("Catalog variant detail validator follows the accepted contract", () => {
+  const variant = {
+    productRef,
+    variantRef,
+    snapshotRevision: "12",
+    availability: "Available",
+    grindOptions: [
+      { sourceGrindKeyHash: "a".repeat(64), displayName: "Средний помол" },
+    ],
+  };
+  assert.equal(isCatalogProductVariant(variant), true);
+  assert.equal(
+    isCatalogProductVariant({
+      ...variant,
+      availability: "Unavailable",
+      grindOptions: [],
+    }),
+    true,
+  );
+  for (const invalid of [
+    undefined,
+    null,
+    { ...variant, productRef: "prd_invalid" },
+    { ...variant, variantRef: "var_invalid" },
+    { ...variant, snapshotRevision: "01" },
+    { ...variant, availability: "Unknown" },
+    { ...variant, grindOptions: undefined },
+    {
+      ...variant,
+      grindOptions: [
+        { sourceGrindKeyHash: "A".repeat(64), displayName: "Средний помол" },
+      ],
+    },
+    {
+      ...variant,
+      grindOptions: [{ sourceGrindKeyHash: "a".repeat(64), displayName: "" }],
+    },
+    { ...variant, unexpected: true },
+  ])
+    assert.equal(
+      isCatalogProductVariant(invalid),
+      false,
+      JSON.stringify(invalid),
+    );
+
+  const responseSchemas = catalogResponseSchema(
+    catalogContractSchemas.variant,
+    200,
+    [400, 401, 403, 404, 503],
+  );
+  assert.deepEqual(Object.keys(responseSchemas), [
+    "200",
+    "400",
+    "401",
+    "403",
+    "404",
+    "503",
+  ]);
+  assert.equal(responseSchemas["200"], catalogContractSchemas.variant);
+  assert.equal(
+    isCatalogOperationProblem(
+      {
+        ...problem,
+        status: 404,
+        title: "CATALOG_PRODUCT_NOT_FOUND",
+        code: "CATALOG_PRODUCT_NOT_FOUND",
+      },
+      "variant",
+      404,
+    ),
+    true,
+  );
+  assert.equal(
+    isCatalogOperationProblem(
+      {
+        ...problem,
+        status: 200,
+        title: "CATALOG_PRODUCT_NOT_FOUND",
+        code: "CATALOG_PRODUCT_NOT_FOUND",
+      },
+      "variant",
+      200,
+    ),
+    false,
+  );
+  assert.equal(
+    isCatalogOperationProblem(
+      {
+        ...problem,
+        status: 409,
+        title: "CATALOG_PRODUCT_UNAVAILABLE",
+        code: "CATALOG_PRODUCT_UNAVAILABLE",
+      },
+      "variant",
+      409,
+    ),
+    false,
+  );
+  assert.equal(
+    isCatalogOperationProblem(
+      {
+        ...problem,
+        status: 503,
+        title: "CATALOG_SNAPSHOT_INCOMPLETE",
+        code: "CATALOG_SNAPSHOT_INCOMPLETE",
+      },
+      "variant",
+      503,
+    ),
+    true,
   );
 });
