@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import {
@@ -390,6 +391,25 @@ void test("Catalog response schemas include declared problem statuses and reject
     ),
     false,
   );
+});
+
+void test("Catalog opt-in counts fixture stays inside the declared response contract", async () => {
+  const [fixture] = JSON.parse(
+    await readFile(
+      new URL(
+        "../../contracts/fixtures/positive/http/catalog-counts.json",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+  );
+  assert.equal(isCatalogSearchResponse(fixture.body), true);
+  assert.deepEqual(fixture.body.countsByAvailability, {
+    Available: 5,
+    Unavailable: 2,
+    Stopped: 1,
+  });
+  assert.equal(fixture.body.items[0].grindOptionCount, 2);
 });
 
 void test("Catalog variant detail validator follows the accepted contract", () => {

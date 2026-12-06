@@ -1427,6 +1427,14 @@ export function registerPublicRoutes(
           return sendCatalogForward(request, reply, catalogPage);
         if (!isCatalogSearchResponse(catalogPage.body))
           throw new Error("invalid catalog page");
+        if (decoded.includeCounts === true) {
+          const { countsByAvailability, items } = catalogPage.body;
+          if (
+            countsByAvailability === undefined ||
+            !items.every((item) => item.grindOptionCount !== undefined)
+          )
+            throw new Error("catalog counts are incomplete");
+        }
         requestContext.signal.throwIfAborted();
         // Catalog owns display facts. Only Pricing may supply the two monetary values.
         const items = catalogPage.body.items.map(
@@ -1439,6 +1447,11 @@ export function registerPublicRoutes(
           snapshotRevision: catalogPage.body.snapshotRevision,
           items,
           nextCursor: catalogPage.body.nextCursor,
+          ...(catalogPage.body.countsByAvailability === undefined
+            ? {}
+            : {
+                countsByAvailability: catalogPage.body.countsByAvailability,
+              }),
         };
         if (eligible.length > 0) {
           const previewRequest = {
@@ -2173,6 +2186,7 @@ export function createHttpCatalogClient(
         params.set("categoryCode", query.categoryCode);
       if (query.family !== undefined) params.set("family", query.family);
       if (query.mappedOnly) params.set("mappedOnly", "true");
+      if (query.includeCounts) params.set("includeCounts", "true");
       if (query.supplierDiscountBasisPoints !== undefined)
         params.set(
           "supplierDiscountBasisPoints",

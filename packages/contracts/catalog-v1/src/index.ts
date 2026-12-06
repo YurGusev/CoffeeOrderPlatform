@@ -151,6 +151,7 @@ const catalogProductSummarySchema = {
     mappingAvailable: { type: "boolean" },
     imageUrl: { type: "string", format: "uri", maxLength: 2048 },
     grindOptions: grindOptionsSchema,
+    grindOptionCount: { type: "integer", minimum: 0, maximum: 100 },
   },
 } as const;
 const searchResponseSchema = {
@@ -164,6 +165,16 @@ const searchResponseSchema = {
     policyVersionRef: {
       type: "string",
       pattern: "^pvr_[0-9A-HJKMNP-TV-Z]{26}$",
+    },
+    countsByAvailability: {
+      type: "object",
+      additionalProperties: false,
+      required: ["Available", "Unavailable", "Stopped"],
+      properties: {
+        Available: { type: "integer", minimum: 0 },
+        Unavailable: { type: "integer", minimum: 0 },
+        Stopped: { type: "integer", minimum: 0 },
+      },
     },
   },
 } as const;
@@ -216,6 +227,7 @@ const querySchema = {
       enum: ["Available", "Unavailable", "Stopped"],
     },
     mappedOnly: { type: "string", const: "true" },
+    includeCounts: { type: "string", const: "true" },
     supplierDiscountBasisPoints: { type: "integer", enum: [1000, 3500] },
     limit: { type: "integer", minimum: 1, maximum: 50, default: 20 },
     cursor: { type: "string", maxLength: 512, pattern: "^[A-Za-z0-9_-]*$" },
@@ -291,6 +303,7 @@ export type CatalogSearchQuery = Readonly<{
   categoryCode?: string;
   family?: "coffee" | "tea";
   mappedOnly?: true;
+  includeCounts?: true;
   availability?: "Available" | "Unavailable" | "Stopped";
   supplierDiscountBasisPoints?: 1000 | 3500;
   limit?: number;
@@ -318,6 +331,7 @@ export function decodeCatalogSearchQuery(
           "categoryCode",
           "family",
           "mappedOnly",
+          "includeCounts",
           "availability",
           "supplierDiscountBasisPoints",
           "limit",
@@ -337,6 +351,8 @@ export function decodeCatalogSearchQuery(
     return undefined;
   const mappedOnly = raw["mappedOnly"];
   if (mappedOnly !== undefined && mappedOnly !== "true") return undefined;
+  const includeCounts = raw["includeCounts"];
+  if (includeCounts !== undefined && includeCounts !== "true") return undefined;
   const discountValue = raw["supplierDiscountBasisPoints"];
   if (
     discountValue !== undefined &&
@@ -379,12 +395,14 @@ export function decodeCatalogSearchQuery(
     !validateQuery({
       ...decoded,
       ...(mappedOnly === undefined ? {} : { mappedOnly }),
+      ...(includeCounts === undefined ? {} : { includeCounts }),
     })
   )
     return undefined;
   return {
-    ...(decoded as Omit<CatalogSearchQuery, "mappedOnly">),
+    ...(decoded as Omit<CatalogSearchQuery, "mappedOnly" | "includeCounts">),
     ...(mappedOnly === undefined ? {} : { mappedOnly: true }),
+    ...(includeCounts === undefined ? {} : { includeCounts: true }),
   };
 }
 

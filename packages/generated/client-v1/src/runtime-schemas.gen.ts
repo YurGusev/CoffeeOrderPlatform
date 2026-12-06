@@ -499,6 +499,12 @@ export const clientV1Schemas = {
             }
           }
         }
+      },
+      "grindOptionCount": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 100,
+        "description": "Число валидных вариантов помола в `grindOptions`; возвращается только при `includeCounts=true`."
       }
     }
   },
@@ -733,6 +739,12 @@ export const clientV1Schemas = {
                   }
                 }
               }
+            },
+            "grindOptionCount": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100,
+              "description": "Число валидных вариантов помола в `grindOptions`; возвращается только при `includeCounts=true`."
             }
           }
         }
@@ -747,6 +759,30 @@ export const clientV1Schemas = {
           "null"
         ],
         "maxLength": 512
+      },
+      "countsByAvailability": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "Available",
+          "Unavailable",
+          "Stopped"
+        ],
+        "description": "Число вариантов полного фильтрованного набора по состояниям доступности до курсора, из того же снимка; возвращается только при `includeCounts=true`.",
+        "properties": {
+          "Available": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "Unavailable": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "Stopped": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
       }
     }
   },

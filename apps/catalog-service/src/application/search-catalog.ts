@@ -9,6 +9,11 @@ const REFERENCE = /^prd_[0-9A-HJKMNP-TV-Z]{26}$/u;
 const VARIANT = /^var_[0-9A-HJKMNP-TV-Z]{26}$/u;
 
 export type CatalogAvailability = "Available" | "Unavailable" | "Stopped";
+export type CatalogAvailabilityCounts = Readonly<{
+  Available: number;
+  Unavailable: number;
+  Stopped: number;
+}>;
 export type CatalogSearchRow = Readonly<{
   snapshotRevision: string | null;
   productRef: string | null;
@@ -47,6 +52,7 @@ export type CatalogPageStore = Readonly<{
       categoryCode: string | null;
       family?: CatalogFamily;
       mappedOnly?: true;
+      includeCounts?: true;
       availability: CatalogAvailability | null;
       supplierDiscountBasisPoints: 1000 | 3500 | null;
       after: CatalogCursorPosition | null;
@@ -59,6 +65,7 @@ export type CatalogPageStore = Readonly<{
       snapshotRevision: string | null;
       cursorValid: boolean;
       rows: readonly CatalogSearchRow[];
+      countsByAvailability?: CatalogAvailabilityCounts | null;
     }>
   >;
 }>;
@@ -290,6 +297,7 @@ export async function searchCatalog(
     categoryCode?: string;
     family?: CatalogFamily;
     mappedOnly?: true;
+    includeCounts?: true;
     availability?: CatalogAvailability;
     supplierDiscountBasisPoints?: 1000 | 3500;
     limit?: number;
@@ -316,8 +324,10 @@ export async function searchCatalog(
         sourceGrindKeyHash: string;
         displayName: string;
       }>[];
+      grindOptionCount?: number;
     }>[];
     nextCursor: string | null;
+    countsByAvailability?: CatalogAvailabilityCounts;
   }>
 > {
   const query = normalizeQuery(input.query);
@@ -341,6 +351,7 @@ export async function searchCatalog(
     categoryCode: input.categoryCode ?? null,
     ...(input.family === undefined ? {} : { family: input.family }),
     ...(input.mappedOnly ? { mappedOnly: true } : {}),
+    ...(input.includeCounts ? { includeCounts: true } : {}),
     availability: input.availability ?? null,
     supplierDiscountBasisPoints: input.supplierDiscountBasisPoints ?? null,
     after: cursor ?? null,
@@ -379,6 +390,11 @@ export async function searchCatalog(
       mappingAvailable: row.mappingAvailable,
       ...(row.imageUrl === null ? {} : { imageUrl: row.imageUrl }),
       ...(grindOptions === undefined ? {} : { grindOptions }),
+      // Единица счёта — вариант: строка без помолов тоже считается (0 опций),
+      // как «Вариантов» в эталоне; счётчик не зависит от цен.
+      ...(input.includeCounts
+        ? { grindOptionCount: grindOptions?.length ?? 0 }
+        : {}),
     };
   });
   const last = rows.at(-1);
@@ -402,7 +418,22 @@ export async function searchCatalog(
           signer,
         )
       : null;
-  return { snapshotRevision: page.snapshotRevision, items, nextCursor };
+  if (!input.includeCounts)
+    return { snapshotRevision: page.snapshotRevision, items, nextCursor };
+  const counts = page.countsByAvailability ?? null;
+  if (
+    counts === null ||
+    ![counts.Available, counts.Unavailable, counts.Stopped].every(
+      (value) => Number.isSafeInteger(value) && value >= 0,
+    )
+  )
+    throw new CatalogOwnerError("CATALOG_UNAVAILABLE");
+  return {
+    snapshotRevision: page.snapshotRevision,
+    items,
+    nextCursor,
+    countsByAvailability: counts,
+  };
 }
 
 export function createCatalogCursorSigner(
