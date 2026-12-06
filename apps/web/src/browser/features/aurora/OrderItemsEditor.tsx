@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState, type ReactElement } from "react";
-import { useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, Dialog, Empty } from "@coffee-platform/ui";
 import type {
   OrderCardResponse,
@@ -8,8 +7,13 @@ import type {
 import { ApiError } from "../../api/client.js";
 import { formatMoney } from "../../api/format.js";
 import { ProblemAlert } from "../../api/problem.js";
-import { useDeleteOrderItem, useQuoteAndPutItem } from "../../api/remote.js";
-import { queryKeys } from "../../app/query-keys.js";
+import {
+  attemptedVersion,
+  useDeleteOrderItem,
+  useOrderConflictRefresh,
+  useQuoteAndPutItem,
+} from "../../api/remote.js";
+import { OrderConflictStatus } from "./OrderConflictStatus.js";
 
 const unitLabels: Readonly<Record<OrderItem["unit"], string>> = {
   gram: "грамм",
@@ -49,20 +53,20 @@ export function OrderItemsEditor({
   card,
   onDirtyChange,
   onPendingChange,
+  writeBlocked = false,
 }: Readonly<{
   actorRef: string;
   card: OrderCardResponse;
   onDirtyChange?: (dirty: boolean) => void;
   onPendingChange?: (pending: boolean) => void;
+  writeBlocked?: boolean;
 }>): ReactElement {
-  const queryClient = useQueryClient();
   const [quantities, setQuantities] = useState<Record<string, string>>({});
   const [deleteTarget, setDeleteTarget] = useState<OrderItem>();
-  const [refreshing, setRefreshing] = useState(false);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const deleteCancelRef = useRef<HTMLButtonElement>(null);
   const dialogReturnFocusRef = useRef<HTMLButtonElement>(null);
-  const orderKey = queryKeys.orderDetail(card.orderRef);
+  const settledConflictRef = useRef<unknown>(undefined);
   const quoteAndPut = useQuoteAndPutItem(actorRef, card.orderRef);
   const removeItem = useDeleteOrderItem(actorRef, card.orderRef, () => {
     setDeleteTarget(undefined);
@@ -70,11 +74,17 @@ export function OrderItemsEditor({
       window.requestAnimationFrame(() => headingRef.current?.focus()),
     );
   });
+  const { settle: settleConflict, state: conflictReadState } =
+    useOrderConflictRefresh(actorRef, card.orderRef);
   const editable =
     card.status === "Draft" && card.allowedActions.includes("edit-items");
   const pending = quoteAndPut.isPending || removeItem.isPending;
+  const conflictPending = conflictReadState === "refreshing";
   const errors = [quoteAndPut.error, removeItem.error];
   const conflictError = errors.find(isConflict);
+  const conflictBlocked =
+    Boolean(conflictError) && conflictReadState !== "refreshed";
+  const commandBlocked = conflictBlocked || writeBlocked;
   const currentError = errors.find((error) => error && !isConflict(error));
   const hasUnsavedQuantities =
     editable &&
@@ -98,11 +108,23 @@ export function OrderItemsEditor({
   }, [card.items, editable]);
 
   useEffect(() => {
-    onPendingChange?.(pending);
+    onPendingChange?.(pending || commandBlocked);
     return () => onPendingChange?.(false);
-  }, [pending, onPendingChange]);
+  }, [commandBlocked, pending, onPendingChange]);
+
+  useEffect(() => {
+    if (!conflictError) {
+      settledConflictRef.current = undefined;
+      return;
+    }
+    if (settledConflictRef.current === conflictError) return;
+    settledConflictRef.current = conflictError;
+    setDeleteTarget(undefined);
+    void settleConflict(attemptedVersion(conflictError));
+  }, [conflictError, settleConflict]);
 
   const updateItem = (item: OrderItem): void => {
+    if (commandBlocked) return;
     const quantity = quantities[item.itemRef] ?? item.quantity;
     quoteAndPut.mutate(
       {
@@ -125,30 +147,6 @@ export function OrderItemsEditor({
           }),
       },
     );
-  };
-
-  const refreshCard = (): void => {
-    setRefreshing(true);
-    void queryClient
-      .invalidateQueries({
-        exact: true,
-        queryKey: orderKey,
-        refetchType: "none",
-      })
-      .then(() =>
-        queryClient.refetchQueries({
-          exact: true,
-          queryKey: orderKey,
-          type: "active",
-        }),
-      )
-      .then(() => {
-        if (queryClient.getQueryState(orderKey)?.status === "success") {
-          quoteAndPut.reset();
-          removeItem.reset();
-        }
-      })
-      .finally(() => setRefreshing(false));
   };
 
   return (
@@ -233,7 +231,7 @@ export function OrderItemsEditor({
                         {editable ? (
                           <button
                             aria-label={`Уменьшить количество ${item.displayName}`}
-                            disabled={pending}
+                            disabled={pending || conflictPending}
                             onClick={() =>
                               setQuantities((current) => ({
                                 ...current,
@@ -252,7 +250,7 @@ export function OrderItemsEditor({
                         <input
                           aria-label={`Количество ${item.displayName}`}
                           className="items-qty-input"
-                          disabled={!editable || pending}
+                          disabled={!editable || pending || conflictPending}
                           inputMode="decimal"
                           onChange={(event) =>
                             setQuantities((current) => ({
@@ -265,7 +263,7 @@ export function OrderItemsEditor({
                         {editable ? (
                           <button
                             aria-label={`Увеличить количество ${item.displayName}`}
-                            disabled={pending}
+                            disabled={pending || conflictPending}
                             onClick={() =>
                               setQuantities((current) => ({
                                 ...current,
@@ -290,7 +288,7 @@ export function OrderItemsEditor({
                       <td>
                         <div className="item-actions">
                           <Button
-                            isDisabled={pending}
+                            isDisabled={pending || commandBlocked}
                             onPress={() => updateItem(item)}
                             size="compact"
                             variant="secondary"
@@ -298,7 +296,7 @@ export function OrderItemsEditor({
                             Обновить
                           </Button>
                           <Button
-                            isDisabled={pending}
+                            isDisabled={pending || commandBlocked}
                             onPress={(event) => {
                               dialogReturnFocusRef.current =
                                 event.target as HTMLButtonElement;
@@ -347,9 +345,11 @@ export function OrderItemsEditor({
               Отмена
             </Button>
             <Button
+              isDisabled={commandBlocked}
               isPending={removeItem.isPending}
               onPress={() => {
-                if (deleteTarget) removeItem.mutate(deleteTarget.itemRef);
+                if (!commandBlocked && deleteTarget)
+                  removeItem.mutate(deleteTarget.itemRef);
               }}
               variant="danger"
             >
@@ -373,27 +373,12 @@ export function OrderItemsEditor({
         </p>
       </Dialog>
 
-      <Dialog
-        {...(conflictError instanceof ApiError
-          ? {
-              description: `Correlation ID: ${conflictError.problem.correlationId}`,
-            }
-          : {})}
-        footer={
-          <Button isDisabled={refreshing} onPress={refreshCard}>
-            Обновить карточку
-          </Button>
-        }
-        isKeyboardDismissDisabled
-        isOpen={Boolean(conflictError)}
-        onOpenChange={() => undefined}
-        title="Заказ изменился на сервере"
-      >
-        <p>
-          Введённое количество сохранено. После обновления снова проверьте заказ
-          и явно повторите действие.
-        </p>
-      </Dialog>
+      {conflictError instanceof ApiError ? (
+        <OrderConflictStatus
+          correlationId={conflictError.problem.correlationId}
+          state={conflictReadState}
+        />
+      ) : null}
     </section>
   );
 }
