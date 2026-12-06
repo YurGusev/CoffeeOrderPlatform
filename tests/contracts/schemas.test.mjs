@@ -44,10 +44,10 @@ async function fixtures(directory) {
 
 void test("common and event schemas compile as strict JSON Schema 2020-12", async () => {
   const { schemas } = await loadSchemas();
-  assert.equal(schemas.length, 16);
+  assert.equal(schemas.length, 17);
   assert.equal(
     schemas.filter((schema) => schema.$id.includes("/events/")).length,
-    10,
+    11,
   );
   for (const schema of schemas)
     assert.equal(
@@ -180,7 +180,7 @@ void test("all launch event positive fixtures validate", async () => {
   const { ajv, schemas } = await loadSchemas();
   const validators = eventValidators(ajv, schemas);
   const valid = await fixtures(POSITIVE_ROOT);
-  assert.equal(valid.length, 10);
+  assert.equal(valid.length, 11);
   for (const { name, value } of valid) {
     const validate = validators.get(value.messageType);
     assert.ok(validate, `${name}: unknown message type`);
@@ -196,7 +196,7 @@ void test("negative event fixtures fail closed", async () => {
   const { ajv, schemas } = await loadSchemas();
   const validators = eventValidators(ajv, schemas);
   const invalid = await fixtures(NEGATIVE_ROOT);
-  assert.equal(invalid.length, 10);
+  assert.equal(invalid.length, 11);
   for (const { name, value } of invalid) {
     const validate = validators.get(value.messageType);
     assert.ok(validate, `${name}: unknown message type`);

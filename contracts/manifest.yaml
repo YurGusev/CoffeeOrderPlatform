@@ -164,6 +164,45 @@ contracts:
       compatibility: additive,
     }
   - {
+      id: deleteOrder,
+      kind: http,
+      owner: orders,
+      operation: "POST /api/client-v1/orders/{orderRef}/commands/delete",
+      statuses: [200, 400, 401, 403, 404, 409, 410, 500, 503],
+      audience: browser,
+      producers: [api-public],
+      consumers: [orders-service, web],
+      pii: none,
+      secrets: forbidden,
+      compatibility: additive,
+    }
+  - {
+      id: returnOrderToDraft,
+      kind: http,
+      owner: orders,
+      operation: "POST /api/client-v1/orders/{orderRef}/commands/return-to-draft",
+      statuses: [400, 401, 403, 404, 409, 500, 503],
+      audience: browser,
+      producers: [api-public],
+      consumers: [orders-service, web],
+      pii: none,
+      secrets: forbidden,
+      compatibility: additive,
+    }
+  - {
+      id: markOrderPaid,
+      kind: http,
+      owner: orders,
+      operation: "POST /api/client-v1/orders/{orderRef}/commands/mark-paid",
+      statuses: [400, 401, 403, 404, 409, 500, 503],
+      audience: browser,
+      producers: [api-public],
+      consumers: [orders-service, web],
+      pii: none,
+      secrets: forbidden,
+      compatibility: additive,
+    }
+  - {
       id: getOrderCard,
       kind: http,
       owner: orders,
@@ -186,6 +225,19 @@ contracts:
       producers: [api-public],
       consumers: [orders-service, web],
       pii: customer-display-name,
+      secrets: forbidden,
+      compatibility: additive,
+    }
+  - {
+      id: getCustomerOrderStats,
+      kind: http,
+      owner: orders,
+      operation: "GET /api/client-v1/orders/customer-stats",
+      statuses: [200, 400, 401, 403, 404, 500, 503],
+      audience: browser,
+      producers: [api-public],
+      consumers: [orders-service, web],
+      pii: customer-ref,
       secrets: forbidden,
       compatibility: additive,
     }
@@ -277,6 +329,19 @@ contracts:
       producers: [api-internal],
       consumers: [customer-service],
       pii: display-name,
+      secrets: forbidden,
+      compatibility: additive,
+    }
+  - {
+      id: getCustomerExistence,
+      kind: http,
+      owner: customer,
+      operation: "GET /api/internal-v1/customer-existence",
+      statuses: [200, 400, 401, 403, 500],
+      audience: orders-service,
+      producers: [api-internal],
+      consumers: [customer-service],
+      pii: customer-ref,
       secrets: forbidden,
       compatibility: additive,
     }
@@ -430,6 +495,21 @@ contracts:
       secrets: forbidden,
       compatibility: versioned,
       replayPolicy: consumer-specific,
+    }
+  - {
+      id: OrderDeleted.v1,
+      kind: event,
+      owner: orders,
+      operation: coffee.orders.lifecycle.v1,
+      key: orderRef,
+      statuses: [],
+      audience: kafka,
+      producers: [orders-service],
+      consumers: [orders-aroma-preparation],
+      replayPolicy: consumer-specific,
+      pii: none,
+      secrets: forbidden,
+      compatibility: versioned,
     }
   - {
       id: AromaConvergenceRequested.v1,

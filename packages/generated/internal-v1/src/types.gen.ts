@@ -51,6 +51,15 @@ export type CustomerOrderInput = {
   state: 'Active' | 'Inactive';
 };
 
+export type CustomerExistenceItem = {
+  customerRef: IdentifiersV1SchemaCustomerRef;
+  exists: boolean;
+};
+
+export type CustomerExistenceResponse = {
+  items: Array<CustomerExistenceItem>;
+};
+
 export type CatalogPricingInput = {
   productRef: IdentifiersV1SchemaProductRef;
   variantRef: IdentifiersV1SchemaVariantRef;
@@ -510,6 +519,11 @@ export type InvoiceOrderAllocationsChangedV1Schema = MessageEnvelope & {
 
 export type CustomerRef2 = IdentifiersV1SchemaCustomerRef;
 
+/**
+ * Customer reference to verify; repeat for a bounded batch. Duplicates are rejected.
+ */
+export type CustomerExistenceRefs = Array<IdentifiersV1SchemaCustomerRef>;
+
 export type ProductRef2 = IdentifiersV1SchemaProductRef;
 
 export type VariantRef2 = IdentifiersV1SchemaVariantRef;
@@ -566,6 +580,52 @@ export type GetCustomerOrderInputResponses = {
 };
 
 export type GetCustomerOrderInputResponse = GetCustomerOrderInputResponses[keyof GetCustomerOrderInputResponses];
+
+export type GetCustomerExistenceData = {
+  body?: never;
+  headers?: {
+    'X-Correlation-ID'?: Uuid2;
+    traceparent?: MoneyVersionTimeV1SchemaTraceparent;
+  };
+  path?: never;
+  query: {
+    /**
+     * Customer reference to verify; repeat for a bounded batch. Duplicates are rejected.
+     */
+    customerRef: Array<IdentifiersV1SchemaCustomerRef>;
+  };
+  url: '/api/internal-v1/customer-existence';
+};
+
+export type GetCustomerExistenceErrors = {
+  /**
+   * Request, path, or signed context validation failed.
+   */
+  400: ErrorValidationFailed;
+  /**
+   * A valid mTLS service identity is required.
+   */
+  401: ErrorServiceAuthenticationRequired;
+  /**
+   * Caller, audience, operation, or delegation context is invalid.
+   */
+  403: ErrorServiceDelegationInvalid;
+  /**
+   * Safe unexpected error.
+   */
+  500: ErrorInternalError;
+};
+
+export type GetCustomerExistenceError = GetCustomerExistenceErrors[keyof GetCustomerExistenceErrors];
+
+export type GetCustomerExistenceResponses = {
+  /**
+   * Existence per requested customer reference, in request order.
+   */
+  200: CustomerExistenceResponse;
+};
+
+export type GetCustomerExistenceResponse = GetCustomerExistenceResponses[keyof GetCustomerExistenceResponses];
 
 export type GetCatalogPricingInputData = {
   body?: never;

@@ -21,6 +21,7 @@ import {
   customerErrorPolicy,
   customerErrorPolicyEntry,
   customerResponseSchema,
+  isCustomerExistenceResponse,
   isCustomerOrderInput,
   isCustomerProblem,
   isCustomerRef,
@@ -145,6 +146,11 @@ export type InternalApiAdapters = Readonly<{
       context: Context,
       delegation: string,
     ) => Promise<ForwardResult>;
+    existence: (
+      customerRefs: readonly string[],
+      context: Context,
+      delegation: string,
+    ) => Promise<ForwardResult>;
   }>;
   pricing: Readonly<{
     verify: (
@@ -250,6 +256,7 @@ function sendForward(
   request: Request,
   reply: Reply,
   result: ForwardResult,
+  validSuccess: (value: unknown) => boolean = isCustomerOrderInput,
 ): Reply {
   reply.header("cache-control", "no-store");
   if (result.status >= 400) {
@@ -276,7 +283,7 @@ function sendForward(
           ),
     );
   }
-  if (!isCustomerOrderInput(result.body))
+  if (!validSuccess(result.body))
     return sendProblem(
       reply,
       problem(
@@ -560,6 +567,17 @@ function paramsRecord(request: Request): Record<string, unknown> {
     !Array.isArray(request.params)
     ? (request.params as Record<string, unknown>)
     : {};
+}
+
+function queryCustomerRefs(request: Request): readonly string[] | undefined {
+  const url = new URL(request.url, "http://api-internal.local");
+  const values = url.searchParams.getAll("customerRef");
+  if (values.length < 1 || values.length > 50) return undefined;
+  if (new Set(values).size !== values.length) return undefined;
+  if (!values.every((value) => isCustomerRef(value))) return undefined;
+  if ([...url.searchParams.keys()].some((key) => key !== "customerRef"))
+    return undefined;
+  return values;
 }
 
 function operationOfferRef(
@@ -904,6 +922,116 @@ export function registerInternalRoutes(
             requestContext,
             delegation,
           ),
+        );
+      } catch {
+        return sendProblem(
+          reply,
+          problem(
+            request,
+            503,
+            "CUSTOMER_UNAVAILABLE",
+            "customer service is unavailable",
+          ),
+        );
+      }
+    },
+  });
+
+  app.get("/api/internal-v1/customer-existence", {
+    config: { runtimeDeadlineProfile: "defaultMs" },
+    schema: {
+      response: customerResponseSchema(
+        customerContractSchemas.existenceResponse,
+        200,
+        [400, 401, 403, 500, 503],
+      ),
+    },
+    handler: async (request, reply) => {
+      if (
+        spoofed(request) ||
+        !adapters.verifyTransport(request, "orders-service")
+      )
+        return sendProblem(
+          reply,
+          problem(
+            request,
+            401,
+            "SERVICE_AUTHENTICATION_REQUIRED",
+            "service identity is required",
+          ),
+        );
+      const token = oneHeader(header(request, "x-service-delegation"));
+      if (token === undefined)
+        return sendProblem(
+          reply,
+          problem(
+            request,
+            401,
+            "SERVICE_AUTHENTICATION_REQUIRED",
+            "signed service delegation is required",
+          ),
+        );
+      const requestContext = context(request, 5_000);
+      let claims: InternalCallerClaims;
+      try {
+        claims = await adapters.verifyCallerDelegation(
+          token,
+          request,
+          "getCustomerExistence",
+          requestContext.signal,
+        );
+      } catch {
+        return sendProblem(
+          reply,
+          problem(
+            request,
+            403,
+            "SERVICE_DELEGATION_INVALID",
+            "caller, audience, or operation is not allowed",
+          ),
+        );
+      }
+      if (
+        claims.iss !== "orders-service" ||
+        claims.aud !== "api-internal" ||
+        claims.originalCaller !== "orders-service" ||
+        claims.operationId !== "getCustomerExistence"
+      )
+        return sendProblem(
+          reply,
+          problem(
+            request,
+            403,
+            "SERVICE_DELEGATION_INVALID",
+            "caller, audience, or operation is not allowed",
+          ),
+        );
+      const customerRefs = queryCustomerRefs(request);
+      if (customerRefs === undefined)
+        return sendProblem(
+          reply,
+          problem(
+            request,
+            400,
+            "VALIDATION_FAILED",
+            "Request validation failed",
+          ),
+        );
+      const delegation = adapters.signDelegation({
+        originalCaller: "orders-service",
+        operationId: "getCustomerExistence",
+        context: requestContext,
+      });
+      try {
+        return sendForward(
+          request,
+          reply,
+          await adapters.customer.existence(
+            customerRefs,
+            requestContext,
+            delegation,
+          ),
+          isCustomerExistenceResponse,
         );
       } catch {
         return sendProblem(
@@ -1440,6 +1568,35 @@ export function createHttpCustomerClient(
       }
       return { status: response.status, body };
     },
+    existence: async (customerRefs, requestContext, delegation) => {
+      const headers = requestHeaders(requestContext, "", "application/json");
+      delete headers["content-type"];
+      delete headers["accept"];
+      headers["x-service-delegation"] = delegation;
+      const query = customerRefs
+        .map((customerRef) => `customerRef=${encodeURIComponent(customerRef)}`)
+        .join("&");
+      const response = await client.fetch(
+        `/api/internal-v1/customer-existence?${query}`,
+        { method: "GET", headers, signal: requestContext.signal },
+      );
+      let body: unknown;
+      try {
+        body = await response.json();
+      } catch {
+        body = {
+          type: "about:blank",
+          title: "CUSTOMER_UNAVAILABLE",
+          status: 503,
+          code: "CUSTOMER_UNAVAILABLE",
+          detail: "customer service returned an invalid response",
+          instance: "/api/internal-v1/customer-existence",
+          correlationId: requestContext.correlationId,
+          errors: [],
+        };
+      }
+      return { status: response.status, body };
+    },
   };
 }
 
@@ -1745,7 +1902,8 @@ export function createConfiguredInternalAdapters(
           : operationId === "getCatalogPricingInput" ||
               operationId === "verifyPricingQuote"
             ? 6
-            : operationId === "getCustomerOrderInput"
+            : operationId === "getCustomerOrderInput" ||
+                operationId === "getCustomerExistence"
               ? 10
               : 15;
       const audience =
@@ -1889,6 +2047,9 @@ export function createUnavailableInternalAdapters(): InternalApiAdapters {
     },
     customer: {
       orderInput: async () => {
+        throw new Error("INTERNAL_API_CUSTOMER_CLIENT_NOT_CONFIGURED");
+      },
+      existence: async () => {
         throw new Error("INTERNAL_API_CUSTOMER_CLIENT_NOT_CONFIGURED");
       },
     },

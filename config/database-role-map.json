@@ -138,7 +138,10 @@
               "currency",
               "confirmed_at",
               "updated_at",
-              "last_modified_by_actor_ref"
+              "last_modified_by_actor_ref",
+              "deleted_at",
+              "deleted_by_actor_ref",
+              "deletion_reason"
             ]
           }
         },

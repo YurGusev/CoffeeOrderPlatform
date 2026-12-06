@@ -30,11 +30,25 @@ export const clientV1BrowserOperations = [
     "permission": "pricing:create"
   },
   {
+    "method": "POST",
+    "path": "/api/client-v1/orders/{orderRef}/commands/delete",
+    "operationId": "deleteOrder",
+    "audience": "api-public",
+    "permission": "orders:delete:any"
+  },
+  {
     "method": "GET",
     "path": "/api/client-v1/catalog/products/{productRef}/variants/{variantRef}",
     "operationId": "getCatalogProductVariant",
     "audience": "api-public",
     "permission": "catalog:read"
+  },
+  {
+    "method": "GET",
+    "path": "/api/client-v1/orders/customer-stats",
+    "operationId": "getCustomerOrderStats",
+    "audience": "api-public",
+    "permission": "orders:read:any"
   },
   {
     "method": "GET",
@@ -49,6 +63,13 @@ export const clientV1BrowserOperations = [
     "operationId": "listOrders",
     "audience": "api-public",
     "permission": "orders:read:any"
+  },
+  {
+    "method": "POST",
+    "path": "/api/client-v1/orders/{orderRef}/commands/mark-paid",
+    "operationId": "markOrderPaid",
+    "audience": "api-public",
+    "permission": "payments:markpaid:any"
   },
   {
     "method": "POST",
@@ -70,6 +91,13 @@ export const clientV1BrowserOperations = [
     "operationId": "requestAromaReconciliation",
     "audience": "api-public",
     "permission": "orders:reconcile:any"
+  },
+  {
+    "method": "POST",
+    "path": "/api/client-v1/orders/{orderRef}/commands/return-to-draft",
+    "operationId": "returnOrderToDraft",
+    "audience": "api-public",
+    "permission": "orders:returntodraft:any"
   },
   {
     "method": "GET",

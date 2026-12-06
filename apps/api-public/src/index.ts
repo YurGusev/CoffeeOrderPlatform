@@ -50,9 +50,14 @@ import {
 import {
   isIfMatchVersion,
   isItemRef,
+  isMarkOrderPaidRequest,
   isOrderCardResponse,
   isOrderConfirmRequest,
+  isOrderDeleteRequest,
+  isOrderDeletionResponse,
   isOrderDraftCreateRequest,
+  isCustomerOrderStatsResponse,
+  isCustomerRef,
   isOrderItemPutRequest,
   isOrderListResponse,
   isOrderRef,
@@ -61,6 +66,7 @@ import {
   isOrdersReplayOnly,
   isReconciliationAcceptedResponse,
   isReconciliationRequest,
+  isReturnOrderToDraftRequest,
   ordersContractSchemas,
 } from "@coffee-platform/contracts-orders-v1";
 import type { OrderCardResponse } from "@coffee-platform/contracts-orders-v1";
@@ -145,15 +151,23 @@ type OrdersOperationId =
   | "confirmOrder"
   | "requestAromaReconciliation"
   | "getOrderCard"
-  | "listOrders";
+  | "listOrders"
+  | "deleteOrder"
+  | "returnOrderToDraft"
+  | "markOrderPaid"
+  | "getCustomerOrderStats";
 const ordersPermissionByOperation = {
   createOrderDraft: "orders:create",
   getOrderCard: "orders:read:any",
   listOrders: "orders:read:any",
+  getCustomerOrderStats: "orders:read:any",
   upsertOrderItem: "orders:edit:any",
   removeOrderItem: "orders:edit:any",
   confirmOrder: "orders:confirm:any",
   requestAromaReconciliation: "orders:reconcile:any",
+  deleteOrder: "orders:delete:any",
+  returnOrderToDraft: "orders:returntodraft:any",
+  markOrderPaid: "payments:markpaid:any",
 } as const satisfies Record<OrdersOperationId, string>;
 type OrdersForwardContext = Readonly<{
   actor: ActorContextClaims;
@@ -518,7 +532,7 @@ const ordersAllowedProblemCodes: Readonly<
   Record<OrdersOperationId, Readonly<Record<number, readonly string[]>>>
 > = Object.freeze({
   createOrderDraft: {
-    400: ["VALIDATION_FAILED"],
+    400: ["VALIDATION_FAILED", "ORDER_VALIDATION_FAILED"],
     401: ["AUTHENTICATION_REQUIRED"],
     403: ["ACTOR_CONTEXT_INVALID"],
     404: ["CUSTOMER_NOT_FOUND"],
@@ -532,7 +546,7 @@ const ordersAllowedProblemCodes: Readonly<
     503: ["CUSTOMER_UNAVAILABLE", "IDEMPOTENCY_LOOKUP_UNAVAILABLE"],
   },
   upsertOrderItem: {
-    400: ["VALIDATION_FAILED"],
+    400: ["VALIDATION_FAILED", "ORDER_VALIDATION_FAILED"],
     401: ["AUTHENTICATION_REQUIRED"],
     403: ["ACTOR_CONTEXT_INVALID"],
     404: ["ORDER_NOT_FOUND", "CATALOG_PRODUCT_NOT_FOUND"],
@@ -550,7 +564,7 @@ const ordersAllowedProblemCodes: Readonly<
     503: ["IDEMPOTENCY_LOOKUP_UNAVAILABLE"],
   },
   removeOrderItem: {
-    400: ["VALIDATION_FAILED"],
+    400: ["VALIDATION_FAILED", "ORDER_VALIDATION_FAILED"],
     401: ["AUTHENTICATION_REQUIRED"],
     403: ["ACTOR_CONTEXT_INVALID"],
     404: ["ORDER_NOT_FOUND", "ORDER_ITEM_NOT_FOUND"],
@@ -565,7 +579,7 @@ const ordersAllowedProblemCodes: Readonly<
     503: ["IDEMPOTENCY_LOOKUP_UNAVAILABLE"],
   },
   confirmOrder: {
-    400: ["VALIDATION_FAILED"],
+    400: ["VALIDATION_FAILED", "ORDER_VALIDATION_FAILED"],
     401: ["AUTHENTICATION_REQUIRED"],
     403: ["ACTOR_CONTEXT_INVALID"],
     404: ["ORDER_NOT_FOUND"],
@@ -586,7 +600,7 @@ const ordersAllowedProblemCodes: Readonly<
     503: ["IDEMPOTENCY_LOOKUP_UNAVAILABLE"],
   },
   requestAromaReconciliation: {
-    400: ["VALIDATION_FAILED"],
+    400: ["VALIDATION_FAILED", "ORDER_VALIDATION_FAILED"],
     401: ["AUTHENTICATION_REQUIRED"],
     403: ["ACTOR_CONTEXT_INVALID"],
     404: ["ORDER_NOT_FOUND"],
@@ -600,6 +614,41 @@ const ordersAllowedProblemCodes: Readonly<
     500: ["INTERNAL_ERROR", "IDEMPOTENCY_RESULT_INVALID"],
     503: ["IDEMPOTENCY_LOOKUP_UNAVAILABLE"],
   },
+  deleteOrder: {
+    400: ["VALIDATION_FAILED", "ORDER_VALIDATION_FAILED"],
+    401: ["AUTHENTICATION_REQUIRED"],
+    403: ["ACTOR_CONTEXT_INVALID"],
+    404: ["ORDER_NOT_FOUND"],
+    409: [
+      "ORDER_DELETE_FORBIDDEN",
+      "ORDER_VERSION_CONFLICT",
+      "IDEMPOTENCY_CONFLICT",
+      "IDEMPOTENCY_REQUEST_IN_PROGRESS",
+    ],
+    410: ["IDEMPOTENCY_RESULT_NOT_RETAINED"],
+    500: ["INTERNAL_ERROR", "IDEMPOTENCY_RESULT_INVALID"],
+    503: ["IDEMPOTENCY_LOOKUP_UNAVAILABLE"],
+  },
+  returnOrderToDraft: {
+    400: ["VALIDATION_FAILED", "ORDER_VALIDATION_FAILED"],
+    401: ["AUTHENTICATION_REQUIRED"],
+    403: ["ACTOR_CONTEXT_INVALID"],
+    404: ["ORDER_NOT_FOUND"],
+    409: ["ORDER_TRANSITION_FORBIDDEN", "RETURN_TO_DRAFT_NOT_APPLICABLE"],
+    500: ["INTERNAL_ERROR"],
+  },
+  markOrderPaid: {
+    400: ["VALIDATION_FAILED", "ORDER_VALIDATION_FAILED"],
+    401: ["AUTHENTICATION_REQUIRED"],
+    403: ["ACTOR_CONTEXT_INVALID"],
+    404: ["ORDER_NOT_FOUND"],
+    409: [
+      "MARK_PAID_NOT_APPLICABLE",
+      "PAYMENT_EVIDENCE_REQUIRED",
+      "PAYMENTS_INTEGRATION_UNAVAILABLE",
+    ],
+    500: ["INTERNAL_ERROR"],
+  },
   getOrderCard: {
     401: ["AUTHENTICATION_REQUIRED"],
     403: ["ACTOR_CONTEXT_INVALID"],
@@ -607,10 +656,18 @@ const ordersAllowedProblemCodes: Readonly<
     500: ["INTERNAL_ERROR"],
   },
   listOrders: {
-    400: ["VALIDATION_FAILED", "INVALID_CURSOR"],
+    400: ["VALIDATION_FAILED", "ORDER_VALIDATION_FAILED", "INVALID_CURSOR"],
     401: ["AUTHENTICATION_REQUIRED"],
     403: ["ACTOR_CONTEXT_INVALID"],
     500: ["INTERNAL_ERROR"],
+  },
+  getCustomerOrderStats: {
+    400: ["VALIDATION_FAILED"],
+    401: ["AUTHENTICATION_REQUIRED"],
+    403: ["ACTOR_CONTEXT_INVALID"],
+    404: ["CUSTOMER_NOT_FOUND"],
+    500: ["INTERNAL_ERROR"],
+    503: ["CUSTOMER_UNAVAILABLE"],
   },
 });
 
@@ -626,7 +683,7 @@ function sendOrdersForward(
       "x-correlation-id",
       request.runtimeContext?.correlationId ?? request.id,
     );
-  const successStatus: Readonly<Record<OrdersOperationId, number>> = {
+  const successStatus: Partial<Readonly<Record<OrdersOperationId, number>>> = {
     createOrderDraft: 201,
     upsertOrderItem: 200,
     removeOrderItem: 200,
@@ -634,14 +691,21 @@ function sendOrdersForward(
     requestAromaReconciliation: 202,
     getOrderCard: 200,
     listOrders: 200,
+    deleteOrder: 200,
+    getCustomerOrderStats: 200,
   };
-  if (result.status === successStatus[operationId]) {
+  const expectedSuccess = successStatus[operationId];
+  if (expectedSuccess !== undefined && result.status === expectedSuccess) {
     const validBody =
       operationId === "requestAromaReconciliation"
         ? isReconciliationAcceptedResponse(result.body)
         : operationId === "listOrders"
           ? isOrderListResponse(result.body)
-          : isOrderCardResponse(result.body);
+          : operationId === "deleteOrder"
+            ? isOrderDeletionResponse(result.body)
+            : operationId === "getCustomerOrderStats"
+              ? isCustomerOrderStatsResponse(result.body)
+              : isOrderCardResponse(result.body);
     if (!validBody)
       return sendProblem(
         reply,
@@ -686,7 +750,8 @@ function sendOrdersForward(
     if (
       result.replayed === true &&
       operationId !== "getOrderCard" &&
-      operationId !== "listOrders"
+      operationId !== "listOrders" &&
+      operationId !== "getCustomerOrderStats"
     )
       reply.header("idempotency-replayed", "true");
     return reply.code(result.status).send(result.body);
@@ -698,15 +763,7 @@ function sendOrdersForward(
       result.body.code,
     )
   ) {
-    return sendProblem(
-      reply,
-      problem(
-        request,
-        result.status,
-        result.body.code,
-        "orders request failed",
-      ),
-    );
+    return reply.code(result.status).send(result.body);
   }
   return sendProblem(
     reply,
@@ -779,6 +836,20 @@ function ordersHasNoQuery(request: Request): boolean {
     typeof request.query !== "object" ||
     Object.keys(request.query).length === 0
   );
+}
+
+function ordersCustomerStats(request: Request): readonly string[] | undefined {
+  const query = request.query;
+  if (query === null || typeof query !== "object" || Array.isArray(query))
+    return undefined;
+  const keys = Object.keys(query);
+  if (keys.length !== 1 || keys[0] !== "customerRef") return undefined;
+  const raw = (query as Readonly<Record<string, unknown>>)["customerRef"];
+  const values = Array.isArray(raw) ? raw : [raw];
+  if (values.length < 1 || values.length > 50) return undefined;
+  if (!values.every((value) => isCustomerRef(value))) return undefined;
+  if (new Set(values).size !== values.length) return undefined;
+  return values as readonly string[];
 }
 
 function ordersReplayOnly(request: Request): boolean | Problem {
@@ -856,7 +927,7 @@ async function forwardOrder(
     request,
     operationId === "getOrderCard"
       ? 1_000
-      : operationId === "listOrders"
+      : operationId === "listOrders" || operationId === "getCustomerOrderStats"
         ? 2_000
         : undefined,
   );
@@ -1719,12 +1790,22 @@ export function registerPublicRoutes(
     },
   });
 
-  const orderSchema = (successStatus: number) => ({
+  const orderSchema = (
+    successStatus: number | null,
+    successSchema?: (typeof ordersContractSchemas)["cardResponse"],
+  ): {
+    response: Record<number, (typeof ordersContractSchemas)["problem"]>;
+  } => ({
     response: {
-      [successStatus]:
-        successStatus === 202
-          ? ordersContractSchemas.reconciliationAcceptedResponse
-          : ordersContractSchemas.cardResponse,
+      ...(successStatus === null
+        ? {}
+        : {
+            [successStatus]:
+              successSchema ??
+              (successStatus === 202
+                ? ordersContractSchemas.reconciliationAcceptedResponse
+                : ordersContractSchemas.cardResponse),
+          }),
       400: ordersContractSchemas.problem,
       401: ordersContractSchemas.problem,
       403: ordersContractSchemas.problem,
@@ -1978,6 +2059,168 @@ export function registerPublicRoutes(
           `/api/client-v1/orders/${orderRef}/commands/${command.suffix}`,
           body,
           { idempotencyKey: key, replayOnly: replay },
+        );
+      },
+    });
+  }
+
+  const refusalOptions = {
+    ...commandOptions,
+    schema: orderSchema(null),
+  };
+  app.post("/api/client-v1/orders/:orderRef/commands/delete", {
+    ...commandOptions,
+    schema: orderSchema(200, ordersContractSchemas.deletionResponse),
+    handler: async (request, rawReply) => {
+      const reply = rawReply as unknown as Reply;
+      const { orderRef } = orderParams(request);
+      if (
+        !isOrderRef(orderRef) ||
+        header(request, "if-match-version") !== undefined ||
+        !ordersHasNoQuery(request)
+      )
+        return sendProblem(
+          reply,
+          problem(
+            request,
+            400,
+            "VALIDATION_FAILED",
+            "Request path or headers are invalid",
+          ),
+        );
+      const replay = ordersReplayOnly(request);
+      if (typeof replay !== "boolean") return sendProblem(reply, replay);
+      const key = ordersIdempotencyKey(request);
+      if (typeof key !== "string") return sendProblem(reply, key);
+      const body = replay
+        ? undefined
+        : isOrderDeleteRequest(request.body)
+          ? request.body
+          : undefined;
+      if (!replay && body === undefined)
+        return sendProblem(
+          reply,
+          problem(
+            request,
+            400,
+            "VALIDATION_FAILED",
+            "Request validation failed",
+          ),
+        );
+      return forwardOrder(
+        request,
+        reply,
+        adapters,
+        "deleteOrder",
+        "POST",
+        `/api/client-v1/orders/${orderRef}/commands/delete`,
+        body,
+        { idempotencyKey: key, replayOnly: replay },
+      );
+    },
+  });
+
+  app.get("/api/client-v1/orders/customer-stats", {
+    config: { runtimeDeadlineProfile: "defaultMs" },
+    schema: {
+      response: {
+        200: ordersContractSchemas.customerStatsResponse,
+        400: ordersContractSchemas.problem,
+        401: ordersContractSchemas.problem,
+        403: ordersContractSchemas.problem,
+        404: ordersContractSchemas.problem,
+        500: ordersContractSchemas.problem,
+        503: ordersContractSchemas.problem,
+      },
+    },
+    handler: async (request, rawReply) => {
+      const reply = rawReply as unknown as Reply;
+      if (
+        request.body !== undefined ||
+        ["idempotency-key", "idempotency-replay-only", "if-match-version"].some(
+          (name) => header(request, name) !== undefined,
+        ) ||
+        ordersCustomerStats(request) === undefined
+      )
+        return sendProblem(
+          reply,
+          problem(
+            request,
+            400,
+            "VALIDATION_FAILED",
+            "Request path or headers are invalid",
+          ),
+        );
+      return forwardOrder(
+        request,
+        reply,
+        adapters,
+        "getCustomerOrderStats",
+        "GET",
+        request.url,
+        undefined,
+      );
+    },
+  });
+
+  const refusalCommands = [
+    {
+      operationId: "returnOrderToDraft" as const,
+      suffix: "return-to-draft",
+      accept: isReturnOrderToDraftRequest,
+    },
+    {
+      operationId: "markOrderPaid" as const,
+      suffix: "mark-paid",
+      accept: isMarkOrderPaidRequest,
+    },
+  ];
+  for (const command of refusalCommands) {
+    app.post(`/api/client-v1/orders/:orderRef/commands/${command.suffix}`, {
+      ...refusalOptions,
+      handler: async (request, rawReply) => {
+        const reply = rawReply as unknown as Reply;
+        const { orderRef } = orderParams(request);
+        if (
+          !isOrderRef(orderRef) ||
+          header(request, "if-match-version") !== undefined ||
+          header(request, "idempotency-key") !== undefined ||
+          header(request, "idempotency-replay-only") !== undefined ||
+          !ordersHasNoQuery(request)
+        )
+          return sendProblem(
+            reply,
+            problem(
+              request,
+              400,
+              "VALIDATION_FAILED",
+              "Request path or headers are invalid",
+            ),
+          );
+        const body =
+          request.body === undefined
+            ? undefined
+            : command.accept(request.body)
+              ? request.body
+              : null;
+        if (body === null)
+          return sendProblem(
+            reply,
+            problem(
+              request,
+              400,
+              "VALIDATION_FAILED",
+              "Request validation failed",
+            ),
+          );
+        return forwardOrder(
+          request,
+          reply,
+          adapters,
+          command.operationId,
+          "POST",
+          `/api/client-v1/orders/${orderRef}/commands/${command.suffix}`,
+          body,
         );
       },
     });
@@ -2435,35 +2678,27 @@ export function createHttpOrdersClient(
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
         signal: forwardContext.context.signal,
       });
+      const successStatus: Partial<
+        Readonly<Record<OrdersOperationId, number>>
+      > = {
+        createOrderDraft: 201,
+        upsertOrderItem: 200,
+        removeOrderItem: 200,
+        confirmOrder: 200,
+        requestAromaReconciliation: 202,
+        getOrderCard: 200,
+        listOrders: 200,
+        deleteOrder: 200,
+        getCustomerOrderStats: 200,
+      };
+      const expectedSuccess = successStatus[operationId];
       const supportedStatus =
-        response.status ===
-          (
-            {
-              createOrderDraft: 201,
-              upsertOrderItem: 200,
-              removeOrderItem: 200,
-              confirmOrder: 200,
-              requestAromaReconciliation: 202,
-              getOrderCard: 200,
-              listOrders: 200,
-            } satisfies Record<OrdersOperationId, number>
-          )[operationId] ||
+        response.status === expectedSuccess ||
         ordersAllowedProblemCodes[operationId][response.status] !== undefined;
       if (!supportedStatus)
         throw new Error("orders owner returned unsupported status");
       const isSuccess =
-        response.status ===
-        (
-          {
-            createOrderDraft: 201,
-            upsertOrderItem: 200,
-            removeOrderItem: 200,
-            confirmOrder: 200,
-            requestAromaReconciliation: 202,
-            getOrderCard: 200,
-            listOrders: 200,
-          } satisfies Record<OrdersOperationId, number>
-        )[operationId];
+        expectedSuccess !== undefined && response.status === expectedSuccess;
       if (
         mediaType(response) !==
         (isSuccess ? "application/json" : "application/problem+json")
@@ -2485,7 +2720,11 @@ export function createHttpOrdersClient(
             ? isReconciliationAcceptedResponse(responseBody)
             : operationId === "listOrders"
               ? isOrderListResponse(responseBody)
-              : isOrderCardResponse(responseBody);
+              : operationId === "deleteOrder"
+                ? isOrderDeletionResponse(responseBody)
+                : operationId === "getCustomerOrderStats"
+                  ? isCustomerOrderStatsResponse(responseBody)
+                  : isOrderCardResponse(responseBody);
         if (!valid)
           throw new Error("orders owner returned invalid response body");
       } else if (

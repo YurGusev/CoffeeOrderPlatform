@@ -33,6 +33,7 @@ export function decodeAromaPreparationEnvelope(value: unknown): KafkaEnvelope {
       break;
     case "OrderConfirmed.v1":
     case "OrderReconciliationRequested.v1":
+    case "OrderDeleted.v1":
       if (
         envelope.aggregate.type !== "Order" ||
         envelope.aggregate.ref !== payload["orderRef"] ||

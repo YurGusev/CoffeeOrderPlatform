@@ -106,6 +106,19 @@ messages:
     compatibility: versioned
     pii: none
     schema: contracts/schemas/events/order-confirmed.v1.schema.json
+  - messageType: OrderDeleted.v1
+    topic: coffee.orders.lifecycle.v1
+    kind: event
+    owner: orders
+    key: orderRef
+    producers:
+      - orders-service
+    consumers:
+      - orders-aroma-preparation
+    replayPolicy: consumer-specific
+    compatibility: versioned
+    pii: none
+    schema: contracts/schemas/events/order-deleted.v1.schema.json
   - messageType: OrderReconciliationRequested.v1
     topic: coffee.orders.lifecycle.v1
     kind: event

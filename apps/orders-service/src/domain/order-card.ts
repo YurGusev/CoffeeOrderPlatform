@@ -6,6 +6,7 @@ const POSITIVE = /^[1-9][0-9]*$/u;
 const ACTION_PERMISSION = {
   "edit-items": "orders:edit:any",
   confirm: "orders:confirm:any",
+  "delete-order": "orders:delete:any",
   "request-aroma-reconciliation": "orders:reconcile:any",
 } satisfies Record<OrderCardResponse["allowedActions"][number], string>;
 
@@ -194,6 +195,10 @@ export function projectOrderCard({
         sorted.length > 0 &&
         sorted.every((item) => item.quoteExpiresAtEpochMs > nowEpochMs)
           ? ["confirm" as const]
+          : []),
+        ...(status === "Draft" &&
+        permissions.includes(ACTION_PERMISSION["delete-order"])
+          ? ["delete-order" as const]
           : []),
         ...(status === "Confirmed" &&
         permissions.includes(
