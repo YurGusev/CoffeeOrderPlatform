@@ -30,6 +30,10 @@ const runtimeSchemaSelection = {
       "OrderItemPutRequest",
       "OrderConfirmRequest",
       "ReconciliationRequest",
+      "OrderDeleteRequest",
+      "OrderDeletionResponse",
+      "ReturnOrderToDraftRequest",
+      "MarkOrderPaidRequest",
       "OrderCardResponse",
       "OrderListResponse",
       "CustomerOrderStatsResponse",
@@ -203,16 +207,7 @@ async function writeClientV1BrowserOperations() {
   await writeFile(target, source);
 }
 
-async function writeOrdersAromaMessageSchemas() {
-  const files = [
-    "order-confirmed.v1",
-    "order-reconciliation-requested.v1",
-    "catalog-mapping-changed.v2",
-    "aroma-convergence-requested.v1",
-    "aroma-observation-changed.v1",
-    "aroma-convergence-changed.v1",
-    "realtime-invalidated.v1",
-  ];
+async function writeMessageSchemas({ files, exportName, fileName }) {
   const documents = new Map();
   async function collect(path) {
     if (documents.has(path)) return;
@@ -247,11 +242,63 @@ async function writeOrdersAromaMessageSchemas() {
   );
   const target = resolve(
     root,
-    "packages/generated/internal-v1/src/message-schemas.gen.ts",
+    `packages/generated/internal-v1/src/${fileName}`,
   );
   await writeFile(
     target,
-    `// This file is auto-generated from canonical contracts/schemas events and their dependencies.\n\nexport const ordersAromaMessageSchemas = ${JSON.stringify(schemas, null, 2)} as const;\n`,
+    `// This file is auto-generated from canonical contracts/schemas events and their dependencies.\n\nexport const ${exportName} = ${JSON.stringify(schemas, null, 2)} as const;\n`,
+  );
+}
+
+const aromaMessageSchemaFiles = [
+  "order-confirmed.v1",
+  "order-reconciliation-requested.v1",
+  "order-deleted.v1",
+  "catalog-mapping-changed.v2",
+  "aroma-convergence-requested.v1",
+  "aroma-observation-changed.v1",
+  "aroma-convergence-changed.v1",
+  "realtime-invalidated.v1",
+];
+
+const invoiceMessageSchemaFiles = [
+  "invoice-materialization-requested.v1",
+  "invoice-order-allocations-changed.v1",
+];
+
+function kebabMessageType(id) {
+  return id
+    .replace(/([a-z0-9])([A-Z])/g, "$1-$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1-$2")
+    .toLowerCase();
+}
+
+async function writeMessageSchemaRegistry() {
+  const manifest = await loadDocument(resolve(root, "contracts/manifest.yaml"));
+  const messages = (manifest.contracts ?? [])
+    .filter((entry) => entry.kind === "event" || entry.kind === "command")
+    .map((entry) => ({
+      messageType: entry.id,
+      topic: entry.operation,
+      kind: entry.kind,
+      owner: entry.owner,
+      key: entry.key,
+      producers: entry.producers ?? [],
+      consumers: entry.consumers ?? [],
+      replayPolicy: entry.replayPolicy,
+      compatibility: entry.compatibility,
+      pii: entry.pii,
+      schema: `contracts/schemas/events/${kebabMessageType(entry.id)}.schema.json`,
+    }))
+    .sort((left, right) => left.messageType.localeCompare(right.messageType));
+  const target = resolve(root, "contracts/message-schema-registry.yml");
+  const body = yaml.dump(
+    { schemaVersion: 1, messages },
+    { lineWidth: 120, noRefs: true },
+  );
+  await writeFile(
+    target,
+    `# This file is auto-generated from contracts/manifest.yaml; do not edit.\n${body}`,
   );
 }
 
@@ -277,7 +324,19 @@ for (const surface of requestedSurface
     plugins: [{ name: "@hey-api/typescript", enums: false }],
   });
   await writeRuntimeSchemas(surface);
-  if (surface === "internal") await writeOrdersAromaMessageSchemas();
+  if (surface === "internal") {
+    await writeMessageSchemas({
+      files: aromaMessageSchemaFiles,
+      exportName: "ordersAromaMessageSchemas",
+      fileName: "message-schemas.gen.ts",
+    });
+    await writeMessageSchemas({
+      files: invoiceMessageSchemaFiles,
+      exportName: "invoiceMessageSchemas",
+      fileName: "invoice-message-schemas.gen.ts",
+    });
+  }
 }
 
 if (!requestedSurface) await writeClientV1BrowserOperations();
+await writeMessageSchemaRegistry();

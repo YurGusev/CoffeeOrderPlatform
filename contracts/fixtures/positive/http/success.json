@@ -506,6 +506,19 @@
   },
   {
     "document": "client-v1",
+    "operationId": "deleteOrder",
+    "status": 200,
+    "mediaType": "application/json",
+    "schema": "OrderDeletionResponse",
+    "body": {
+      "orderRef": "ord_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+      "orderVersion": "9",
+      "result": "deleted",
+      "deletedAt": "2026-09-05T10:06:00Z"
+    }
+  },
+  {
+    "document": "client-v1",
     "operationId": "getCustomerOrderStats",
     "status": 200,
     "mediaType": "application/json",

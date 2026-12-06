@@ -115,6 +115,9 @@ function fakeAdapters(calls, override = {}) {
           confirmOrder: ["orders:confirm:any"],
           requestAromaReconciliation: ["orders:reconcile:any"],
           listOrders: ["orders:read:any"],
+          deleteOrder: ["orders:delete:any"],
+          returnOrderToDraft: ["orders:returntodraft:any"],
+          markOrderPaid: ["payments:markpaid:any"],
           getCustomerOrderStats: ["orders:read:any"],
         }[operationId] ?? [],
       operationId,
@@ -170,7 +173,7 @@ function commandHeaders(extra = {}) {
   };
 }
 
-void test("forwards all seven client-v1 Orders operations with operation-bound signed actor context", async (t) => {
+void test("forwards client-v1 Orders operations with operation-bound signed actor context", async (t) => {
   const calls = [];
   const app = await runtime(t, fakeAdapters(calls));
   const inputs = [
@@ -1609,4 +1612,133 @@ void test("Orders delegation carries the active API span only when incoming trac
     signedTrace(captures[3]),
     "00-00000000000000000000000000000000-0000000000000000-00",
   );
+});
+
+const deletion = {
+  orderRef,
+  orderVersion: "9",
+  result: "deleted",
+  deletedAt: "2026-09-05T10:06:00.000Z",
+};
+
+void test("delete order forwards expected version, reason and idempotency key and returns the deletion", async (t) => {
+  const calls = [];
+  const app = await runtime(
+    t,
+    fakeAdapters(calls, {
+      orders: {
+        forward: async (...args) => {
+          calls.push(args);
+          return { status: 200, body: deletion };
+        },
+      },
+    }),
+  );
+  const url = `/api/client-v1/orders/${orderRef}/commands/delete`;
+  const response = await app.inject({
+    method: "POST",
+    url,
+    headers: commandHeaders(),
+    payload: { expectedVersion: "1", reason: "customer cancelled" },
+  });
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(response.json(), deletion);
+  assert.equal(calls.length, 1);
+  const [operation, method, path, body, forwardContext] = calls[0];
+  assert.equal(operation, "deleteOrder");
+  assert.equal(method, "POST");
+  assert.equal(path, url);
+  assert.deepEqual(body, {
+    expectedVersion: "1",
+    reason: "customer cancelled",
+  });
+  assert.equal(typeof forwardContext.idempotencyKey, "string");
+
+  const noKey = await app.inject({
+    method: "POST",
+    url,
+    headers: { "x-actor-context": "edge-signed" },
+    payload: { expectedVersion: "1", reason: "customer cancelled" },
+  });
+  assert.equal(noKey.statusCode, 400);
+  assert.equal(noKey.json().code, "VALIDATION_FAILED");
+  assert.equal(calls.length, 1);
+});
+
+void test("refusal commands stay idempotency-free and forward the owner problem unchanged", async (t) => {
+  const calls = [];
+  const ownerProblem = {
+    type: "about:blank",
+    title: "ORDER_TRANSITION_FORBIDDEN",
+    status: 409,
+    code: "ORDER_TRANSITION_FORBIDDEN",
+    detail: "confirmed orders cannot return to draft",
+    instance: "/internal/orders/confirmed",
+    correlationId: randomUUID(),
+    errors: [
+      {
+        code: "CONFIRMED_TO_DRAFT_FORBIDDEN",
+        message: "confirmed orders cannot return to draft",
+      },
+    ],
+  };
+  const app = await runtime(
+    t,
+    fakeAdapters(calls, {
+      orders: {
+        forward: async (...args) => {
+          calls.push(args);
+          return { status: 409, body: ownerProblem };
+        },
+      },
+    }),
+  );
+  const url = `/api/client-v1/orders/${orderRef}/commands/return-to-draft`;
+  const response = await app.inject({
+    method: "POST",
+    url,
+    headers: { "x-actor-context": "edge-signed" },
+  });
+  assert.equal(response.statusCode, 409);
+  assert.deepEqual(response.json(), ownerProblem);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][0], "returnOrderToDraft");
+  assert.equal(calls[0][3], undefined);
+
+  const withKey = await app.inject({
+    method: "POST",
+    url,
+    headers: {
+      "x-actor-context": "edge-signed",
+      "idempotency-key": randomUUID(),
+    },
+  });
+  assert.equal(withKey.statusCode, 400);
+  assert.equal(withKey.json().code, "VALIDATION_FAILED");
+  assert.equal(calls.length, 1);
+});
+
+void test("refusal command treats an owner 2xx as unavailable instead of success", async (t) => {
+  const calls = [];
+  const app = await runtime(
+    t,
+    fakeAdapters(calls, {
+      orders: {
+        forward: async (...args) => {
+          calls.push(args);
+          return { status: 200, body: card };
+        },
+      },
+    }),
+  );
+  const response = await app.inject({
+    method: "POST",
+    url: `/api/client-v1/orders/${orderRef}/commands/mark-paid`,
+    headers: { "x-actor-context": "edge-signed" },
+    payload: { expectedVersion: "1" },
+  });
+  assert.equal(response.statusCode, 503);
+  assert.equal(response.json().code, "ORDERS_UNAVAILABLE");
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][0], "markOrderPaid");
 });
