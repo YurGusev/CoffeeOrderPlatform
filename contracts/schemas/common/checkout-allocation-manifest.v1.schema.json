@@ -1,0 +1,145 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://coffeeorderplatform.local/contracts/schemas/common/checkout-allocation-manifest.v1.schema.json",
+  "title": "checkout-allocation-manifest.v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "manifestSchemaVersion",
+    "checkoutSnapshotRef",
+    "wholesaleSnapshotRef",
+    "profileName",
+    "checkoutVersion",
+    "convergenceProofHash",
+    "currency",
+    "wholesaleOrder",
+    "frozenLines",
+    "wholesaleLines",
+    "allocations"
+  ],
+  "properties": {
+    "manifestSchemaVersion": {
+      "$ref": "invoice-identifiers.v1.schema.json#/$defs/AllocationManifestSchemaVersion"
+    },
+    "checkoutSnapshotRef": {
+      "$ref": "identifiers.v1.schema.json#/$defs/SnapshotRef"
+    },
+    "wholesaleSnapshotRef": {
+      "$ref": "identifiers.v1.schema.json#/$defs/SnapshotRef"
+    },
+    "profileName": {
+      "$ref": "invoice-identifiers.v1.schema.json#/$defs/ProfileName"
+    },
+    "checkoutVersion": {
+      "$ref": "identifiers.v1.schema.json#/$defs/Version"
+    },
+    "convergenceProofHash": {
+      "$ref": "money-version-time.v1.schema.json#/$defs/Hash"
+    },
+    "currency": { "$ref": "money-version-time.v1.schema.json#/$defs/Currency" },
+    "wholesaleOrder": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["wholesaleOrderRef", "observedAtUtc"],
+      "properties": {
+        "wholesaleOrderRef": {
+          "$ref": "invoice-identifiers.v1.schema.json#/$defs/WholesaleOrderRef"
+        },
+        "wholesaleOrderNumber": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "observedAtUtc": {
+          "$ref": "money-version-time.v1.schema.json#/$defs/Timestamp"
+        }
+      }
+    },
+    "frozenLines": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "orderRef",
+          "orderVersionAtCheckout",
+          "orderItemRef",
+          "quantity"
+        ],
+        "properties": {
+          "orderRef": { "$ref": "identifiers.v1.schema.json#/$defs/OrderRef" },
+          "orderVersionAtCheckout": {
+            "$ref": "identifiers.v1.schema.json#/$defs/Version"
+          },
+          "orderItemRef": {
+            "$ref": "identifiers.v1.schema.json#/$defs/ItemRef"
+          },
+          "quantity": {
+            "$ref": "money-version-time.v1.schema.json#/$defs/QuantityDecimal"
+          }
+        }
+      }
+    },
+    "wholesaleLines": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["wholesaleLineRef", "offerRef", "quantity"],
+        "properties": {
+          "wholesaleLineRef": {
+            "$ref": "invoice-identifiers.v1.schema.json#/$defs/WholesaleLineRef"
+          },
+          "offerRef": { "$ref": "identifiers.v1.schema.json#/$defs/OfferRef" },
+          "quantity": {
+            "$ref": "money-version-time.v1.schema.json#/$defs/QuantityDecimal"
+          },
+          "supplierUnitPriceMinor": {
+            "$ref": "money-version-time.v1.schema.json#/$defs/MoneyMinor"
+          }
+        }
+      }
+    },
+    "allocations": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "allocationRef",
+          "orderRef",
+          "orderVersionAtCheckout",
+          "orderItemRef",
+          "wholesaleLineRef",
+          "offerRef",
+          "quantity"
+        ],
+        "properties": {
+          "allocationRef": {
+            "$ref": "invoice-identifiers.v1.schema.json#/$defs/AllocationRef"
+          },
+          "orderRef": { "$ref": "identifiers.v1.schema.json#/$defs/OrderRef" },
+          "orderVersionAtCheckout": {
+            "$ref": "identifiers.v1.schema.json#/$defs/Version"
+          },
+          "orderItemRef": {
+            "$ref": "identifiers.v1.schema.json#/$defs/ItemRef"
+          },
+          "wholesaleLineRef": {
+            "$ref": "invoice-identifiers.v1.schema.json#/$defs/WholesaleLineRef"
+          },
+          "offerRef": { "$ref": "identifiers.v1.schema.json#/$defs/OfferRef" },
+          "quantity": {
+            "$ref": "money-version-time.v1.schema.json#/$defs/QuantityDecimal"
+          },
+          "supplierUnitPriceMinor": {
+            "$ref": "money-version-time.v1.schema.json#/$defs/MoneyMinor"
+          }
+        }
+      }
+    }
+  }
+}
