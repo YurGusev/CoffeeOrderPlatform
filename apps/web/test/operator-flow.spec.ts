@@ -231,6 +231,7 @@ async function installCommonMocks(
     incrementOrderVersions?: boolean;
     composerExcludesProduct?: string;
     composerCustomerPages?: boolean;
+    referenceParity?: boolean;
     composerGrindOptions?: boolean;
     catalogRefetchFailure?: Readonly<{ query: string; status: 403 | 503 }>;
     catalogRefetchFailureSequence?: Readonly<{
@@ -525,6 +526,18 @@ async function installCommonMocks(
         );
       if (options.malformedCustomers)
         return fulfillJson(route, { items: "invalid", nextCursor: null });
+      if (options.referenceParity) {
+        return fulfillJson(route, {
+          items: [
+            {
+              ...customerSummary(),
+              displayName: "Анна Смирнова",
+              phone: "+79990000000",
+            },
+          ],
+          nextCursor: null,
+        });
+      }
       if (options.composerCustomerPages) {
         const customer = {
           ...customerSummary(),
@@ -839,6 +852,41 @@ async function installCommonMocks(
               displayName: "Крупный помол B",
             },
           ];
+      }
+      if (options.referenceParity) {
+        const referenceProducts = [
+          ["Бразилия Сантос", "Кофе", coffeeSourceKey, "65000", "gram", "A1"],
+          ["Эфиопия Сидамо", "Кофе", coffeeSourceKey, "82000", "gram", "A2"],
+          ["Эрл Грей", "Чай", teaSourceKey, "32000", "gram", "A3"],
+          ["Колумбия Супремо", "Кофе", coffeeSourceKey, "125000", "gram", "A4"],
+          ["Молочный улун", "Чай", teaSourceKey, "47000", "gram", "A5"],
+          ["Гватемала Антигуа", "Кофе", coffeeSourceKey, "89000", "gram", "A6"],
+          ["Руанда Ньямашеке", "Кофе", coffeeSourceKey, "95000", "gram", "A7"],
+          ["Сенча", "Чай", teaSourceKey, "36000", "gram", "A8"],
+          ["House Blend", "Кофе", coffeeSourceKey, "219000", "kilogram", "A9"],
+        ] as const;
+        return fulfillJson(route, {
+          snapshotRevision: "7",
+          items: referenceProducts.map(
+            ([name, categoryName, categoryCode, priceMinor, unit, suffix]) => ({
+              productRef: `prd_01ARZ3NDEKTSV4RRFFQ69G5F${suffix}`,
+              variantRef: `var_01ARZ3NDEKTSV4RRFFQ69G5F${suffix}`,
+              displayName: name,
+              categoryCode,
+              categoryName,
+              prices: {
+                supplierUnitMinor: priceMinor,
+                saleUnitMinor: priceMinor,
+                currency: "RUB",
+              },
+              unit,
+              availability: "Available",
+              mappingAvailable: true,
+              grindOptions: [],
+            }),
+          ),
+          nextCursor: null,
+        });
       }
       return fulfillJson(route, {
         snapshotRevision: "7",
@@ -1717,13 +1765,13 @@ async function directProductLinkWithoutReadShowsExplicitState(
 
 async function newOrderEmptyParity(context: BrowserContext): Promise<void> {
   const page = await context.newPage();
-  await installCommonMocks(page, { multipleCatalogProducts: true });
+  await installCommonMocks(page, { referenceParity: true });
   await page.goto(`${origin}/app/orders/new`, { waitUntil: "networkidle" });
   await page.getByRole("heading", { name: "Новый заказ" }).waitFor();
   await page
     .getByRole("combobox", { name: "Клиент" })
     .selectOption(customerRef);
-  await page.getByText("Капучино", { exact: true }).first().waitFor();
+  await page.getByText("Бразилия Сантос", { exact: true }).first().waitFor();
   await page.evaluate(() =>
     (document.activeElement as HTMLElement | null)?.blur(),
   );
@@ -1937,7 +1985,7 @@ async function newOrderCategoryFilters(context: BrowserContext): Promise<void> {
   await page.close();
 }
 
-async function composerCustomerSearchAndPagination(
+async function composerCustomerPagination(
   context: BrowserContext,
 ): Promise<void> {
   const page = await context.newPage();
@@ -1950,22 +1998,11 @@ async function composerCustomerSearchAndPagination(
   await expect(target).toHaveCount(0);
   await next.click();
   await expect(target).toHaveCount(1);
-  await expect(
-    picker.getByRole("option", { name: "Клиент 1", exact: true }),
-  ).toHaveCount(1);
-  const search = page.getByRole("textbox", { name: "Поиск клиента" });
-  await search.fill("Миронова");
-  await expect(
-    picker.getByRole("option", { name: "Клиент 1", exact: true }),
-  ).toHaveCount(0);
   await picker.selectOption(paginatedCustomerRef);
   await expect(page).toHaveURL(
     new RegExp(`customerRef=${paginatedCustomerRef}$`),
   );
-  await search.clear();
-  await expect(next).toBeVisible();
   await expect(picker).toHaveValue(paginatedCustomerRef);
-  await expect(target).toBeAttached();
   await page.close();
 }
 
@@ -6221,8 +6258,8 @@ async function main(): Promise<void> {
       await scenario("directProductLinkWithoutReadShowsExplicitState", () =>
         directProductLinkWithoutReadShowsExplicitState(context),
       );
-      await scenario("composerCustomerSearchAndPagination", () =>
-        composerCustomerSearchAndPagination(context),
+      await scenario("composerCustomerPagination", () =>
+        composerCustomerPagination(context),
       );
       await scenario("composerKeepsTwoGrinds", () =>
         composerKeepsTwoGrinds(context),

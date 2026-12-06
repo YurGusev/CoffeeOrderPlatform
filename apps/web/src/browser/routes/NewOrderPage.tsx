@@ -167,7 +167,6 @@ export function NewOrderPage(): ReactElement {
   quoteAndPutRef.current = quoteAndPut;
   const { settle: settleConflict, state: conflictReadState } =
     useOrderConflictRefresh(session.actorRef, draftRef ?? "");
-  const [customerQuery, setCustomerQuery] = useState("");
   const [customerSearch, setCustomerSearch] = useState<{
     query: string;
     cursor?: string;
@@ -242,16 +241,6 @@ export function NewOrderPage(): ReactElement {
   const currency =
     lines.find((line) => line.product.prices)?.product.prices?.currency ??
     "RUB";
-
-  useEffect(() => {
-    const normalized = customerQuery.trim();
-    if (normalized === customerSearch.query || normalized.length === 1) return;
-    const timer = window.setTimeout(() => {
-      setPreviousCustomers([]);
-      setCustomerSearch({ query: normalized });
-    }, 250);
-    return () => window.clearTimeout(timer);
-  }, [customerQuery, customerSearch.query]);
 
   useEffect(() => {
     const normalized = query.trim();
@@ -410,14 +399,6 @@ export function NewOrderPage(): ReactElement {
             </div>
           </div>
           <div className="composer-customer-select">
-            <Field
-              aria-label="Поиск клиента"
-              isDisabled={busy}
-              label="Найти клиента"
-              maxLength={200}
-              onChange={setCustomerQuery}
-              value={customerQuery}
-            />
             <label className="select-field">
               <span className="sr-only">Клиент</span>
               <select
@@ -506,11 +487,7 @@ export function NewOrderPage(): ReactElement {
               </button>
             </div>
           </div>
-          {searchQuery.length === 0 ? (
-            <p className="composer-hint">
-              Введите название товара или выберите из списка.
-            </p>
-          ) : searchQuery.length === 1 ? (
+          {searchQuery.length === 1 ? (
             <p className="composer-hint">Введите не менее двух символов.</p>
           ) : null}
           {catalog.isPending && searchQuery.length !== 1 ? (

@@ -264,10 +264,6 @@ export function AppShell(): ReactElement {
         <div className="route-content" id="route-content" tabIndex={-1}>
           <Outlet />
         </div>
-        <footer className="workspace-footer">
-          <span>Данные подтверждаются сервером</span>
-          <span>Команды защищены от повторной отправки</span>
-        </footer>
       </div>
       <Dialog
         description={
