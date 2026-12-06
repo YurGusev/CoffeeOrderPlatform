@@ -195,7 +195,11 @@ export function OrdersPage(): ReactElement {
             />
             <Button onPress={submitOrderRef}>Найти</Button>
           </div>
-          <div aria-label="Фильтр по статусу" className="registry-chips" role="group">
+          <div
+            aria-label="Фильтр по статусу"
+            className="registry-chips"
+            role="group"
+          >
             {statusFilters.map((filter) => {
               const active = (status ?? undefined) === filter.value;
               return (
@@ -314,7 +318,9 @@ export function OrdersPage(): ReactElement {
             API
           </span>
         </div>
-        {registry.isPending ? <Loading label="Загружаем реестр заказов" /> : null}
+        {registry.isPending ? (
+          <Loading label="Загружаем реестр заказов" />
+        ) : null}
         {registry.isError ? (
           accessDenied ? (
             <Alert title="Недостаточно прав" tone="danger">
@@ -326,7 +332,10 @@ export function OrdersPage(): ReactElement {
                 Серверная проекция счетов не получена. Заказы не подменяются
                 локальной группировкой.
               </p>
-              <Button onPress={() => void registry.refetch()} variant="secondary">
+              <Button
+                onPress={() => void registry.refetch()}
+                variant="secondary"
+              >
                 Повторить
               </Button>
             </Alert>
@@ -336,9 +345,7 @@ export function OrdersPage(): ReactElement {
           <OrdersRegistry
             actorRef={session.actorRef}
             data={data}
-            emptyTitle={
-              hasFilters ? "Заказы не найдены" : "Заказов пока нет"
-            }
+            emptyTitle={hasFilters ? "Заказы не найдены" : "Заказов пока нет"}
             expandedGroups={expandedGroups}
             expandedOrder={expandedOrder}
             onSort={toggleSort}

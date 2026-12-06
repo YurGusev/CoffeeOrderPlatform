@@ -296,14 +296,20 @@ const envelopeRequired = ["nextCursor", "summary", "page", "projection"];
 
 const invoicesSchema = {
   additionalProperties: false,
-  properties: { ...envelopeProperties, groups: { items: groupSchema, type: "array" } },
+  properties: {
+    ...envelopeProperties,
+    groups: { items: groupSchema, type: "array" },
+  },
   required: [...envelopeRequired, "groups"],
   type: "object",
 } as const;
 
 const listSchema = {
   additionalProperties: false,
-  properties: { ...envelopeProperties, items: { items: rowSchema, type: "array" } },
+  properties: {
+    ...envelopeProperties,
+    items: { items: rowSchema, type: "array" },
+  },
   required: [...envelopeRequired, "items"],
   type: "object",
 } as const;

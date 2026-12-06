@@ -85,7 +85,8 @@ export function OrdersRegistry({
         )
       : [];
   const items = data.mode === "list" ? data.items : [];
-  const isEmpty = data.mode === "invoices" ? groups.length === 0 : items.length === 0;
+  const isEmpty =
+    data.mode === "invoices" ? groups.length === 0 : items.length === 0;
 
   return (
     <div className="registry-scroll">

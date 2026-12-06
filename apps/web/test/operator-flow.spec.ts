@@ -694,7 +694,10 @@ async function installCommonMocks(
           totalMinor: toMinor(filtered),
           currency: "RUB",
         },
-        projection: { state: "ready", watermark: "2026-09-28T12:00:00.000000Z" },
+        projection: {
+          state: "ready",
+          watermark: "2026-09-28T12:00:00.000000Z",
+        },
       };
       if (url.pathname.endsWith("/invoices"))
         return fulfillJson(route, {
@@ -4075,7 +4078,9 @@ async function ordersCatalogFiltersAndCardReturn(
   // a4: 11 колонок, серверная сводка и легенда эталона 4.7.
   const headers = await page
     .locator("table.registry thead th")
-    .evaluateAll((nodes) => nodes.map((node) => node.textContent?.trim() ?? ""));
+    .evaluateAll((nodes) =>
+      nodes.map((node) => node.textContent?.trim() ?? ""),
+    );
   assert.equal(headers.length, 11);
   assert.equal(headers[0], "Счёт / заказ ↓");
   assert.equal(

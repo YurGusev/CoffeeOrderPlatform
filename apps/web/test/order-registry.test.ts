@@ -119,7 +119,10 @@ test("ответ «По счетам» принимается с groups и по�
     "GET /api/client-v1/order-registry/invoices",
   );
   assert.equal(parsed.mode, "invoices");
-  assert.equal(parsed.groups[0]?.orders[0]?.customer.contactLabel, "+799••••4567");
+  assert.equal(
+    parsed.groups[0]?.orders[0]?.customer.contactLabel,
+    "+799••••4567",
+  );
   assert.equal(parsed.summary.ordersTotal, 1);
 });
 
@@ -134,7 +137,10 @@ test("ответ «Список» принимается с items и получ�
 });
 
 test("локальная схема реестра строгая: пропуск и лишнее поле падают", () => {
-  const { groups: _groups, ...withoutGroups } = { ...envelope, groups: [group] };
+  const { groups: _groups, ...withoutGroups } = {
+    ...envelope,
+    groups: [group],
+  };
   assert.throws(
     () => parseOrdersRegistryResponse("invoices", withoutGroups, "реестр"),
     /groups|required/u,
@@ -165,23 +171,31 @@ test("локальная схема реестра строгая: пропус�
 
 test("групповая сводка и первый счёт повторяют тексты 4.7", () => {
   assert.equal(
-    invoiceGroupSummary({ aroma: { inCartCount: 2, reviewCount: 0 }, orderCount: 2 })
-      .label,
+    invoiceGroupSummary({
+      aroma: { inCartCount: 2, reviewCount: 0 },
+      orderCount: 2,
+    }).label,
     "В корзине · 2/2",
   );
   assert.equal(
-    invoiceGroupSummary({ aroma: { inCartCount: 1, reviewCount: 1 }, orderCount: 2 })
-      .label,
+    invoiceGroupSummary({
+      aroma: { inCartCount: 1, reviewCount: 1 },
+      orderCount: 2,
+    }).label,
     "1/2 в корзине",
   );
   assert.equal(
-    invoiceGroupSummary({ aroma: { inCartCount: 0, reviewCount: 1 }, orderCount: 2 })
-      .tone,
+    invoiceGroupSummary({
+      aroma: { inCartCount: 0, reviewCount: 1 },
+      orderCount: 2,
+    }).tone,
     "warning",
   );
   assert.equal(
-    invoiceGroupSummary({ aroma: { inCartCount: 0, reviewCount: 0 }, orderCount: 0 })
-      .label,
+    invoiceGroupSummary({
+      aroma: { inCartCount: 0, reviewCount: 0 },
+      orderCount: 0,
+    }).label,
     "Не подтверждено",
   );
   assert.deepEqual(firstInvoiceLabel([]), { extra: 0, label: "Без счёта" });

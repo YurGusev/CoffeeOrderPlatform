@@ -29,7 +29,12 @@ export const queryKeys = {
       sort?: "createdAt:desc" | "createdAt:asc";
     }>,
   ) =>
-    ["orders", "registry", mode, { ...input, limit: 20, sort: input.sort ?? "createdAt:desc" }] as const,
+    [
+      "orders",
+      "registry",
+      mode,
+      { ...input, limit: 20, sort: input.sort ?? "createdAt:desc" },
+    ] as const,
   ordersList: (
     input: Readonly<{
       status?: string;

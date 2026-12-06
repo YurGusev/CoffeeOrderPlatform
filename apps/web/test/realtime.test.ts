@@ -542,10 +542,7 @@ test("hint refreshes the registry when no detail query is observed", async () =>
   try {
     await invalidateOrderHint(client, hint, () => true);
     assert.equal(reads, 1);
-    assert.equal(
-      client.getQueryData<{ rows: number }>(registryKey)?.rows,
-      1,
-    );
+    assert.equal(client.getQueryData<{ rows: number }>(registryKey)?.rows, 1);
   } finally {
     unsubscribe();
     client.clear();
