@@ -1,6 +1,7 @@
 import { Ajv2020 } from "ajv/dist/2020.js";
 import type { AnySchema } from "ajv";
 import type {
+  CustomerOrderStatsResponse,
   OrderCardResponse,
   OrderConfirmRequest,
   OrderDraftCreateRequest,
@@ -16,6 +17,7 @@ import {
 } from "@coffee-platform/generated-client-v1/runtime-schemas.gen.js";
 
 export type {
+  CustomerOrderStatsResponse,
   OrderCardResponse,
   OrderConfirmRequest,
   OrderDraftCreateRequest,
@@ -34,6 +36,7 @@ type OrdersRuntimeSchemas = Readonly<
     | "reconciliationRequest"
     | "cardResponse"
     | "listResponse"
+    | "customerStatsResponse"
     | "reconciliationAcceptedResponse"
     | "problem"
     | "orderRef"
@@ -80,6 +83,7 @@ export const ordersContractSchemas: OrdersRuntimeSchemas = Object.freeze({
   reconciliationRequest: clientV1Schemas.ReconciliationRequest,
   cardResponse: clientV1Schemas.OrderCardResponse,
   listResponse: clientV1Schemas.OrderListResponse,
+  customerStatsResponse: clientV1Schemas.CustomerOrderStatsResponse,
   reconciliationAcceptedResponse:
     clientV1Schemas.ReconciliationAcceptedResponse,
   problem: clientV1Schemas.ProblemDetails,
@@ -103,6 +107,9 @@ const validators = {
   ),
   cardResponse: ajv.compile(ordersContractSchemas.cardResponse),
   listResponse: ajv.compile(ordersContractSchemas.listResponse),
+  customerStatsResponse: ajv.compile(
+    ordersContractSchemas.customerStatsResponse,
+  ),
   reconciliationAcceptedResponse: ajv.compile(
     ordersContractSchemas.reconciliationAcceptedResponse,
   ),
@@ -147,6 +154,11 @@ export function isOrderListResponse(
   value: unknown,
 ): value is OrderListResponse {
   return validators.listResponse(value) as boolean;
+}
+export function isCustomerOrderStatsResponse(
+  value: unknown,
+): value is CustomerOrderStatsResponse {
+  return validators.customerStatsResponse(value) as boolean;
 }
 export function isCustomerRef(value: unknown): value is string {
   return validators.customerRef(value) as boolean;

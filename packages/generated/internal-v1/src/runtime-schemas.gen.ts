@@ -33,6 +33,54 @@ export const internalV1Schemas = {
       }
     }
   },
+  "CustomerExistenceResponse": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "items"
+    ],
+    "properties": {
+      "items": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 50,
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "customerRef",
+            "exists"
+          ],
+          "properties": {
+            "customerRef": {
+              "type": "string",
+              "pattern": "^cus_[0-9A-HJKMNP-TV-Z]{26}$"
+            },
+            "exists": {
+              "type": "boolean"
+            }
+          }
+        }
+      }
+    }
+  },
+  "CustomerExistenceItem": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "customerRef",
+      "exists"
+    ],
+    "properties": {
+      "customerRef": {
+        "type": "string",
+        "pattern": "^cus_[0-9A-HJKMNP-TV-Z]{26}$"
+      },
+      "exists": {
+        "type": "boolean"
+      }
+    }
+  },
   "CustomerRef": {
     "type": "string",
     "pattern": "^cus_[0-9A-HJKMNP-TV-Z]{26}$"
@@ -887,5 +935,15 @@ export const internalV1ParameterSchemas = {
   "CustomerRef": {
     "type": "string",
     "pattern": "^cus_[0-9A-HJKMNP-TV-Z]{26}$"
+  },
+  "CustomerExistenceRefs": {
+    "type": "array",
+    "minItems": 1,
+    "maxItems": 50,
+    "uniqueItems": true,
+    "items": {
+      "type": "string",
+      "pattern": "^cus_[0-9A-HJKMNP-TV-Z]{26}$"
+    }
   }
 } as const;

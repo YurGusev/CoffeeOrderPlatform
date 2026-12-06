@@ -108,6 +108,7 @@ export function readRoutes(spec) {
     "POST /api/client-v1/orders/{orderRef}/commands/confirm",
     "POST /api/client-v1/orders/{orderRef}/commands/request-aroma-reconciliation",
     "GET /api/client-v1/orders",
+    "GET /api/client-v1/orders/customer-stats",
     "GET /api/client-v1/orders/{orderRef}",
     "GET /events",
   ].sort();

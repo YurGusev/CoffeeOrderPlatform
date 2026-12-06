@@ -70,6 +70,15 @@ const orderInputRowSchema = {
   },
 } as const;
 
+const existenceRowSchema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["customer_ref"],
+  properties: {
+    customer_ref: { type: "string", pattern: REF },
+  },
+} as const;
+
 const conflictRowSchema = {
   type: "object",
   additionalProperties: false,
@@ -80,11 +89,13 @@ const conflictRowSchema = {
 } as const;
 
 const ajv: Ajv2020 = new Ajv2020({ allErrors: true, strict: true });
-export type CustomerRowKind = "customer" | "search" | "orderInput" | "conflict";
+export type CustomerRowKind =
+  "customer" | "search" | "orderInput" | "existence" | "conflict";
 const validators: Readonly<Record<CustomerRowKind, ValidateFunction>> = {
   customer: ajv.compile(customerRowSchema),
   search: ajv.compile(searchRowSchema),
   orderInput: ajv.compile(orderInputRowSchema),
+  existence: ajv.compile(existenceRowSchema),
   conflict: ajv.compile(conflictRowSchema),
 };
 
