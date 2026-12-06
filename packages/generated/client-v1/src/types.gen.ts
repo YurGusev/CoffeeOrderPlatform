@@ -112,6 +112,10 @@ export type CatalogProductSummary = {
   prices?: CatalogPrices;
   supplierPromotions?: Array<CatalogSupplierPromotion>;
   grindOptions?: Array<GrindOption>;
+  /**
+   * Число валидных вариантов помола в `grindOptions`; возвращается только при `includeCounts=true`.
+   */
+  grindOptionCount?: number;
 };
 
 /**
@@ -135,6 +139,14 @@ export type CatalogSearchResponse = {
   items: Array<CatalogProductSummary>;
   policyVersionRef?: PolicyVersionRef;
   nextCursor: string | null;
+  /**
+   * Число вариантов полного фильтрованного набора по состояниям доступности до курсора, из того же снимка; возвращается только при `includeCounts=true`.
+   */
+  countsByAvailability?: {
+    Available: number;
+    Unavailable: number;
+    Stopped: number;
+  };
 };
 
 export type CatalogPriceMinor = MoneyVersionTimeV1SchemaMoneyMinor & string;
@@ -596,6 +608,11 @@ export type CatalogFamily = 'coffee' | 'tea';
 export type CatalogMappedOnly = 'true';
 
 /**
+ * При значении true добавляет в ответ счётчики вариантов и помола — `grindOptionCount` в каждой строке и `countsByAvailability` по полному фильтрованному набору до курсора. Без параметра ответ не меняется.
+ */
+export type CatalogIncludeCounts = 'true';
+
+/**
  * Наличие правила поставщика 10% или 35%; без применения скидки к цене.
  */
 export type SupplierDiscountBasisPoints = 1000 | 3500;
@@ -771,6 +788,10 @@ export type SearchCatalogProductsData = {
      * При значении true возвращает только варианты с активной привязкой к предложению. Без параметра фильтр не применяется.
      */
     mappedOnly?: 'true';
+    /**
+     * При значении true добавляет в ответ счётчики вариантов и помола — `grindOptionCount` в каждой строке и `countsByAvailability` по полному фильтрованному набору до курсора. Без параметра ответ не меняется.
+     */
+    includeCounts?: 'true';
     availability?: 'Available' | 'Unavailable' | 'Stopped';
     /**
      * Наличие правила поставщика 10% или 35%; без применения скидки к цене.
