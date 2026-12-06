@@ -96,6 +96,7 @@ export function CatalogRegistryPage(): ReactElement {
 
   const counts = registry.data?.countsByAvailability;
   const items = registry.data?.items ?? [];
+  const shortQueryWithoutData = q.length === 1 && registry.data === undefined;
   const variantsTotal = counts
     ? counts.Available + counts.Unavailable + counts.Stopped
     : items.length;
@@ -122,16 +123,18 @@ export function CatalogRegistryPage(): ReactElement {
         description="Варианты, цены и доступность."
         eyebrow="Каталог / 02"
         summary={
-          <>
-            <div className="page-summary-metric">
-              <strong>{variantsTotal}</strong>
-              <span>Вариантов</span>
-            </div>
-            <div className="page-summary-metric">
-              <strong>{availableTotal}</strong>
-              <span>Доступно</span>
-            </div>
-          </>
+          registry.data ? (
+            <>
+              <div className="page-summary-metric">
+                <strong>{variantsTotal}</strong>
+                <span>Вариантов</span>
+              </div>
+              <div className="page-summary-metric">
+                <strong>{availableTotal}</strong>
+                <span>Доступно</span>
+              </div>
+            </>
+          ) : undefined
         }
       >
         Товары
@@ -173,7 +176,7 @@ export function CatalogRegistryPage(): ReactElement {
           </p>
         ) : null}
 
-        {registry.isPending ? (
+        {shortQueryWithoutData ? null : registry.isPending ? (
           <div className="catalog-empty">
             <Loading label="Загружаем каталог" />
           </div>

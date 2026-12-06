@@ -1,4 +1,5 @@
 import {
+  keepPreviousData,
   useMutation,
   useQuery,
   useQueryClient,
@@ -334,6 +335,7 @@ function catalogRegistryQueryOptions(
         throw error;
       }
     },
+    placeholderData: keepPreviousData,
     staleTime: 30_000,
   };
 }

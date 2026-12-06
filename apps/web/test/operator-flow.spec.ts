@@ -822,7 +822,14 @@ async function installCommonMocks(
             },
           ];
       }
+      const countsByAvailability =
+        family === coffeeFamily
+          ? { Available: 3, Stopped: 0, Unavailable: 1 }
+          : family === teaFamily
+            ? { Available: 2, Stopped: 0, Unavailable: 0 }
+            : { Available: 5, Stopped: 0, Unavailable: 1 };
       return fulfillJson(route, {
+        countsByAvailability,
         snapshotRevision: "7",
         items: [
           {
@@ -875,6 +882,7 @@ async function installCommonMocks(
             availability: "Available",
             mappingAvailable: !options.catalogMappingUnavailable,
             grindOptions,
+            grindOptionCount: grindOptions.length,
           },
           ...(options.multipleCatalogProducts
             ? [
@@ -901,6 +909,7 @@ async function installCommonMocks(
                   availability: "Available",
                   mappingAvailable: true,
                   grindOptions: [],
+                  grindOptionCount: 0,
                 },
               ]
             : []),
@@ -4366,6 +4375,15 @@ async function catalogRegistryAndProductCard(
       "реестр не показывает выпадающий список помола",
     );
 
+    // сводка — серверный countsByAvailability, а не длина загруженной страницы
+    const summaryMetric = (label: string) =>
+      page
+        .locator(".page-summary-metric")
+        .filter({ hasText: label })
+        .locator("strong");
+    await expect(summaryMetric("Вариантов")).toHaveText("6");
+    await expect(summaryMetric("Доступно")).toHaveText("5");
+
     // плотность — общий контрол оболочки, строки реестра сжимаются
     const standardBox = await coffeeRow.boundingBox();
     assert.ok(standardBox);
@@ -4384,7 +4402,34 @@ async function catalogRegistryAndProductCard(
       .getByRole("button", { name: "Обычная", exact: true })
       .click();
 
-    // поиск и чипы меняют серверный запрос
+    // B1: один символ — подсказка, но реестр не сбрасывается в Loading и 0/0
+    const requestsBeforeShortQuery = registryRequests.length;
+    await page
+      .getByRole("textbox", { name: "Название или категория" })
+      .fill("к");
+    await expect(
+      page.getByText("Введите не менее двух символов."),
+    ).toBeVisible();
+    await expect
+      .poll(() => new URL(page.url()).searchParams.get("q"))
+      .toBe("к");
+    assert.equal(
+      await page.getByText("Загружаем каталог").count(),
+      0,
+      "короткий запрос не должен показывать загрузку",
+    );
+    await expect(summaryMetric("Вариантов")).toHaveText("6");
+    await expect(summaryMetric("Доступно")).toHaveText("5");
+    await expect(coffeeRow).toBeVisible();
+    assert.equal(
+      registryRequests
+        .slice(requestsBeforeShortQuery)
+        .some((params) => params.get("query") === "к"),
+      false,
+      "запрос с одним символом не отправляется",
+    );
+
+    // поиск и чипы меняют серверный запрос, сводка пересчитывается по фильтру
     await page
       .getByRole("textbox", { name: "Название или категория" })
       .fill("кап");
@@ -4404,7 +4449,11 @@ async function catalogRegistryAndProductCard(
         registryRequests.some((params) => params.get("family") === "coffee"),
       )
       .toBe(true);
+    await expect(summaryMetric("Вариантов")).toHaveText("4");
+    await expect(summaryMetric("Доступно")).toHaveText("3");
     await page.getByRole("button", { name: "Все", exact: true }).click();
+    await expect(summaryMetric("Вариантов")).toHaveText("6");
+    await expect(summaryMetric("Доступно")).toHaveText("5");
   }
 
   if (wants("a4")) {
