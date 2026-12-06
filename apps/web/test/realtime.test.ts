@@ -521,3 +521,58 @@ test("protocol owner-read failure is a fatal privacy barrier, not offline busine
     true,
   );
 });
+
+test("hint refreshes the registry when no detail query is observed", async () => {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const registryKey = ["orders", "registry", "invoices", {}] as const;
+  let reads = 0;
+  const queryFn = async (): Promise<{ rows: number }> => {
+    reads += 1;
+    return { rows: reads };
+  };
+  client.setQueryData(registryKey, { rows: 0 });
+  const observer = new QueryObserver(client, {
+    queryKey: registryKey,
+    queryFn,
+    staleTime: Infinity,
+  });
+  const unsubscribe = observer.subscribe(() => {});
+  try {
+    await invalidateOrderHint(client, hint, () => true);
+    assert.equal(reads, 1);
+    assert.equal(
+      client.getQueryData<{ rows: number }>(registryKey)?.rows,
+      1,
+    );
+  } finally {
+    unsubscribe();
+    client.clear();
+  }
+});
+
+test("stale hint does not refresh the registry after a session change", async () => {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const registryKey = ["orders", "registry", "list", {}] as const;
+  let reads = 0;
+  client.setQueryData(registryKey, { rows: 0 });
+  const observer = new QueryObserver(client, {
+    queryKey: registryKey,
+    queryFn: async () => {
+      reads += 1;
+      return { rows: reads };
+    },
+    staleTime: Infinity,
+  });
+  const unsubscribe = observer.subscribe(() => {});
+  try {
+    await invalidateOrderHint(client, hint, () => false);
+    assert.equal(reads, 0);
+  } finally {
+    unsubscribe();
+    client.clear();
+  }
+});

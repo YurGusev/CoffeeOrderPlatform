@@ -1,0 +1,95 @@
+import type { ReactElement } from "react";
+import { Badge } from "@coffee-platform/ui";
+import { formatMoney, formatOrderCreatedAt } from "../../api/format.js";
+import {
+  aromaLabel,
+  aromaTone,
+  firstInvoiceLabel,
+  type OrderRegistryRow,
+} from "../../api/order-registry.js";
+
+const statusLabels = {
+  Confirmed: "Подтверждён",
+  Draft: "Черновик",
+} as const;
+
+const statusTones = {
+  Confirmed: "success",
+  Draft: "info",
+} as const;
+
+export function OrderRow({
+  flat,
+  isExpanded,
+  onToggleOrder,
+  row,
+}: Readonly<{
+  flat: boolean;
+  isExpanded: boolean;
+  onToggleOrder: (orderRef: string) => void;
+  row: OrderRegistryRow;
+}>): ReactElement {
+  const [date, time] = formatOrderCreatedAt(row.createdAt).split(", ");
+  const invoice = firstInvoiceLabel(row.invoiceRefs);
+  const compositionSize = row.composition.firstItemSize;
+  const extra = row.composition.extraCount;
+  return (
+    <tr className={`registry-row${flat ? "" : " registry-row-nested"}`}>
+      <td className="orderno">
+        <button
+          aria-expanded={isExpanded}
+          className="registry-order-toggle"
+          onClick={() => onToggleOrder(row.orderRef)}
+          type="button"
+        >
+          <span aria-hidden="true" className="disclosure">
+            {isExpanded ? "⌄" : "›"}
+          </span>
+          <span>№ {row.orderRef}</span>
+        </button>
+        {flat ? (
+          <span className="registry-sub">
+            {invoice.label}
+            {invoice.extra > 0 ? ` +${invoice.extra}` : ""}
+          </span>
+        ) : null}
+      </td>
+      <td className="date">
+        {date}
+        <span className="registry-sub">{time ?? "—"}</span>
+      </td>
+      <td className="orderclient">
+        <span className="registry-name">{row.customer.displayName}</span>
+        <span className="registry-sub">{row.customer.contactLabel ?? "—"}</span>
+      </td>
+      <td className="composition">
+        <span className="registry-name">
+          {row.composition.firstItemName ?? "Без товаров"}
+        </span>
+        <span className="registry-sub">
+          {compositionSize ?? "—"}
+          {extra > 0 ? ` · + ещё ${extra}` : ""}
+        </span>
+      </td>
+      <td className="itemqty">
+        {row.linePositionCount} / {row.unitCount}
+      </td>
+      <td className="right">{row.weightLabel ?? "—"}</td>
+      <td>
+        <Badge tone={statusTones[row.status]}>{statusLabels[row.status]}</Badge>
+      </td>
+      <td>
+        <Badge tone={aromaTone(row.aroma.state)}>
+          {aromaLabel(row.aroma.state)}
+        </Badge>
+      </td>
+      <td className="pay">—</td>
+      <td className="right money">
+        {row.totalMinor === null
+          ? "—"
+          : formatMoney(row.totalMinor, row.currency)}
+      </td>
+      <td className="actions">—</td>
+    </tr>
+  );
+}

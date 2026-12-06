@@ -158,20 +158,42 @@ async function invalidateDetails(
   );
 }
 
+export async function invalidateOrderRegistry(
+  client: QueryClient,
+  isCurrent: () => boolean,
+): Promise<void> {
+  if (!isCurrent()) return;
+  await client.invalidateQueries({
+    queryKey: ["orders", "registry"],
+    refetchType: "active",
+  });
+}
+
 export async function invalidateOrderHint(
   client: QueryClient,
   hint: SseResourceInvalidated,
   isCurrent: () => boolean,
 ): Promise<void> {
   if (!isCurrent()) return;
+  // Реестр инвалидируется до поиска detail-кэша: при закрытых строках
+  // наблюдателя карточки нет, и early-return ниже оставил бы список устаревшим.
+  const registryInvalidation = invalidateOrderRegistry(client, isCurrent);
   const query = client
     .getQueryCache()
     .find({ queryKey: ["orders", "detail", hint.subjectRef], exact: true });
-  if (!query) return;
-  const card = query.state.data as OrderCardResponse | undefined;
-  if (card && BigInt(card.projectionVersion) >= BigInt(hint.ownerVersion))
+  if (!query) {
+    await registryInvalidation;
     return;
-  await invalidateDetails(client, [query], isCurrent, hint.correlationId);
+  }
+  const card = query.state.data as OrderCardResponse | undefined;
+  if (card && BigInt(card.projectionVersion) >= BigInt(hint.ownerVersion)) {
+    await registryInvalidation;
+    return;
+  }
+  await Promise.all([
+    registryInvalidation,
+    invalidateDetails(client, [query], isCurrent, hint.correlationId),
+  ]);
 }
 
 export async function invalidateExistingOrderDetails(
@@ -179,9 +201,13 @@ export async function invalidateExistingOrderDetails(
   isCurrent: () => boolean,
 ): Promise<void> {
   if (!isCurrent()) return;
-  await invalidateDetails(
-    client,
-    client.getQueryCache().findAll({ predicate: isOrderDetailQuery }),
-    isCurrent,
-  );
+  const registryInvalidation = invalidateOrderRegistry(client, isCurrent);
+  await Promise.all([
+    registryInvalidation,
+    invalidateDetails(
+      client,
+      client.getQueryCache().findAll({ predicate: isOrderDetailQuery }),
+      isCurrent,
+    ),
+  ]);
 }

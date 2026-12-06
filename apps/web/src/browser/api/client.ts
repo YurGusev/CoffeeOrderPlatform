@@ -18,6 +18,16 @@ import { clientV1Schemas } from "@coffee-platform/generated-client-v1/runtime-sc
 import { edgeAuthV1Schemas } from "@coffee-platform/generated-edge-auth-v1/runtime-schemas.gen.js";
 import { assertSchema } from "./schema.js";
 import {
+  orderRegistryParams,
+  orderRegistryPath,
+  ordersRegistryPayloadSchema,
+  withRegistryMode,
+  type OrderRegistryMode,
+  type OrderRegistryQuery,
+  type OrdersRegistryEnvelope,
+  type OrdersRegistryResponse,
+} from "./order-registry.js";
+import {
   beginIntent,
   completeIntent,
   markIntentAmbiguous,
@@ -600,6 +610,20 @@ export const api = {
       schema: clientSchemas["OrderListResponse"],
       ...(signal ? { signal } : {}),
     }),
+  ordersRegistry: async (
+    mode: OrderRegistryMode,
+    input: OrderRegistryQuery,
+    signal?: AbortSignal,
+  ): Promise<OrdersRegistryResponse> => {
+    const payload = await request<OrdersRegistryEnvelope>({
+      expected: [200],
+      method: "GET",
+      path: search(orderRegistryPath(mode), orderRegistryParams(input)),
+      schema: ordersRegistryPayloadSchema(mode),
+      ...(signal ? { signal } : {}),
+    });
+    return withRegistryMode(mode, payload);
+  },
   getOrderCard: (
     orderRef: string,
     signal?: AbortSignal,

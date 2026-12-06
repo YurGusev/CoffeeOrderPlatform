@@ -138,6 +138,52 @@ export function orderCard(
   };
 }
 
+type RegistryRowInput = Readonly<{
+  allowedActions: ReadonlyArray<"open-card" | "delete-order">;
+  createdAt: string;
+  firstItemName: string;
+  invoiceRefs: readonly string[];
+  linePositionCount: number;
+  orderRefValue: string;
+  payment?: Readonly<{
+    state: "paid" | "unpaid" | "unknown";
+    paidAt: string | null;
+  }>;
+  status: "Draft" | "Confirmed";
+  totalMinor: string | null;
+  unitCount: number;
+}>;
+
+function registryRow(input: RegistryRowInput) {
+  return {
+    orderRef: input.orderRefValue,
+    createdAt: input.createdAt,
+    status: input.status,
+    customer: {
+      customerRef,
+      displayName: "Иван Петров",
+      contactLabel: "+799••••4567",
+    },
+    invoiceRefs: input.invoiceRefs,
+    linePositionCount: input.linePositionCount,
+    unitCount: input.unitCount,
+    weightLabel: "250 г",
+    composition: {
+      firstItemName: input.firstItemName,
+      firstItemSize: "250 мл",
+      extraCount: 0,
+    },
+    totalMinor: input.totalMinor,
+    currency: "RUB",
+    aroma: {
+      state: input.status === "Confirmed" ? "InSync" : "NotRequested",
+      blockerCount: 0,
+    },
+    payment: input.payment ?? { state: "unpaid", paidAt: null },
+    allowedActions: input.allowedActions,
+  };
+}
+
 async function fulfillJson(
   route: Route,
   body: unknown,
@@ -554,6 +600,127 @@ async function installCommonMocks(
         );
       }
       return fulfillJson(route, customerResponse(), 201);
+    }
+    if (
+      method === "GET" &&
+      (url.pathname === "/api/client-v1/order-registry/invoices" ||
+        url.pathname === "/api/client-v1/order-registry")
+    ) {
+      if (options.forbiddenOrders)
+        return fulfillJson(
+          route,
+          {
+            type: "about:blank",
+            title: "Forbidden",
+            status: 403,
+            code: "AUTHORIZATION_FORBIDDEN",
+            detail: "Actor cannot read orders",
+            instance: url.pathname,
+            correlationId: "00000000-0000-4000-8000-000000000017",
+            errors: [],
+          },
+          403,
+        );
+      const status = url.searchParams.get("status");
+      const exactOrderRef = url.searchParams.get("orderRef");
+      const createdFrom = url.searchParams.get("createdFrom");
+      const createdTo = url.searchParams.get("createdTo");
+      const sort = url.searchParams.get("sort") ?? "createdAt:desc";
+      const filtered = [
+        registryRow({
+          orderRefValue: orderRef,
+          createdAt: "2026-09-28T12:00:00.000000Z",
+          status: "Draft",
+          invoiceRefs: ["inv_0001"],
+          linePositionCount: 1,
+          unitCount: 2,
+          firstItemName: "Капучино",
+          totalMinor: null,
+          allowedActions: ["open-card"],
+        }),
+        registryRow({
+          orderRefValue: confirmedOrderRef,
+          createdAt: "2026-09-27T12:00:00.000000Z",
+          status: "Confirmed",
+          invoiceRefs: ["inv_0001"],
+          linePositionCount: 1,
+          unitCount: 2,
+          firstItemName: "Латте",
+          totalMinor: "50000",
+          payment: { state: "paid", paidAt: "2026-09-27T12:05:00.000000Z" },
+          allowedActions: [],
+        }),
+      ]
+        .filter((row) => status === null || row.status === status)
+        .filter(
+          (row) => exactOrderRef === null || row.orderRef === exactOrderRef,
+        )
+        .filter((row) => createdFrom === null || row.createdAt >= createdFrom)
+        .filter((row) => createdTo === null || row.createdAt < createdTo)
+        .sort((left, right) =>
+          sort === "createdAt:asc"
+            ? left.createdAt.localeCompare(right.createdAt)
+            : right.createdAt.localeCompare(left.createdAt),
+        );
+      const groups = new Map<string, typeof filtered>();
+      for (const row of filtered) {
+        const invoiceRef = row.invoiceRefs[0] ?? "no-invoice";
+        groups.set(invoiceRef, [...(groups.get(invoiceRef) ?? []), row]);
+      }
+      const toMinor = (rows: typeof filtered): string =>
+        rows
+          .reduce((total, row) => total + BigInt(row.totalMinor ?? "0"), 0n)
+          .toString();
+      const envelope = {
+        nextCursor:
+          options.orderListNextCursor && !url.searchParams.has("cursor")
+            ? "orders-next-page"
+            : null,
+        summary: {
+          ordersTotal: filtered.length,
+          draftCount: filtered.filter((row) => row.status === "Draft").length,
+          confirmedCount: filtered.filter((row) => row.status === "Confirmed")
+            .length,
+          aromaReviewCount: 0,
+          totalMinor: toMinor(filtered),
+          currency: "RUB",
+        },
+        page: {
+          positionCount: filtered.reduce(
+            (total, row) => total + row.linePositionCount,
+            0,
+          ),
+          unitCount: filtered.reduce((total, row) => total + row.unitCount, 0),
+          totalMinor: toMinor(filtered),
+          currency: "RUB",
+        },
+        projection: { state: "ready", watermark: "2026-09-28T12:00:00.000000Z" },
+      };
+      if (url.pathname.endsWith("/invoices"))
+        return fulfillJson(route, {
+          ...envelope,
+          groups: [...groups.entries()].map(([invoiceRef, rows]) => ({
+            groupRef: invoiceRef,
+            invoiceRef: invoiceRef === "no-invoice" ? null : invoiceRef,
+            orderCount: rows.length,
+            draftCount: rows.filter((row) => row.status === "Draft").length,
+            clientCount: new Set(rows.map((row) => row.customer.customerRef))
+              .size,
+            totals: {
+              positionCount: rows.reduce(
+                (total, row) => total + row.linePositionCount,
+                0,
+              ),
+              unitCount: rows.reduce((total, row) => total + row.unitCount, 0),
+              totalMinor: toMinor(rows),
+              currency: "RUB",
+            },
+            aroma: { inCartCount: 0, reviewCount: 0 },
+            partial: false,
+            orders: rows,
+          })),
+        });
+      return fulfillJson(route, { ...envelope, items: filtered });
     }
     if (url.pathname === "/api/client-v1/orders" && method === "GET") {
       if (options.forbiddenOrders)
@@ -3884,22 +4051,108 @@ async function ordersCatalogFiltersAndCardReturn(
   await page.addInitScript(() => {
     Reflect.deleteProperty(globalThis, "Temporal");
   });
-  await installCommonMocks(page, { orderListNextCursor: true });
-  const requests: URL[] = [];
+  await installCommonMocks(page, {
+    orderListNextCursor: true,
+    initialItem: true,
+  });
+  const registryRequests: URL[] = [];
+  const listRequests: URL[] = [];
+  const cardRequests: URL[] = [];
   page.on("request", (request) => {
     const url = new URL(request.url());
-    if (url.pathname === "/api/client-v1/orders") requests.push(url);
+    if (
+      url.pathname === "/api/client-v1/order-registry/invoices" ||
+      url.pathname === "/api/client-v1/order-registry"
+    )
+      registryRequests.push(url);
+    if (url.pathname === "/api/client-v1/orders") listRequests.push(url);
+    if (url.pathname.startsWith("/api/client-v1/orders/"))
+      cardRequests.push(url);
   });
   await page.goto(`${origin}/app/orders`, { waitUntil: "networkidle" });
   await page.getByRole("heading", { name: "Заказы", exact: true }).waitFor();
-  await page.getByRole("link", { name: orderRef }).waitFor();
-  await page.getByText("500,00 ₽", { exact: true }).waitFor();
-  assert.equal(requests[0]?.searchParams.get("limit"), "20");
-  assert.equal(requests[0]?.searchParams.has("status"), false);
 
+  // a4: 11 колонок, серверная сводка и легенда эталона 4.7.
+  const headers = await page
+    .locator("table.registry thead th")
+    .evaluateAll((nodes) => nodes.map((node) => node.textContent?.trim() ?? ""));
+  assert.equal(headers.length, 11);
+  assert.equal(headers[0], "Счёт / заказ ↓");
+  assert.equal(
+    await page.getByText("Сумма заказов", { exact: true }).count(),
+    1,
+  );
+  assert.equal(
+    await page
+      .getByText(
+        "Нажмите счёт — откроются заказы. Нажмите заказ — откроются товары.",
+        { exact: true },
+      )
+      .count(),
+    1,
+  );
+
+  // a2: «По счетам» читает серверную проекцию, listOrders не вызывается.
+  assert.equal(
+    registryRequests[0]?.pathname,
+    "/api/client-v1/order-registry/invoices",
+  );
+  assert.equal(registryRequests[0]?.searchParams.get("limit"), "20");
+  assert.equal(registryRequests[0]?.searchParams.get("sort"), "createdAt:desc");
+  assert.equal(listRequests.length, 0);
+  assert.equal(cardRequests.length, 0, "закрытые строки не тянут карточку");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.getByText("Счёт № inv_0001").waitFor();
+  assert.equal(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+    true,
+    "1440: страница не переполняется по горизонтали",
+  );
+  await capture(page, "orders-registry-invoices-1440.png");
+  await page.setViewportSize({ width: 1280, height: 900 });
+
+  // a1: счёт раскрывается до заказов, заказ — до позиций.
+  await page.getByText("Счёт № inv_0001").click();
+  await page.getByText(`№ ${orderRef}`).waitFor();
+  await page.getByText(`№ ${orderRef}`).click();
+  await page.getByText("Состав заказа").first().waitFor();
+  await page.getByText("Капучино").first().waitFor();
+  await page.getByRole("link", { name: "Карточка" }).waitFor();
+  // a2: getOrderCard ровно один раз — для открытого заказа.
+  await expect.poll(() => cardRequests.length).toBe(1);
+  assert.equal(cardRequests[0]?.pathname, `/api/client-v1/orders/${orderRef}`);
+  assert.equal(cardRequests[0]?.search, "");
+
+  // a2/a3: закрытая строка не делает повторный GET карточки.
+  await page.getByText(`№ ${orderRef}`).click();
+  await expect.poll(() => page.locator(".registry-detail").count()).toBe(0);
+  assert.equal(cardRequests.length, 1);
+
+  // a1: «Список» — плоские строки, раскрытие без перехода в карточку.
+  await page.getByRole("button", { name: "Список", exact: true }).click();
+  await page.getByText(`№ ${orderRef}`).waitFor();
+  assert.equal(new URL(page.url()).pathname, "/app/orders");
+  assert.equal(await page.getByText("Счёт № inv_0001").count(), 0);
+  await page.getByText(`№ ${orderRef}`).click();
+  await page.getByText("Состав заказа").first().waitFor();
+  assert.equal(new URL(page.url()).pathname, "/app/orders");
+  await page.setViewportSize({ width: 800, height: 900 });
+  assert.equal(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+    true,
+    "800: страница не переполняется по горизонтали",
+  );
+  await capture(page, "orders-registry-list-800.png");
+  await page.setViewportSize({ width: 1280, height: 900 });
+
+  // Фильтры серверного реестра и курсорная пагинация.
   await page.getByLabel("Создан по (UTC)").fill("2026-12-31");
   await expect
-    .poll(() => requests.at(-1)?.searchParams.get("createdTo"))
+    .poll(() => registryRequests.at(-1)?.searchParams.get("createdTo"))
     .toBe("2027-01-01T00:00:00.000000Z");
 
   await page.getByLabel("Статус заказа").selectOption("Confirmed");
@@ -3908,15 +4161,8 @@ async function ordersCatalogFiltersAndCardReturn(
       url.searchParams.get("status") === "Confirmed" &&
       !url.searchParams.has("cursor"),
   );
-  await expect
-    .poll(() =>
-      requests.some(
-        (request) => request.searchParams.get("status") === "Confirmed",
-      ),
-    )
-    .toBe(true);
-  await page.getByRole("link", { name: confirmedOrderRef }).waitFor();
-  assert.equal(await page.getByRole("link", { name: orderRef }).count(), 0);
+  await page.getByText(`№ ${confirmedOrderRef}`).waitFor();
+  assert.equal(await page.getByText(`№ ${orderRef}`).count(), 0);
 
   await page
     .getByRole("textbox", { name: "Номер заказа" })
@@ -3933,29 +4179,30 @@ async function ordersCatalogFiltersAndCardReturn(
     (url) =>
       !url.searchParams.has("status") && !url.searchParams.has("orderRef"),
   );
-  await page.getByRole("link", { name: orderRef }).waitFor();
+  await page.getByText(`№ ${orderRef}`).waitFor();
   await page.getByRole("button", { name: "Следующая страница" }).click();
   await expect(page).toHaveURL(
     (url) => url.searchParams.get("cursor") === "orders-next-page",
   );
 
-  await page.getByRole("link", { name: orderRef }).click();
-  await page.getByText("Иван Петров", { exact: true }).first().waitFor();
+  // «Карточка» ведёт на отдельный маршрут и возвращает в реестр.
+  await page.getByText(`№ ${orderRef}`).click();
+  await page.getByRole("link", { name: "Карточка" }).click();
+  await expect(page).toHaveURL(
+    (url) => url.pathname === `/app/orders/${orderRef}`,
+  );
   await page.goBack();
   await expect(page).toHaveURL(
     (url) => url.searchParams.get("cursor") === "orders-next-page",
   );
-  await page.getByRole("link", { name: orderRef }).waitFor();
+  await page.getByRole("heading", { name: "Заказы", exact: true }).waitFor();
   await page.close();
 
   const forbidden = await context.newPage();
   await installCommonMocks(forbidden, { forbiddenOrders: true });
   await forbidden.goto(`${origin}/app/orders`, { waitUntil: "networkidle" });
   await forbidden.getByText("Недостаточно прав", { exact: true }).waitFor();
-  assert.equal(
-    await forbidden.getByRole("link", { name: orderRef }).count(),
-    0,
-  );
+  assert.equal(await forbidden.getByText(`№ ${orderRef}`).count(), 0);
   await forbidden.close();
 }
 
@@ -5754,6 +6001,41 @@ async function realtimeScenarios(
     fixture.deny(false);
   }
   assert.ok(executed >= 8, "realtime group cannot report a vacuous pass");
+  // Realtime инвалидирует реестр заказов; закрытая строка не тянет карточку.
+  {
+    const page = await context.newPage();
+    await installCommonMocks(page, { nativeRealtime: true });
+    const registryReads: string[] = [];
+    const cardReads: string[] = [];
+    page.on("request", (request) => {
+      const url = new URL(request.url());
+      if (url.pathname.startsWith("/api/client-v1/order-registry"))
+        registryReads.push(url.pathname);
+      if (url.pathname.startsWith("/api/client-v1/orders/"))
+        cardReads.push(url.pathname);
+    });
+    await page.goto(`${origin}/app/orders`, { waitUntil: "domcontentloaded" });
+    await page.getByText("Счёт № inv_0001").waitFor();
+    await waitStream(fixture);
+    await expect.poll(() => registryReads.length).toBeGreaterThan(0);
+    assert.equal(cardReads.length, 0);
+    const baseline = registryReads.length;
+    fixture.frame("resource-invalidated.v1", hintFrame("2"));
+    await expect.poll(() => registryReads.length).toBeGreaterThan(baseline);
+    await page.getByText("Счёт № inv_0001").waitFor();
+    assert.equal(cardReads.length, 0, "закрытая строка не тянет карточку");
+    const afterListRefresh = registryReads.length;
+    await page.getByText("Счёт № inv_0001").click();
+    await page.getByText(`№ ${orderRef}`).click();
+    await expect.poll(() => cardReads.length).toBe(1);
+    fixture.frame("resource-invalidated.v1", hintFrame("3"));
+    await expect
+      .poll(() => registryReads.length)
+      .toBeGreaterThan(afterListRefresh);
+    await expect.poll(() => cardReads.length).toBe(2);
+    passed("registry-invalidation-refreshes-list-without-closed-card-reads");
+    await closeRealtimePage(page, fixture);
+  }
   return executed;
 }
 
