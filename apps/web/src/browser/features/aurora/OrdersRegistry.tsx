@@ -1,12 +1,7 @@
 import { Fragment, type ReactElement } from "react";
-import type {
-  OrderRegistryRow,
-  OrderRegistrySort,
-  OrdersRegistryResponse,
-} from "../../api/order-registry.js";
-import { InvoiceGroupRow } from "./InvoiceGroupRow.js";
 import { OrderExpansion } from "./OrderExpansion.js";
 import { OrderRow } from "./OrderRow.js";
+import type { RegistryRow, RegistrySort } from "./registry-model.js";
 
 const columns = [
   "Счёт / заказ",
@@ -25,20 +20,18 @@ const columns = [
 function OrderRowWithExpansion({
   actorRef,
   expandedOrder,
-  flat,
   onToggleOrder,
   row,
 }: Readonly<{
   actorRef: string;
   expandedOrder: string | null;
-  flat: boolean;
   onToggleOrder: (orderRef: string) => void;
-  row: OrderRegistryRow;
+  row: RegistryRow;
 }>): ReactElement {
   return (
     <>
       <OrderRow
-        flat={flat}
+        flat
         isExpanded={expandedOrder === row.orderRef}
         onToggleOrder={onToggleOrder}
         row={row}
@@ -56,38 +49,21 @@ function OrderRowWithExpansion({
 
 export function OrdersRegistry({
   actorRef,
-  data,
   emptyTitle,
-  expandedGroups,
   expandedOrder,
+  items,
   onSort,
-  onToggleGroup,
   onToggleOrder,
   sort,
 }: Readonly<{
   actorRef: string;
-  data: OrdersRegistryResponse;
   emptyTitle: string;
-  expandedGroups: ReadonlySet<string>;
   expandedOrder: string | null;
+  items: readonly RegistryRow[];
   onSort: () => void;
-  onToggleGroup: (groupRef: string) => void;
   onToggleOrder: (orderRef: string) => void;
-  sort: OrderRegistrySort;
+  sort: RegistrySort;
 }>): ReactElement {
-  // Отстающая проекция не даёт права утверждать, что заказ «без счёта»:
-  // такая группа скрывается, а не показывается пустой (решение #423).
-  const groups =
-    data.mode === "invoices"
-      ? data.groups.filter(
-          (group) =>
-            group.invoiceRef !== null || data.projection.state !== "lagging",
-        )
-      : [];
-  const items = data.mode === "list" ? data.items : [];
-  const isEmpty =
-    data.mode === "invoices" ? groups.length === 0 : items.length === 0;
-
   return (
     <div className="registry-scroll">
       <table aria-label="Реестр заказов" className="registry">
@@ -118,50 +94,20 @@ export function OrdersRegistry({
             ))}
           </tr>
         </thead>
-        {data.mode === "invoices"
-          ? groups.map((group) => (
-              <tbody
-                id={`registry-group-${group.groupRef}`}
-                key={group.groupRef}
-              >
-                <InvoiceGroupRow
-                  expanded={expandedGroups.has(group.groupRef)}
-                  group={group}
-                  onToggle={onToggleGroup}
-                />
-                {expandedGroups.has(group.groupRef)
-                  ? group.orders.map((row) => (
-                      <Fragment key={`${group.groupRef}:${row.orderRef}`}>
-                        <OrderRowWithExpansion
-                          actorRef={actorRef}
-                          expandedOrder={expandedOrder}
-                          flat={false}
-                          onToggleOrder={onToggleOrder}
-                          row={row}
-                        />
-                      </Fragment>
-                    ))
-                  : null}
-              </tbody>
-            ))
-          : null}
-        {data.mode === "list" ? (
-          <tbody>
-            {items.map((row) => (
-              <Fragment key={row.orderRef}>
-                <OrderRowWithExpansion
-                  actorRef={actorRef}
-                  expandedOrder={expandedOrder}
-                  flat
-                  onToggleOrder={onToggleOrder}
-                  row={row}
-                />
-              </Fragment>
-            ))}
-          </tbody>
-        ) : null}
+        <tbody>
+          {items.map((row) => (
+            <Fragment key={row.orderRef}>
+              <OrderRowWithExpansion
+                actorRef={actorRef}
+                expandedOrder={expandedOrder}
+                onToggleOrder={onToggleOrder}
+                row={row}
+              />
+            </Fragment>
+          ))}
+        </tbody>
       </table>
-      {isEmpty ? (
+      {items.length === 0 ? (
         <div className="empty" role="status">
           {emptyTitle}
         </div>

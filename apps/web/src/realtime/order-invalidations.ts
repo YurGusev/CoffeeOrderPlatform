@@ -158,13 +158,13 @@ async function invalidateDetails(
   );
 }
 
-export async function invalidateOrderRegistry(
+export async function invalidateOrderList(
   client: QueryClient,
   isCurrent: () => boolean,
 ): Promise<void> {
   if (!isCurrent()) return;
   await client.invalidateQueries({
-    queryKey: ["orders", "registry"],
+    queryKey: ["orders", "list"],
     refetchType: "active",
   });
 }
@@ -175,23 +175,23 @@ export async function invalidateOrderHint(
   isCurrent: () => boolean,
 ): Promise<void> {
   if (!isCurrent()) return;
-  // Реестр инвалидируется до поиска detail-кэша: при закрытых строках
+  // Список инвалидируется до поиска detail-кэша: при закрытых строках
   // наблюдателя карточки нет, и early-return ниже оставил бы список устаревшим.
-  const registryInvalidation = invalidateOrderRegistry(client, isCurrent);
+  const listInvalidation = invalidateOrderList(client, isCurrent);
   const query = client
     .getQueryCache()
     .find({ queryKey: ["orders", "detail", hint.subjectRef], exact: true });
   if (!query) {
-    await registryInvalidation;
+    await listInvalidation;
     return;
   }
   const card = query.state.data as OrderCardResponse | undefined;
   if (card && BigInt(card.projectionVersion) >= BigInt(hint.ownerVersion)) {
-    await registryInvalidation;
+    await listInvalidation;
     return;
   }
   await Promise.all([
-    registryInvalidation,
+    listInvalidation,
     invalidateDetails(client, [query], isCurrent, hint.correlationId),
   ]);
 }
@@ -201,9 +201,9 @@ export async function invalidateExistingOrderDetails(
   isCurrent: () => boolean,
 ): Promise<void> {
   if (!isCurrent()) return;
-  const registryInvalidation = invalidateOrderRegistry(client, isCurrent);
+  const listInvalidation = invalidateOrderList(client, isCurrent);
   await Promise.all([
-    registryInvalidation,
+    listInvalidation,
     invalidateDetails(
       client,
       client.getQueryCache().findAll({ predicate: isOrderDetailQuery }),

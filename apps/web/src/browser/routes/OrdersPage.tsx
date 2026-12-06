@@ -2,16 +2,15 @@ import { useEffect, useState, type ReactElement } from "react";
 import { Button, Field, Loading } from "@coffee-platform/ui";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { ApiError } from "../api/client.js";
-import { formatMoney } from "../api/format.js";
-import type {
-  OrderRegistryMode,
-  OrderRegistryQuery,
-  OrderRegistrySort,
-} from "../api/order-registry.js";
-import { useOrdersRegistry } from "../api/remote.js";
+import type { OrderListQuery } from "../api/client.js";
+import { useOrderList } from "../api/remote.js";
 import { PageHeader } from "../app/PageHeader.js";
 import { useSession } from "../app/session.js";
 import { OrdersRegistry } from "../features/aurora/OrdersRegistry.js";
+import {
+  registryRowsFromOrderList,
+  type RegistrySort,
+} from "../features/aurora/registry-model.js";
 
 import { nextUtcCalendarDay } from "../../shared/time.js";
 
@@ -20,6 +19,9 @@ const statusFilters = [
   { label: "Черновики", value: "Draft" },
   { label: "Подтверждены", value: "Confirmed" },
 ] as const;
+
+const invoiceProjectionPending =
+  "Серверная проекция счетов появится вместе с W2";
 
 function dayStart(value: string | undefined): string | undefined {
   if (value === undefined || !/^\d{4}-\d{2}-\d{2}$/u.test(value))
@@ -41,34 +43,24 @@ export function OrdersPage(): ReactElement {
   const createdTo = params.get("createdTo") ?? undefined;
   const orderRef = params.get("orderRef") ?? undefined;
   const customerRef = params.get("customerRef") ?? undefined;
-  const segmentParam = params.get("segment");
   const cursor = params.get("cursor") ?? undefined;
   const [draftOrderRef, setDraftOrderRef] = useState(orderRef ?? "");
-  const [mode, setMode] = useState<OrderRegistryMode>("invoices");
-  const [sort, setSort] = useState<OrderRegistrySort>("createdAt:desc");
-  const [expandedGroups, setExpandedGroups] = useState<ReadonlySet<string>>(
-    () => new Set(),
-  );
+  const [sort, setSort] = useState<RegistrySort>("createdAt:desc");
   const [expandedOrder, setExpandedOrder] = useState<string | null>(null);
+  const [invoiceNotice, setInvoiceNotice] = useState(false);
 
   useEffect(() => {
     setDraftOrderRef(orderRef ?? "");
   }, [orderRef]);
 
   useEffect(() => {
-    setExpandedGroups(new Set());
     setExpandedOrder(null);
-  }, [params, mode, sort]);
+  }, [params, sort]);
 
   const createdFromInstant = dayStart(createdFrom);
   const createdToInstant = dayAfter(createdTo);
-  const segment =
-    segmentParam === "cart" || segmentParam === "review"
-      ? segmentParam
-      : undefined;
-  const query: OrderRegistryQuery = {
+  const query: OrderListQuery = {
     ...(status === "Draft" || status === "Confirmed" ? { status } : {}),
-    ...(segment === undefined ? {} : { segment }),
     ...(createdFromInstant === undefined
       ? {}
       : { createdFrom: createdFromInstant }),
@@ -76,13 +68,21 @@ export function OrdersPage(): ReactElement {
     ...(orderRef === undefined ? {} : { orderRef }),
     ...(customerRef === undefined ? {} : { customerRef }),
     ...(cursor === undefined ? {} : { cursor }),
-    sort,
   };
-  const registry = useOrdersRegistry(session.actorRef, mode, query);
-  const data = registry.data;
-  const groups = data?.mode === "invoices" ? data.groups : [];
+  const list = useOrderList(session.actorRef, query);
+  const pageRows = list.data
+    ? registryRowsFromOrderList(list.data.items)
+    : undefined;
+  // Контракт списка не поддерживает направление сортировки: переворачиваем
+  // только уже полученную страницу, не меняя набор и не запрашивая данные.
+  const rows =
+    pageRows === undefined
+      ? undefined
+      : sort === "createdAt:desc"
+        ? pageRows
+        : [...pageRows].reverse();
   const accessDenied =
-    registry.error instanceof ApiError && registry.error.problem.status === 403;
+    list.error instanceof ApiError && list.error.problem.status === 403;
   const hasFilters =
     status !== undefined ||
     createdFrom !== undefined ||
@@ -106,42 +106,16 @@ export function OrdersPage(): ReactElement {
     update({ orderRef: draftOrderRef.trim() || undefined });
   };
 
-  const changeMode = (next: OrderRegistryMode): void => {
-    if (next === mode) return;
-    setMode(next);
-    const nextParams = new URLSearchParams(params);
-    nextParams.delete("cursor");
-    setParams(nextParams);
-  };
-
   const toggleSort = (): void => {
     setSort((current) =>
       current === "createdAt:desc" ? "createdAt:asc" : "createdAt:desc",
     );
-    const nextParams = new URLSearchParams(params);
-    nextParams.delete("cursor");
-    setParams(nextParams);
-  };
-
-  const toggleGroup = (groupRef: string): void => {
-    const wasExpanded = expandedGroups.has(groupRef);
-    setExpandedGroups((current) => {
-      const next = new Set(current);
-      if (next.has(groupRef)) next.delete(groupRef);
-      else next.add(groupRef);
-      return next;
-    });
-    if (!wasExpanded) return;
-    const group = groups.find((item) => item.groupRef === groupRef);
-    if (group?.orders.some((row) => row.orderRef === expandedOrder))
-      setExpandedOrder(null);
   };
 
   const toggleOrder = (orderRef_: string): void => {
     setExpandedOrder((current) => (current === orderRef_ ? null : orderRef_));
   };
 
-  const summary = data?.summary;
   return (
     <>
       <PageHeader
@@ -150,27 +124,23 @@ export function OrdersPage(): ReactElement {
         summary={
           <>
             <div className="page-summary-metric">
-              <strong>{summary?.ordersTotal ?? "—"}</strong>
+              <strong>—</strong>
               <span>Всего заказов</span>
             </div>
             <div className="page-summary-metric">
-              <strong>{summary?.draftCount ?? "—"}</strong>
+              <strong>—</strong>
               <span>Черновики</span>
             </div>
             <div className="page-summary-metric">
-              <strong>{summary?.confirmedCount ?? "—"}</strong>
+              <strong>—</strong>
               <span>Подтверждены</span>
             </div>
             <div className="page-summary-metric">
-              <strong>{summary?.aromaReviewCount ?? "—"}</strong>
+              <strong>—</strong>
               <span>AROMA: проверка</span>
             </div>
             <div className="page-summary-metric">
-              <strong>
-                {summary === undefined
-                  ? "—"
-                  : formatMoney(summary.totalMinor, summary.currency)}
-              </strong>
+              <strong>—</strong>
               <span>Сумма заказов</span>
             </div>
           </>
@@ -179,7 +149,7 @@ export function OrdersPage(): ReactElement {
         Заказы
       </PageHeader>
       <section
-        aria-busy={registry.isFetching}
+        aria-busy={list.isFetching}
         className="surface search-surface registry-surface"
       >
         <div className="registry-toolbar">
@@ -237,17 +207,18 @@ export function OrdersPage(): ReactElement {
             role="group"
           >
             <button
-              aria-pressed={mode === "invoices"}
-              className={`registry-mode${mode === "invoices" ? " is-active" : ""}`}
-              onClick={() => changeMode("invoices")}
+              aria-disabled="true"
+              aria-pressed={false}
+              className="registry-mode"
+              onClick={() => setInvoiceNotice(true)}
+              title={invoiceProjectionPending}
               type="button"
             >
               По счетам
             </button>
             <button
-              aria-pressed={mode === "list"}
-              className={`registry-mode${mode === "list" ? " is-active" : ""}`}
-              onClick={() => changeMode("list")}
+              aria-pressed
+              className="registry-mode is-active"
               type="button"
             >
               Список
@@ -318,61 +289,53 @@ export function OrdersPage(): ReactElement {
             API
           </span>
         </div>
-        {registry.isPending ? (
-          <Loading label="Загружаем реестр заказов" />
+        {invoiceNotice ? (
+          <p className="registry-invoice-note" role="status">
+            {invoiceProjectionPending}
+          </p>
         ) : null}
+        {list.isPending ? <Loading label="Загружаем реестр заказов" /> : null}
         {accessDenied ? (
           <div className="registry-status" role="alert">
             <span className="registry-status-title">Недостаточно прав</span>
             <p>У текущего оператора нет доступа к разделу «Заказы».</p>
           </div>
-        ) : registry.isError ? (
+        ) : list.isError ? (
           <div className="registry-status" role="alert">
             <span className="registry-status-title">
               Реестр заказов недоступен
             </span>
-            <p>
-              Серверная проекция счетов не получена. Заказы не подменяются
-              локальной группировкой.
-            </p>
+            <p>Сервер не вернул список заказов. Повторите запрос.</p>
             <div className="registry-status-actions">
-              <Button
-                onPress={() => void registry.refetch()}
-                variant="secondary"
-              >
+              <Button onPress={() => void list.refetch()} variant="secondary">
                 Повторить
               </Button>
             </div>
           </div>
         ) : null}
-        {accessDenied || data === undefined ? null : (
+        {accessDenied || rows === undefined ? null : (
           <OrdersRegistry
             actorRef={session.actorRef}
-            data={data}
             emptyTitle={hasFilters ? "Заказы не найдены" : "Заказов пока нет"}
-            expandedGroups={expandedGroups}
             expandedOrder={expandedOrder}
+            items={rows}
             onSort={toggleSort}
-            onToggleGroup={toggleGroup}
             onToggleOrder={toggleOrder}
             sort={sort}
           />
         )}
-        {accessDenied || data === undefined ? null : (
+        {accessDenied || rows === undefined ? null : (
           <div className="reg-bottom">
             <span>
-              {data.page.positionCount} поз. · {data.page.unitCount} уп. ·{" "}
-              <strong>
-                {formatMoney(data.page.totalMinor, data.page.currency)}
-              </strong>
+              — поз. · — уп. · <strong>—</strong>
             </span>
           </div>
         )}
-        {accessDenied ? null : data?.nextCursor ? (
+        {accessDenied ? null : list.data?.nextCursor ? (
           <Button
             onPress={() => {
               const next = new URLSearchParams(params);
-              next.set("cursor", data.nextCursor ?? "");
+              next.set("cursor", list.data?.nextCursor ?? "");
               setParams(next);
             }}
             variant="quiet"

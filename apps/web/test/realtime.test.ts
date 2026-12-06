@@ -522,11 +522,11 @@ test("protocol owner-read failure is a fatal privacy barrier, not offline busine
   );
 });
 
-test("hint refreshes the registry when no detail query is observed", async () => {
+test("hint refreshes the orders list when no detail query is observed", async () => {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  const registryKey = ["orders", "registry", "invoices", {}] as const;
+  const registryKey = ["orders", "list", {}] as const;
   let reads = 0;
   const queryFn = async (): Promise<{ rows: number }> => {
     reads += 1;
@@ -549,11 +549,11 @@ test("hint refreshes the registry when no detail query is observed", async () =>
   }
 });
 
-test("stale hint does not refresh the registry after a session change", async () => {
+test("stale hint does not refresh the orders list after a session change", async () => {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  const registryKey = ["orders", "registry", "list", {}] as const;
+  const registryKey = ["orders", "list", {}] as const;
   let reads = 0;
   client.setQueryData(registryKey, { rows: 0 });
   const observer = new QueryObserver(client, {

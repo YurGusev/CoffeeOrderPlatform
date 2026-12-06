@@ -2146,6 +2146,20 @@
     font-weight: 600;
   }
 
+  .registry-mode[aria-disabled="true"] {
+    cursor: not-allowed;
+    opacity: 0.45;
+  }
+
+  .registry-invoice-note {
+    margin: 0;
+    padding: 8px 12px;
+    border: 1px dashed var(--cos-aurora-border);
+    border-radius: 10px;
+    color: var(--cos-aurora-muted);
+    font-size: 12px;
+  }
+
   .reglegend {
     display: flex;
     flex-wrap: wrap;

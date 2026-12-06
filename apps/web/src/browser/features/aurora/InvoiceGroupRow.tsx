@@ -1,9 +1,6 @@
 import type { ReactElement } from "react";
 import { formatMoney } from "../../api/format.js";
-import {
-  invoiceGroupSummary,
-  type InvoiceGroup,
-} from "../../api/order-registry.js";
+import { invoiceGroupSummary, type InvoiceGroup } from "./registry-model.js";
 
 export function InvoiceGroupRow({
   expanded,

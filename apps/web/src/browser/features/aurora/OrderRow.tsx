@@ -4,8 +4,8 @@ import {
   aromaLabel,
   aromaTone,
   firstInvoiceLabel,
-  type OrderRegistryRow,
-} from "../../api/order-registry.js";
+  type RegistryRow,
+} from "./registry-model.js";
 
 const statusLabels = {
   Confirmed: "Подтверждён",
@@ -27,12 +27,12 @@ export function OrderRow({
   flat: boolean;
   isExpanded: boolean;
   onToggleOrder: (orderRef: string) => void;
-  row: OrderRegistryRow;
+  row: RegistryRow;
 }>): ReactElement {
   const [date, time] = formatOrderCreatedAt(row.createdAt).split(", ");
   const invoice = firstInvoiceLabel(row.invoiceRefs);
-  const compositionSize = row.composition.firstItemSize;
-  const extra = row.composition.extraCount;
+  const compositionSize = row.composition?.firstItemSize ?? null;
+  const extra = row.composition?.extraCount ?? 0;
   return (
     <tr className={`registry-row${flat ? "" : " registry-row-nested"}`}>
       <td className="orderno">
@@ -49,8 +49,9 @@ export function OrderRow({
         </button>
         {flat ? (
           <span className="registry-sub">
-            {invoice.label}
-            {invoice.extra > 0 ? ` +${invoice.extra}` : ""}
+            {row.invoiceRefs.length === 0
+              ? "Счёт н/д"
+              : `${invoice.label}${invoice.extra > 0 ? ` +${invoice.extra}` : ""}`}
           </span>
         ) : null}
       </td>
@@ -64,7 +65,7 @@ export function OrderRow({
       </td>
       <td className="composition">
         <span className="registry-name">
-          {row.composition.firstItemName ?? "Без товаров"}
+          {row.composition?.firstItemName ?? "—"}
         </span>
         <span className="registry-sub">
           {compositionSize ?? "—"}
@@ -72,7 +73,9 @@ export function OrderRow({
         </span>
       </td>
       <td className="itemqty">
-        {row.linePositionCount} / {row.unitCount}
+        {row.linePositionCount === null || row.unitCount === null
+          ? "—"
+          : `${row.linePositionCount} / ${row.unitCount}`}
       </td>
       <td className="right">{row.weightLabel ?? "—"}</td>
       <td>

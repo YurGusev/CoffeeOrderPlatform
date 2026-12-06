@@ -20,11 +20,6 @@ import {
   SESSION_INVALIDATED,
   type OrderListQuery,
 } from "./client.js";
-import type {
-  OrderRegistryMode,
-  OrderRegistryQuery,
-  OrdersRegistryResponse,
-} from "./order-registry.js";
 import {
   clearPendingIntents,
   dismissRecoveryDiscardedWarning,
@@ -199,31 +194,6 @@ export function useOrderCard(
     ...(options.staleTime === undefined
       ? {}
       : { staleTime: options.staleTime }),
-  });
-}
-
-export function useOrdersRegistry(
-  actorRef: string,
-  mode: OrderRegistryMode,
-  input: OrderRegistryQuery,
-) {
-  const queryClient = useQueryClient();
-  const queryKey = queryKeys.ordersRegistry(mode, input);
-  return useQuery<OrdersRegistryResponse>({
-    queryKey,
-    queryFn: async ({ signal }) => {
-      const session = captureApplicationSession(actorRef);
-      try {
-        const result = await api.ordersRegistry(mode, input, signal);
-        assertApplicationSession(session);
-        return result;
-      } catch (error) {
-        const previousError = queryClient.getQueryState(queryKey)?.error;
-        if (isForbiddenSearchError(previousError)) throw previousError;
-        throw error;
-      }
-    },
-    staleTime: 30_000,
   });
 }
 

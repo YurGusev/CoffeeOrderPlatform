@@ -139,52 +139,6 @@ export function orderCard(
   };
 }
 
-type RegistryRowInput = Readonly<{
-  allowedActions: ReadonlyArray<"open-card" | "delete-order">;
-  createdAt: string;
-  firstItemName: string;
-  invoiceRefs: readonly string[];
-  linePositionCount: number;
-  orderRefValue: string;
-  payment?: Readonly<{
-    state: "paid" | "unpaid" | "unknown";
-    paidAt: string | null;
-  }>;
-  status: "Draft" | "Confirmed";
-  totalMinor: string | null;
-  unitCount: number;
-}>;
-
-function registryRow(input: RegistryRowInput) {
-  return {
-    orderRef: input.orderRefValue,
-    createdAt: input.createdAt,
-    status: input.status,
-    customer: {
-      customerRef,
-      displayName: "Иван Петров",
-      contactLabel: "+799••••4567",
-    },
-    invoiceRefs: input.invoiceRefs,
-    linePositionCount: input.linePositionCount,
-    unitCount: input.unitCount,
-    weightLabel: "250 г",
-    composition: {
-      firstItemName: input.firstItemName,
-      firstItemSize: "250 мл",
-      extraCount: 0,
-    },
-    totalMinor: input.totalMinor,
-    currency: "RUB",
-    aroma: {
-      state: input.status === "Confirmed" ? "InSync" : "NotRequested",
-      blockerCount: 0,
-    },
-    payment: input.payment ?? { state: "unpaid", paidAt: null },
-    allowedActions: input.allowedActions,
-  };
-}
-
 async function fulfillJson(
   route: Route,
   body: unknown,
@@ -299,10 +253,8 @@ async function installCommonMocks(
     orderUnavailable?: boolean;
     orderListNextCursor?: boolean;
     forbiddenOrders?: boolean;
-    registryNoInvoice?: boolean;
-    registryLagging?: boolean;
-    registryEmpty?: boolean;
-    registryFailureCount?: number;
+    orderListEmpty?: boolean;
+    orderListFailureCount?: number;
     orderFailureOnRefetch?: 403 | 404 | 503;
     orderFailureSequence?: readonly (403 | 404 | 503 | "divergent-200")[];
     orderRefetchUnavailableAfterConflict?: boolean;
@@ -319,7 +271,7 @@ async function installCommonMocks(
   let draftAttempt = 0;
   let firstPutAborted = false;
   let firstPutHeld = false;
-  let registryFailuresRemaining = options.registryFailureCount ?? 0;
+  let orderListFailuresRemaining = options.orderListFailureCount ?? 0;
   let releaseFirstPut = (): void => undefined;
   const firstPutGate = options.holdFirstPut
     ? new Promise<void>((resolve) => {
@@ -607,36 +559,17 @@ async function installCommonMocks(
       }
       return fulfillJson(route, customerResponse(), 201);
     }
-    if (
-      method === "GET" &&
-      (url.pathname === "/api/client-v1/order-registry/invoices" ||
-        url.pathname === "/api/client-v1/order-registry")
-    ) {
-      if (options.forbiddenOrders)
-        return fulfillJson(
-          route,
-          {
-            type: "about:blank",
-            title: "Forbidden",
-            status: 403,
-            code: "AUTHORIZATION_FORBIDDEN",
-            detail: "Actor cannot read orders",
-            instance: url.pathname,
-            correlationId: "00000000-0000-4000-8000-000000000017",
-            errors: [],
-          },
-          403,
-        );
-      if (registryFailuresRemaining > 0) {
-        registryFailuresRemaining -= 1;
+    if (url.pathname === "/api/client-v1/orders" && method === "GET") {
+      if (orderListFailuresRemaining > 0) {
+        orderListFailuresRemaining -= 1;
         return fulfillJson(
           route,
           {
             type: "about:blank",
             title: "Service Unavailable",
             status: 503,
-            code: "ORDER_PROJECTION_UNAVAILABLE",
-            detail: "Invoice projection is not available",
+            code: "ORDERS_UNAVAILABLE",
+            detail: "Orders are temporarily unavailable",
             instance: url.pathname,
             correlationId: "00000000-0000-4000-8000-000000000018",
             errors: [],
@@ -644,155 +577,8 @@ async function installCommonMocks(
           503,
         );
       }
-      if (options.registryEmpty) {
-        const emptyEnvelope = {
-          nextCursor: null,
-          summary: {
-            ordersTotal: 0,
-            draftCount: 0,
-            confirmedCount: 0,
-            aromaReviewCount: 0,
-            totalMinor: "0",
-            currency: "RUB",
-          },
-          page: {
-            positionCount: 0,
-            unitCount: 0,
-            totalMinor: "0",
-            currency: "RUB",
-          },
-          projection: {
-            state: options.registryLagging ? "lagging" : "ready",
-            watermark: "2026-09-28T12:00:00.000000Z",
-          },
-        };
-        return fulfillJson(
-          route,
-          url.pathname.endsWith("/invoices")
-            ? { ...emptyEnvelope, groups: [] }
-            : { ...emptyEnvelope, items: [] },
-        );
-      }
-      const status = url.searchParams.get("status");
-      const exactOrderRef = url.searchParams.get("orderRef");
-      const createdFrom = url.searchParams.get("createdFrom");
-      const createdTo = url.searchParams.get("createdTo");
-      const sort = url.searchParams.get("sort") ?? "createdAt:desc";
-      const filtered = [
-        registryRow({
-          orderRefValue: orderRef,
-          createdAt: "2026-09-28T12:00:00.000000Z",
-          status: "Draft",
-          invoiceRefs: ["inv_0001"],
-          linePositionCount: 1,
-          unitCount: 2,
-          firstItemName: "Капучино",
-          totalMinor: null,
-          allowedActions: ["open-card"],
-        }),
-        registryRow({
-          orderRefValue: confirmedOrderRef,
-          createdAt: "2026-09-27T12:00:00.000000Z",
-          status: "Confirmed",
-          invoiceRefs: ["inv_0001"],
-          linePositionCount: 1,
-          unitCount: 2,
-          firstItemName: "Латте",
-          totalMinor: "50000",
-          payment: { state: "paid", paidAt: "2026-09-27T12:05:00.000000Z" },
-          allowedActions: [],
-        }),
-        ...(options.registryNoInvoice
-          ? [
-              registryRow({
-                orderRefValue: "ord_01ARZ3NDEKTSV4RRFFQ69G5FAX",
-                createdAt: "2026-09-26T12:00:00.000000Z",
-                status: "Draft",
-                invoiceRefs: [],
-                linePositionCount: 1,
-                unitCount: 3,
-                firstItemName: "Эспрессо",
-                totalMinor: null,
-                allowedActions: ["open-card"],
-              }),
-            ]
-          : []),
-      ]
-        .filter((row) => status === null || row.status === status)
-        .filter(
-          (row) => exactOrderRef === null || row.orderRef === exactOrderRef,
-        )
-        .filter((row) => createdFrom === null || row.createdAt >= createdFrom)
-        .filter((row) => createdTo === null || row.createdAt < createdTo)
-        .sort((left, right) =>
-          sort === "createdAt:asc"
-            ? left.createdAt.localeCompare(right.createdAt)
-            : right.createdAt.localeCompare(left.createdAt),
-        );
-      const groups = new Map<string, typeof filtered>();
-      for (const row of filtered) {
-        const invoiceRef = row.invoiceRefs[0] ?? "no-invoice";
-        groups.set(invoiceRef, [...(groups.get(invoiceRef) ?? []), row]);
-      }
-      const toMinor = (rows: typeof filtered): string =>
-        rows
-          .reduce((total, row) => total + BigInt(row.totalMinor ?? "0"), 0n)
-          .toString();
-      const envelope = {
-        nextCursor:
-          options.orderListNextCursor && !url.searchParams.has("cursor")
-            ? "orders-next-page"
-            : null,
-        summary: {
-          ordersTotal: filtered.length,
-          draftCount: filtered.filter((row) => row.status === "Draft").length,
-          confirmedCount: filtered.filter((row) => row.status === "Confirmed")
-            .length,
-          aromaReviewCount: 0,
-          totalMinor: toMinor(filtered),
-          currency: "RUB",
-        },
-        page: {
-          positionCount: filtered.reduce(
-            (total, row) => total + row.linePositionCount,
-            0,
-          ),
-          unitCount: filtered.reduce((total, row) => total + row.unitCount, 0),
-          totalMinor: toMinor(filtered),
-          currency: "RUB",
-        },
-        projection: {
-          state: options.registryLagging ? "lagging" : "ready",
-          watermark: "2026-09-28T12:00:00.000000Z",
-        },
-      };
-      if (url.pathname.endsWith("/invoices"))
-        return fulfillJson(route, {
-          ...envelope,
-          groups: [...groups.entries()].map(([invoiceRef, rows]) => ({
-            groupRef: invoiceRef,
-            invoiceRef: invoiceRef === "no-invoice" ? null : invoiceRef,
-            orderCount: rows.length,
-            draftCount: rows.filter((row) => row.status === "Draft").length,
-            clientCount: new Set(rows.map((row) => row.customer.customerRef))
-              .size,
-            totals: {
-              positionCount: rows.reduce(
-                (total, row) => total + row.linePositionCount,
-                0,
-              ),
-              unitCount: rows.reduce((total, row) => total + row.unitCount, 0),
-              totalMinor: toMinor(rows),
-              currency: "RUB",
-            },
-            aroma: { inCartCount: 0, reviewCount: 0 },
-            partial: false,
-            orders: rows,
-          })),
-        });
-      return fulfillJson(route, { ...envelope, items: filtered });
-    }
-    if (url.pathname === "/api/client-v1/orders" && method === "GET") {
+      if (options.orderListEmpty)
+        return fulfillJson(route, { items: [], nextCursor: null });
       if (options.forbiddenOrders)
         return fulfillJson(
           route,
@@ -4122,27 +3908,29 @@ async function ordersCatalogFiltersAndCardReturn(
     Reflect.deleteProperty(globalThis, "Temporal");
   });
   await installCommonMocks(page, {
-    orderListNextCursor: true,
     initialItem: true,
+    orderListNextCursor: true,
   });
-  const registryRequests: URL[] = [];
   const listRequests: URL[] = [];
-  const cardRequests: URL[] = [];
+  const cardRequests: string[] = [];
+  const registryPaths: string[] = [];
   page.on("request", (request) => {
     const url = new URL(request.url());
-    if (
-      url.pathname === "/api/client-v1/order-registry/invoices" ||
-      url.pathname === "/api/client-v1/order-registry"
-    )
-      registryRequests.push(url);
+    if (url.pathname.includes("order-registry"))
+      registryPaths.push(url.pathname);
     if (url.pathname === "/api/client-v1/orders") listRequests.push(url);
-    if (url.pathname.startsWith("/api/client-v1/orders/"))
-      cardRequests.push(url);
+    if (
+      /^\/api\/client-v1\/orders\/ord_[0-9A-HJKMNP-TV-Z]{26}$/u.test(
+        url.pathname,
+      )
+    )
+      cardRequests.push(url.pathname);
   });
+  await page.setViewportSize({ height: 900, width: 1440 });
   await page.goto(`${origin}/app/orders`, { waitUntil: "networkidle" });
   await page.getByRole("heading", { name: "Заказы", exact: true }).waitFor();
 
-  // a4: 11 колонок, серверная сводка и легенда эталона 4.7.
+  // a4: 11 колонок, легенда эталона 4.7 и переключатель режимов.
   const headers = await page
     .locator("table.registry thead th")
     .evaluateAll((nodes) =>
@@ -4151,30 +3939,30 @@ async function ordersCatalogFiltersAndCardReturn(
   assert.equal(headers.length, 11);
   assert.equal(headers[0], "Счёт / заказ ↓");
   assert.equal(
-    await page.getByText("Сумма заказов", { exact: true }).count(),
-    1,
+    await page
+      .getByRole("button", { name: "Список", exact: true })
+      .getAttribute("aria-pressed"),
+    "true",
   );
   assert.equal(
     await page
-      .getByText(
-        "Нажмите счёт — откроются заказы. Нажмите заказ — откроются товары.",
-        { exact: true },
-      )
-      .count(),
-    1,
+      .getByRole("button", { name: "По счетам", exact: true })
+      .getAttribute("aria-disabled"),
+    "true",
   );
+  for (const text of [
+    "Нажмите счёт — откроются заказы. Нажмите заказ — откроются товары.",
+    "Поз. / шт. — разные позиции / количество упаковок",
+    "Счета, даты, фасовка, суммы и отметки оплаты — демо · оплата: нет API",
+  ])
+    assert.equal(await page.getByText(text, { exact: true }).count(), 1);
 
-  // a2: «По счетам» читает серверную проекцию, listOrders не вызывается.
-  assert.equal(
-    registryRequests[0]?.pathname,
-    "/api/client-v1/order-registry/invoices",
-  );
-  assert.equal(registryRequests[0]?.searchParams.get("limit"), "20");
-  assert.equal(registryRequests[0]?.searchParams.get("sort"), "createdAt:desc");
-  assert.equal(listRequests.length, 0);
+  // «Список» читает реальный GET /api/client-v1/orders; карточка не тянется.
+  assert.equal(listRequests.length, 1);
+  assert.equal(listRequests[0]?.searchParams.get("limit"), "20");
+  assert.equal(listRequests[0]?.searchParams.has("status"), false);
+  assert.equal(listRequests[0]?.searchParams.has("sort"), false);
   assert.equal(cardRequests.length, 0, "закрытые строки не тянут карточку");
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.getByText("Счёт № inv_0001").waitFor();
   assert.equal(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= window.innerWidth,
@@ -4183,116 +3971,62 @@ async function ordersCatalogFiltersAndCardReturn(
     "1440: страница не переполняется по горизонтали",
   );
   await capture(page, "orders-registry-invoices-1440.png");
-  await page.setViewportSize({ width: 1280, height: 900 });
 
-  // a1: счёт раскрывается до заказов, заказ — до позиций.
-  await page.getByText("Счёт № inv_0001").click();
-  await page.getByText(`№ ${orderRef}`).waitFor();
-  await page.getByText(`№ ${orderRef}`).click();
-  await page.getByText("Состав заказа").first().waitFor();
-  await page.getByText("Капучино").first().waitFor();
+  // «По счетам» отключён без HTTP до серверной проекции #423.
+  const listBeforeInvoiceMode = listRequests.length;
+  await page
+    .getByRole("button", { name: "По счетам", exact: true })
+    .dispatchEvent("click");
+  await page
+    .getByText("Серверная проекция счетов появится вместе с W2", {
+      exact: true,
+    })
+    .waitFor();
+  assert.equal(listRequests.length, listBeforeInvoiceMode);
+  assert.equal(cardRequests.length, 0);
+
+  // a1: строка заказа раскрывается до позиций без перехода в карточку.
+  await page.getByRole("button", { name: `№ ${orderRef}` }).click();
+  await page.getByText("Состав заказа", { exact: true }).first().waitFor();
+  await page.getByText("Капучино", { exact: true }).first().waitFor();
   await page.getByRole("link", { name: "Карточка" }).waitFor();
+  assert.equal(new URL(page.url()).pathname, "/app/orders");
   // a2: getOrderCard ровно один раз — для открытого заказа.
   await expect.poll(() => cardRequests.length).toBe(1);
-  assert.equal(cardRequests[0]?.pathname, `/api/client-v1/orders/${orderRef}`);
-  assert.equal(cardRequests[0]?.search, "");
+  assert.equal(cardRequests[0], `/api/client-v1/orders/${orderRef}`);
+  assert.equal(listRequests.length, listBeforeInvoiceMode);
 
-  // a4/P1-2: геометрия эталона 4.7 проверяется computed-стилями, а не текстом.
+  // a4/P1-2: геометрия эталона 4.7 проверяется computed-стилями.
   const style = (locator: Locator, property: string): Promise<string> =>
     locator.evaluate(
       (node, name) => getComputedStyle(node).getPropertyValue(name),
       property,
     );
-  const orderRow = page.locator("tr.registry-row").first();
-  const groupRow = page.locator("tr.registry-group").first();
-  const orderCells = orderRow.locator("td");
-  const groupCell = groupRow.locator("td").first();
-  const nestedNumber = page
-    .locator("tr.registry-row-nested td.orderno")
-    .first();
-  const composition = page.locator("tr.registry-row td.composition").first();
-  const detailCell = page.locator("td.detail-cell").first();
-  // Эталон 4.7 измерен в Chromium 1440×900: группа 32.015625px, строка 46.75px,
-  // плотные — 28.015625px и 39.453125px.
-  const height = async (locator: Locator): Promise<number> =>
-    Number.parseFloat(await style(locator, "height"));
   const assertHeight = async (
     locator: Locator,
     expected: number,
-    label: string,
   ): Promise<void> => {
-    const actual = await height(locator);
+    const height = Number.parseFloat(await style(locator, "height"));
     assert.ok(
-      Math.abs(actual - expected) <= 0.6,
-      `${label}: ${actual}px, эталон 4.7 ${expected}px`,
+      Math.abs(height - expected) <= 0.6,
+      `высота строки ${height}px не совпадает с эталоном ${expected}px`,
     );
   };
-  await assertHeight(groupCell, 32.015625, "стандартная группа");
-  await assertHeight(orderCells.first(), 46.75, "стандартная строка");
-  assert.equal(
-    await style(nestedNumber, "padding-left"),
-    "23px",
-    "вложенная строка с отступом 23px",
-  );
-  assert.equal(
-    await style(composition, "white-space"),
-    "normal",
-    "состав переносится",
-  );
-  assert.equal(
-    await style(composition, "max-width"),
-    "260px",
-    "состав шириной 260px",
-  );
-  for (const side of [
+  await assertHeight(page.locator("tr.registry-row").first(), 46.75);
+  const composition = page.locator("tr.registry-row td.composition").first();
+  assert.equal(await style(composition, "white-space"), "normal");
+  assert.equal(await style(composition, "max-width"), "260px");
+  const detailCell = page.locator("td.detail-cell").first();
+  for (const property of [
     "padding-top",
     "padding-right",
     "padding-bottom",
     "padding-left",
-  ] as const)
-    assert.equal(
-      await style(detailCell, side),
-      "0px",
-      `ячейка раскрытия ${side}=0`,
-    );
-  assert.equal(
-    await style(detailCell, "white-space"),
-    "normal",
-    "ячейка раскрытия переносит",
-  );
-  await page.setViewportSize({ width: 1440, height: 900 });
+  ])
+    assert.equal(await style(detailCell, property), "0px");
+  assert.equal(await style(detailCell, "white-space"), "normal");
   await capture(page, "orders-registry-expanded-invoices-1440.png");
-  await page.getByRole("button", { name: "Плотная", exact: true }).click();
-  await page.waitForTimeout(150);
-  await assertHeight(orderCells.first(), 39.453125, "плотная строка");
-  await assertHeight(groupCell, 28.015625, "плотная группа");
-  await capture(page, "orders-registry-expanded-tight-1440.png");
-  await page.getByRole("button", { name: "Обычная", exact: true }).click();
-  await page.waitForTimeout(150);
-  await assertHeight(
-    orderCells.first(),
-    46.75,
-    "строка после возврата плотности",
-  );
-  await page.setViewportSize({ width: 800, height: 900 });
-  await capture(page, "orders-registry-expanded-invoices-800.png");
-  await page.setViewportSize({ width: 1280, height: 900 });
-  // a2/a3: закрытая строка не делает повторный GET карточки.
-  await page.getByText(`№ ${orderRef}`).click();
-  await expect.poll(() => page.locator(".registry-detail").count()).toBe(0);
-  assert.equal(cardRequests.length, 1);
-
-  // a1: «Список» — плоские строки, раскрытие без перехода в карточку.
-  await page.getByRole("button", { name: "Список", exact: true }).click();
-  await page.getByText(`№ ${orderRef}`).waitFor();
-  assert.equal(new URL(page.url()).pathname, "/app/orders");
-  assert.equal(await page.getByText("Счёт № inv_0001").count(), 0);
-  await page.getByText(`№ ${orderRef}`).click();
-  await page.getByText("Состав заказа").first().waitFor();
-  assert.equal(new URL(page.url()).pathname, "/app/orders");
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await capture(page, "orders-registry-expanded-list-1440.png");
-  await page.setViewportSize({ width: 800, height: 900 });
+  await page.setViewportSize({ height: 900, width: 800 });
   assert.equal(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= window.innerWidth,
@@ -4300,125 +4034,111 @@ async function ordersCatalogFiltersAndCardReturn(
     true,
     "800: страница не переполняется по горизонтали",
   );
-  await capture(page, "orders-registry-list-800.png");
-  await page.setViewportSize({ width: 1280, height: 900 });
+  await capture(page, "orders-registry-expanded-invoices-800.png");
+  await page.setViewportSize({ height: 900, width: 1440 });
 
-  // Фильтры серверного реестра и курсорная пагинация.
+  // a3: закрытая строка не тянет карточку повторно.
+  await page.getByRole("button", { name: `№ ${orderRef}` }).click();
+  await expect(page.locator(".registry-detail")).toHaveCount(0);
+  assert.equal(cardRequests.length, 1);
+
+  // Сортировка меняет только направление уже полученной страницы.
+  const listBeforeSort = listRequests.length;
+  await page.getByRole("button", { name: "Счёт / заказ ↓" }).click();
+  await page.getByRole("button", { name: "Счёт / заказ ↑" }).waitFor();
+  assert.equal(listRequests.length, listBeforeSort);
+  assert.match(
+    await page.locator("button.registry-order-toggle").first().innerText(),
+    new RegExp(confirmedOrderRef, "u"),
+  );
+
+  // Фильтры и поиск уходят в listOrders без курсора.
   await page.getByLabel("Создан по (UTC)").fill("2026-12-31");
   await expect
-    .poll(() => registryRequests.at(-1)?.searchParams.get("createdTo"))
+    .poll(() => listRequests.at(-1)?.searchParams.get("createdTo"))
     .toBe("2027-01-01T00:00:00.000000Z");
-
-  await page.getByLabel("Статус заказа").selectOption("Confirmed");
-  await expect(page).toHaveURL(
-    (url) =>
-      url.searchParams.get("status") === "Confirmed" &&
-      !url.searchParams.has("cursor"),
-  );
-  await page.getByText(`№ ${confirmedOrderRef}`).waitFor();
-  assert.equal(await page.getByText(`№ ${orderRef}`).count(), 0);
-
-  await page
-    .getByRole("textbox", { name: "Номер заказа" })
-    .fill(confirmedOrderRef);
-  await page.getByRole("button", { name: "Найти", exact: true }).click();
-  await expect(page).toHaveURL(
-    (url) =>
-      url.searchParams.get("orderRef") === confirmedOrderRef &&
-      url.searchParams.get("status") === "Confirmed",
-  );
-
-  await page.getByRole("button", { name: "Сбросить фильтры" }).click();
-  await expect(page).toHaveURL(
-    (url) =>
-      !url.searchParams.has("status") && !url.searchParams.has("orderRef"),
-  );
-  await page.getByText(`№ ${orderRef}`).waitFor();
-  await page.getByRole("button", { name: "Следующая страница" }).click();
-  await expect(page).toHaveURL(
-    (url) => url.searchParams.get("cursor") === "orders-next-page",
-  );
-
-  // «Карточка» ведёт на отдельный маршрут и возвращает в реестр.
-  await page.getByText(`№ ${orderRef}`).click();
-  await page.getByRole("link", { name: "Карточка" }).click();
-  await expect(page).toHaveURL(
-    (url) => url.pathname === `/app/orders/${orderRef}`,
-  );
-  await page.goBack();
-  await expect(page).toHaveURL(
-    (url) => url.searchParams.get("cursor") === "orders-next-page",
-  );
-  await page.getByRole("heading", { name: "Заказы", exact: true }).waitFor();
-  await page.close();
-
-  const forbidden = await context.newPage();
-  await installCommonMocks(forbidden, { forbiddenOrders: true });
-  await forbidden.goto(`${origin}/app/orders`, { waitUntil: "networkidle" });
-  await forbidden.getByText("Недостаточно прав", { exact: true }).waitFor();
-  assert.equal(await forbidden.getByText(`№ ${orderRef}`).count(), 0);
-  await forbidden.close();
-}
-
-async function ordersRegistryStates(context: BrowserContext): Promise<void> {
-  const groupNames = async (page: Page): Promise<string[]> =>
-    page
-      .locator("tr.registry-group .groupname")
-      .evaluateAll((nodes) =>
-        nodes.map((node) =>
-          (node.textContent ?? "").replace(/^[›⌄]\s*/u, "").trim(),
-        ),
-      );
-
-  // a1/D3: «Без счёта» — последняя группа; в «Списке» счёт не теряется.
-  const noInvoice = await context.newPage();
-  await installCommonMocks(noInvoice, { registryNoInvoice: true });
-  await noInvoice.goto(`${origin}/app/orders`, { waitUntil: "networkidle" });
-  await noInvoice.getByText("Счёт № inv_0001").waitFor();
-  assert.deepEqual(await groupNames(noInvoice), [
-    "Счёт № inv_0001",
-    "Без счёта",
-  ]);
-  await noInvoice.getByRole("button", { name: "Список", exact: true }).click();
-  await noInvoice.getByText("Без счёта", { exact: true }).first().waitFor();
-  assert.equal(await noInvoice.getByText("Счёт № inv_0001").count(), 0);
-  await noInvoice.close();
-
-  // D6: при отставании проекции группа «Без счёта» скрыта, счётная остаётся.
-  const lagging = await context.newPage();
-  await installCommonMocks(lagging, {
-    registryNoInvoice: true,
-    registryLagging: true,
-  });
-  await lagging.goto(`${origin}/app/orders`, { waitUntil: "networkidle" });
-  await lagging.getByText("Счёт № inv_0001").waitFor();
+  await page.getByRole("button", { name: "Подтверждены", exact: true }).click();
+  await expect
+    .poll(() => listRequests.at(-1)?.searchParams.get("status"))
+    .toBe("Confirmed");
+  assert.equal(listRequests.at(-1)?.searchParams.has("cursor"), false);
+  await page.getByRole("button", { name: `№ ${confirmedOrderRef}` }).waitFor();
   assert.equal(
-    await lagging.getByText("Без счёта", { exact: true }).count(),
+    await page.getByRole("button", { name: `№ ${orderRef}` }).count(),
     0,
   );
-  await lagging.close();
+  await page.getByLabel("Номер заказа").fill(confirmedOrderRef);
+  await page.getByRole("button", { name: "Найти" }).click();
+  await expect
+    .poll(() => listRequests.at(-1)?.searchParams.get("orderRef"))
+    .toBe(confirmedOrderRef);
+  await page.getByRole("button", { name: "Сбросить фильтры" }).click();
+  await expect
+    .poll(() => new URL(page.url()).searchParams.has("status"))
+    .toBe(false);
+  assert.equal(new URL(page.url()).searchParams.has("orderRef"), false);
+  await page.getByRole("button", { name: `№ ${orderRef}` }).waitFor();
 
-  // D9: пусто без фильтров и после поиска — разные тексты эталона.
-  const empty = await context.newPage();
-  await installCommonMocks(empty, { registryEmpty: true });
-  await empty.goto(`${origin}/app/orders`, { waitUntil: "networkidle" });
-  await empty.getByText("Заказов пока нет", { exact: true }).waitFor();
-  await empty.getByRole("textbox", { name: "Номер заказа" }).fill(orderRef);
-  await empty.getByRole("button", { name: "Найти", exact: true }).click();
-  await empty.getByText("Заказы не найдены", { exact: true }).waitFor();
-  await empty.close();
+  // Курсор — реальный nextCursor из контракта списка.
+  await page.getByRole("button", { name: "Следующая страница" }).click();
+  await expect
+    .poll(() => listRequests.at(-1)?.searchParams.get("cursor"))
+    .toBe("orders-next-page");
 
-  // D9: ошибка загрузки — строка в области таблицы с «Повторить», затем восстановление.
-  const failing = await context.newPage();
-  await installCommonMocks(failing, { registryFailureCount: 2 });
-  await failing.goto(`${origin}/app/orders`, { waitUntil: "networkidle" });
-  await failing.getByText("Реестр заказов недоступен").waitFor();
-  assert.equal(await failing.locator(".registry-status").count(), 1);
-  assert.equal(await failing.locator("table.registry").count(), 0);
-  await failing.getByRole("button", { name: "Повторить" }).click();
-  await failing.getByText("Счёт № inv_0001").waitFor();
-  assert.equal(await failing.locator("table.registry").count(), 1);
-  await failing.close();
+  // «Карточка» — единственный переход на отдельный маршрут.
+  await page.getByRole("button", { name: `№ ${orderRef}` }).click();
+  await page.getByRole("link", { name: "Карточка" }).click();
+  await expect
+    .poll(() => new URL(page.url()).pathname)
+    .toBe(`/app/orders/${orderRef}`);
+
+  // Ни один запрос не ушёл на несуществующий order-registry.
+  assert.deepEqual(registryPaths, []);
+
+  const forbiddenPage = await context.newPage();
+  await installCommonMocks(forbiddenPage, { forbiddenOrders: true });
+  await forbiddenPage.goto(`${origin}/app/orders`, {
+    waitUntil: "networkidle",
+  });
+  await forbiddenPage.getByText("Недостаточно прав", { exact: true }).waitFor();
+  assert.equal(
+    await forbiddenPage.locator("tr.registry-row").count(),
+    0,
+    "403 не подменяется строками",
+  );
+  await forbiddenPage.close();
+  await page.close();
+}
+
+async function ordersListStates(context: BrowserContext): Promise<void> {
+  {
+    const page = await context.newPage();
+    await installCommonMocks(page, { orderListEmpty: true });
+    await page.goto(`${origin}/app/orders`, { waitUntil: "networkidle" });
+    await page.getByText("Заказов пока нет", { exact: true }).waitFor();
+    assert.equal(
+      await page.getByText("Заказы не найдены", { exact: true }).count(),
+      0,
+    );
+    await page.getByLabel("Номер заказа").fill(orderRef);
+    await page.getByRole("button", { name: "Найти" }).click();
+    await page.getByText("Заказы не найдены", { exact: true }).waitFor();
+    await page.close();
+  }
+  {
+    const page = await context.newPage();
+    await installCommonMocks(page, { orderListFailureCount: 2 });
+    await page.goto(`${origin}/app/orders`, { waitUntil: "networkidle" });
+    await page
+      .getByText("Реестр заказов недоступен", { exact: true })
+      .waitFor();
+    assert.equal(await page.locator(".registry-status").count(), 1);
+    assert.equal(await page.locator("table.registry").count(), 0);
+    await page.getByRole("button", { name: "Повторить" }).click();
+    await page.locator("tr.registry-row").first().waitFor();
+    assert.equal(await page.locator("table.registry").count(), 1);
+    await page.close();
+  }
 }
 
 async function routeSemantics(context: BrowserContext): Promise<void> {
@@ -6216,39 +5936,36 @@ async function realtimeScenarios(
     fixture.deny(false);
   }
   assert.ok(executed >= 8, "realtime group cannot report a vacuous pass");
-  // Realtime инвалидирует реестр заказов; закрытая строка не тянет карточку.
+  // Realtime инвалидирует список заказов; закрытая строка не тянет карточку.
   {
     const page = await context.newPage();
     await installCommonMocks(page, { nativeRealtime: true });
-    const registryReads: string[] = [];
+    const listReads: string[] = [];
     const cardReads: string[] = [];
     page.on("request", (request) => {
       const url = new URL(request.url());
-      if (url.pathname.startsWith("/api/client-v1/order-registry"))
-        registryReads.push(url.pathname);
-      if (url.pathname.startsWith("/api/client-v1/orders/"))
+      if (url.pathname === "/api/client-v1/orders")
+        listReads.push(url.pathname);
+      if (url.pathname.startsWith("/api/client-v1/orders/ord_"))
         cardReads.push(url.pathname);
     });
     await page.goto(`${origin}/app/orders`, { waitUntil: "domcontentloaded" });
-    await page.getByText("Счёт № inv_0001").waitFor();
+    await page.getByRole("button", { name: `№ ${orderRef}` }).waitFor();
     await waitStream(fixture);
-    await expect.poll(() => registryReads.length).toBeGreaterThan(0);
+    await expect.poll(() => listReads.length).toBeGreaterThan(0);
     assert.equal(cardReads.length, 0);
-    const baseline = registryReads.length;
+    const baseline = listReads.length;
     fixture.frame("resource-invalidated.v1", hintFrame("2"));
-    await expect.poll(() => registryReads.length).toBeGreaterThan(baseline);
-    await page.getByText("Счёт № inv_0001").waitFor();
+    await expect.poll(() => listReads.length).toBeGreaterThan(baseline);
+    await page.getByRole("button", { name: `№ ${orderRef}` }).waitFor();
     assert.equal(cardReads.length, 0, "закрытая строка не тянет карточку");
-    const afterListRefresh = registryReads.length;
-    await page.getByText("Счёт № inv_0001").click();
-    await page.getByText(`№ ${orderRef}`).click();
+    const afterListRefresh = listReads.length;
+    await page.getByRole("button", { name: `№ ${orderRef}` }).click();
     await expect.poll(() => cardReads.length).toBe(1);
     fixture.frame("resource-invalidated.v1", hintFrame("3"));
-    await expect
-      .poll(() => registryReads.length)
-      .toBeGreaterThan(afterListRefresh);
+    await expect.poll(() => listReads.length).toBeGreaterThan(afterListRefresh);
     await expect.poll(() => cardReads.length).toBe(2);
-    passed("registry-invalidation-refreshes-list-without-closed-card-reads");
+    passed("list-invalidation-refreshes-list-without-closed-card-reads");
     await closeRealtimePage(page, fixture);
   }
   return executed;
@@ -6310,7 +6027,7 @@ async function main(): Promise<void> {
     if (["all", "routes", "registry"].includes(group))
       await ordersCatalogFiltersAndCardReturn(context);
     if (["all", "routes", "registry"].includes(group))
-      await ordersRegistryStates(context);
+      await ordersListStates(context);
     if (["all", "routes"].includes(group)) await newOrderComposer(context);
     if (["all", "routes"].includes(group))
       await newOrderCategoryFilters(context);
