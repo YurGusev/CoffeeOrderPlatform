@@ -97,7 +97,7 @@
     "test:web-foundation": "node --experimental-strip-types apps/web/test/ui-foundation.spec.ts",
     "test:web-operator": "node --experimental-strip-types apps/web/test/operator-flow.spec.ts",
     "test:web-routes": "pnpm web:build && WEB_TEST_GROUP=routes node --experimental-strip-types apps/web/test/operator-flow.spec.ts",
-    "test:web-queries": "vitest run apps/web/test/query-policy.test.ts apps/web/test/order-cache.test.ts apps/web/test/registry-model.test.ts apps/web/test/time.test.ts apps/web/test/format.test.ts apps/web/test/ulid.test.ts apps/web/test/schema.test.ts",
+    "test:web-queries": "vitest run apps/web/test/catalog-view.test.ts apps/web/test/query-policy.test.ts apps/web/test/order-cache.test.ts apps/web/test/registry-model.test.ts apps/web/test/time.test.ts apps/web/test/format.test.ts apps/web/test/ulid.test.ts apps/web/test/schema.test.ts",
     "test:web-idempotency": "pnpm exec vitest run apps/web/test/idempotency.test.ts && pnpm web:build && WEB_TEST_GROUP=idempotency node --experimental-strip-types apps/web/test/operator-flow.spec.ts",
     "test:web-accessibility": "pnpm web:build && WEB_TEST_GROUP=accessibility node --experimental-strip-types apps/web/test/operator-flow.spec.ts",
     "test:playwright": "node verification/launch/v1/scenarios/browser.mjs",

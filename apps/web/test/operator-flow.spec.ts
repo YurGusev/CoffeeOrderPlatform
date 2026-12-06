@@ -41,10 +41,14 @@ const grindHash = "b".repeat(64);
 const replacementGrindHash = "c".repeat(64);
 const screenshotDir = process.env.WEB_SCREENSHOT_DIR;
 
-async function capture(page: Page, name: string): Promise<void> {
+async function capture(
+  page: Page,
+  name: string,
+  fullPage = true,
+): Promise<void> {
   if (!screenshotDir) return;
   await mkdir(screenshotDir, { recursive: true });
-  await page.screenshot({ fullPage: true, path: resolve(screenshotDir, name) });
+  await page.screenshot({ fullPage, path: resolve(screenshotDir, name) });
 }
 
 export function customerSummary() {
@@ -77,11 +81,12 @@ export function orderCard(
   sourceGrindKeyHash?: string,
   aromaBlockerCode:
     "MAPPING_MISSING" | "AROMA_QUANTITY_NOT_SUPPORTED" = "MAPPING_MISSING",
+  projectionVersion = version,
 ) {
   return {
     orderRef,
     version,
-    projectionVersion: version,
+    projectionVersion,
     status,
     customer: { customerRef, displayName: "Иван Петров" },
     items: withItem
@@ -190,6 +195,8 @@ type MockTelemetry = Readonly<{
     }>
   >;
   putReplayOnly: boolean[];
+  orderReadVersions: string[];
+  orderReadProjectionVersions: string[];
   logoutRequests: string[];
   quoteRequests: string[];
   putRequests: string[];
@@ -225,13 +232,21 @@ async function installCommonMocks(
     incrementOrderVersions?: boolean;
     composerExcludesProduct?: string;
     composerCustomerPages?: boolean;
+    referenceParity?: boolean;
     composerGrindOptions?: boolean;
+    catalogManyGrinds?: boolean;
     catalogRefetchFailure?: Readonly<{ query: string; status: 403 | 503 }>;
     catalogRefetchFailureSequence?: Readonly<{
       query: string;
       statuses: readonly (200 | 403 | 503)[];
     }>;
     conflictPut?: boolean;
+    conflictPutAt?: number;
+    initialOrderVersion?: string;
+    initialOrderProjectionVersion?: string;
+    staleConflictRead?: boolean;
+    staleProjectionConflict?: boolean;
+    confirmConflict?: boolean;
     customerNextCursor?: boolean;
     customersUnavailable?: boolean;
     grindSelectionRefresh?: boolean;
@@ -269,6 +284,7 @@ async function installCommonMocks(
   } = {},
 ): Promise<MockTelemetry> {
   let draftAttempt = 0;
+  let confirmConflictTriggered = false;
   let firstPutAborted = false;
   let firstPutHeld = false;
   let orderListFailuresRemaining = options.orderListFailureCount ?? 0;
@@ -302,11 +318,13 @@ async function installCommonMocks(
       )
     : options.initialItem
       ? orderCard(
-          options.conflictPut ? "1" : "2",
+          options.initialOrderVersion ?? (options.conflictPut ? "1" : "2"),
           "Draft",
           true,
           "NotRequested",
           options.initialItemGrind ? grindHash : undefined,
+          undefined,
+          options.initialOrderProjectionVersion,
         )
       : orderCard();
   if (options.expiredDraftQuote && current.pricing) {
@@ -332,6 +350,8 @@ async function installCommonMocks(
   const putRequests: string[] = [];
   const putIntentKeys: string[] = [];
   const putReplayOnly: boolean[] = [];
+  const orderReadVersions: string[] = [];
+  const orderReadProjectionVersions: string[] = [];
   let quotedCanonicalQuantity = "2";
   const reconciliationExpectedVersions: string[] = [];
   const reconciliationKeys: string[] = [];
@@ -349,6 +369,8 @@ async function installCommonMocks(
     putRequests,
     putIntentKeys,
     putReplayOnly,
+    orderReadVersions,
+    orderReadProjectionVersions,
     reconciliationReasons: [],
     reconciliationExpectedVersions,
     reconciliationKeys,
@@ -509,6 +531,18 @@ async function installCommonMocks(
         );
       if (options.malformedCustomers)
         return fulfillJson(route, { items: "invalid", nextCursor: null });
+      if (options.referenceParity) {
+        return fulfillJson(route, {
+          items: [
+            {
+              ...customerSummary(),
+              displayName: "Анна Смирнова",
+              phone: "+79990000000",
+            },
+          ],
+          nextCursor: null,
+        });
+      }
       if (options.composerCustomerPages) {
         const customer = {
           ...customerSummary(),
@@ -762,6 +796,8 @@ async function installCommonMocks(
           503,
         );
       }
+      orderReadVersions.push(current.version);
+      orderReadProjectionVersions.push(current.projectionVersion);
       return fulfillJson(route, current);
     }
     if (
@@ -821,9 +857,12 @@ async function installCommonMocks(
           catalogFailureStatus,
         );
       }
-      let grindOptions = [
-        { sourceGrindKeyHash: grindHash, displayName: "Мелкий помол" },
-      ];
+      let grindOptions = options.catalogManyGrinds
+        ? Array.from({ length: 10 }, (_, index) => ({
+            sourceGrindKeyHash: `${"d".repeat(62)}${String(index + 1).padStart(2, "0")}`,
+            displayName: `Помол ${index + 1}`,
+          }))
+        : [{ sourceGrindKeyHash: grindHash, displayName: "Мелкий помол" }];
       if (options.composerGrindOptions) {
         grindOptions.push({
           sourceGrindKeyHash: replacementGrindHash,
@@ -841,7 +880,49 @@ async function installCommonMocks(
             },
           ];
       }
+      if (options.referenceParity) {
+        const referenceProducts = [
+          ["Бразилия Сантос", "Кофе", coffeeSourceKey, "65000", "gram", "A1"],
+          ["Эфиопия Сидамо", "Кофе", coffeeSourceKey, "82000", "gram", "A2"],
+          ["Эрл Грей", "Чай", teaSourceKey, "32000", "gram", "A3"],
+          ["Колумбия Супремо", "Кофе", coffeeSourceKey, "125000", "gram", "A4"],
+          ["Молочный улун", "Чай", teaSourceKey, "47000", "gram", "A5"],
+          ["Гватемала Антигуа", "Кофе", coffeeSourceKey, "89000", "gram", "A6"],
+          ["Руанда Ньямашеке", "Кофе", coffeeSourceKey, "95000", "gram", "A7"],
+          ["Сенча", "Чай", teaSourceKey, "36000", "gram", "A8"],
+          ["House Blend", "Кофе", coffeeSourceKey, "219000", "kilogram", "A9"],
+        ] as const;
+        return fulfillJson(route, {
+          snapshotRevision: "7",
+          items: referenceProducts.map(
+            ([name, categoryName, categoryCode, priceMinor, unit, suffix]) => ({
+              productRef: `prd_01ARZ3NDEKTSV4RRFFQ69G5F${suffix}`,
+              variantRef: `var_01ARZ3NDEKTSV4RRFFQ69G5F${suffix}`,
+              displayName: name,
+              categoryCode,
+              categoryName,
+              prices: {
+                supplierUnitMinor: priceMinor,
+                saleUnitMinor: priceMinor,
+                currency: "RUB",
+              },
+              unit,
+              availability: "Available",
+              mappingAvailable: true,
+              grindOptions: [],
+            }),
+          ),
+          nextCursor: null,
+        });
+      }
+      const countsByAvailability =
+        family === coffeeFamily
+          ? { Available: 3, Stopped: 0, Unavailable: 1 }
+          : family === teaFamily
+            ? { Available: 2, Stopped: 0, Unavailable: 0 }
+            : { Available: 5, Stopped: 0, Unavailable: 1 };
       return fulfillJson(route, {
+        countsByAvailability,
         snapshotRevision: "7",
         items: [
           {
@@ -894,6 +975,7 @@ async function installCommonMocks(
             availability: "Available",
             mappingAvailable: !options.catalogMappingUnavailable,
             grindOptions,
+            grindOptionCount: grindOptions.length,
           },
           ...(options.multipleCatalogProducts
             ? [
@@ -920,6 +1002,7 @@ async function installCommonMocks(
                   availability: "Available",
                   mappingAvailable: true,
                   grindOptions: [],
+                  grindOptionCount: 0,
                 },
               ]
             : []),
@@ -1065,14 +1148,61 @@ async function installCommonMocks(
           },
           409,
         );
-      if (options.conflictPut && putRequest.expectedVersion === "1") {
+      const putAttempt = putRequests.length;
+      const staleConflictThisPut =
+        options.staleConflictRead === true && putAttempt === 1;
+      const staleProjectionThisPut =
+        options.staleProjectionConflict === true && putAttempt === 1;
+      if (staleConflictThisPut) {
+        current = orderCard("5", "Draft", true);
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        current = orderCard("4", "Draft", true);
+      }
+      if (staleProjectionThisPut) {
+        current = orderCard(
+          "5",
+          "Draft",
+          true,
+          "NotRequested",
+          undefined,
+          undefined,
+          "7",
+        );
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        current = orderCard(
+          "5",
+          "Draft",
+          true,
+          "NotRequested",
+          undefined,
+          undefined,
+          "6",
+        );
+      }
+      const conflictThisPut =
+        staleConflictThisPut ||
+        staleProjectionThisPut ||
+        (options.conflictPutAt !== undefined
+          ? putAttempt === options.conflictPutAt
+          : options.conflictPut && putRequest.expectedVersion === "1");
+      if (conflictThisPut) {
         if (options.orderRefetchUnavailableAfterConflict)
           orderRefetchFailuresRemaining = 2;
-        current = orderCard(
-          "4",
-          options.conflictRefetchConfirmed ? "Confirmed" : "Draft",
-          true,
-        );
+        current = staleProjectionThisPut
+          ? orderCard(
+              "5",
+              "Draft",
+              true,
+              "NotRequested",
+              undefined,
+              undefined,
+              "6",
+            )
+          : orderCard(
+              "4",
+              options.conflictRefetchConfirmed ? "Confirmed" : "Draft",
+              true,
+            );
         return fulfillJson(
           route,
           {
@@ -1130,6 +1260,26 @@ async function installCommonMocks(
       url.pathname === `/api/client-v1/orders/${orderRef}/commands/confirm` &&
       method === "POST"
     ) {
+      if (options.confirmConflict && !confirmConflictTriggered) {
+        confirmConflictTriggered = true;
+        if (options.orderRefetchUnavailableAfterConflict)
+          orderRefetchFailuresRemaining = 2;
+        current = orderCard("4", "Draft", true);
+        return fulfillJson(
+          route,
+          {
+            type: "about:blank",
+            title: "Order changed",
+            status: 409,
+            code: "ORDER_VERSION_CONFLICT",
+            detail: "Заказ изменился на сервере",
+            instance: url.pathname,
+            correlationId: "00000000-0000-4000-8000-000000000004",
+            errors: [],
+          },
+          409,
+        );
+      }
       current = orderCard(
         options.incrementOrderVersions
           ? String(Number(current.version) + 1)
@@ -1534,7 +1684,7 @@ async function happyPath(context: BrowserContext): Promise<void> {
     "Проверка расхождения оператором",
   ]);
   await assertNoSeriousA11y(page, "happy path");
-  for (const width of [375, 768, 1280]) {
+  for (const width of [375, 768, 800, 1280]) {
     await page.setViewportSize({ width, height: 900 });
     const size = await page.evaluate(() => ({
       client: document.documentElement.clientWidth,
@@ -1544,7 +1694,7 @@ async function happyPath(context: BrowserContext): Promise<void> {
       size.scroll <= size.client + 1,
       `${width}px overflow: ${JSON.stringify(size)}`,
     );
-    if (width === 375 || width === 1280)
+    if (width === 375 || width === 800 || width === 1280)
       await capture(page, `order-${width}.png`);
   }
   const events = await browserTelemetry(page);
@@ -1649,13 +1799,34 @@ async function directProductLinkWithoutReadShowsExplicitState(
   await page.close();
 }
 
+async function newOrderEmptyParity(context: BrowserContext): Promise<void> {
+  const page = await context.newPage();
+  await installCommonMocks(page, { referenceParity: true });
+  await page.goto(`${origin}/app/orders/new`, { waitUntil: "networkidle" });
+  await page.getByRole("heading", { name: "Новый заказ" }).waitFor();
+  await page
+    .getByRole("combobox", { name: "Клиент" })
+    .selectOption(customerRef);
+  await page.getByText("Бразилия Сантос", { exact: true }).first().waitFor();
+  await page.evaluate(() =>
+    (document.activeElement as HTMLElement | null)?.blur(),
+  );
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await capture(page, "new-order-empty-1440.png", false);
+  await page.setViewportSize({ width: 800, height: 900 });
+  await capture(page, "new-order-empty-800.png", false);
+  await page.close();
+}
+
 async function newOrderComposer(context: BrowserContext): Promise<void> {
   const page = await context.newPage();
   const mappedOnlyQueries: Array<string | null> = [];
+  const catalogQueries: Array<URLSearchParams> = [];
   page.on("request", (request) => {
     const url = new URL(request.url());
     if (url.pathname === "/api/client-v1/catalog/products") {
       mappedOnlyQueries.push(url.searchParams.get("mappedOnly"));
+      catalogQueries.push(url.searchParams);
     }
   });
   const telemetry = await installCommonMocks(page, {
@@ -1663,12 +1834,20 @@ async function newOrderComposer(context: BrowserContext): Promise<void> {
     composerExcludesProduct: "Пуэр",
   });
   await page.goto(`${origin}/app/catalog`, { waitUntil: "networkidle" });
-  await page.getByRole("heading", { name: "Поиск товаров" }).waitFor();
+  await page.getByRole("heading", { name: "Товары" }).waitFor();
+  const registryRequest = catalogQueries[0];
+  assert.ok(registryRequest);
+  assert.equal(registryRequest.get("includeCounts"), "true");
+  assert.equal(registryRequest.get("limit"), "50");
+  assert.equal(registryRequest.has("availability"), false);
+  assert.equal(registryRequest.has("supplierDiscountBasisPoints"), false);
+  assert.equal(registryRequest.has("mappedOnly"), false);
   await page
-    .getByRole("article")
+    .getByRole("table", { name: "Товары" })
+    .getByRole("row")
     .filter({ hasText: "Пуэр" })
-    .getByRole("button", { name: "Добавить Пуэр в новый заказ" })
     .click();
+  await page.getByRole("button", { name: "Добавить в новый заказ" }).click();
   await page.getByRole("heading", { name: "Новый заказ" }).waitFor();
   await page
     .getByRole("combobox", { name: "Клиент" })
@@ -1691,6 +1870,11 @@ async function newOrderComposer(context: BrowserContext): Promise<void> {
   await expect(quantity).toHaveValue("1");
   await quantity.fill("3");
   await capture(page, "new-order-composer-1280.png");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await capture(page, "new-order-composer-1440.png", false);
+  await page.setViewportSize({ width: 800, height: 900 });
+  await capture(page, "new-order-composer-800.png", false);
+  await page.setViewportSize({ width: 1280, height: 900 });
   await assertNoSeriousA11y(page, "new-order-composer");
 
   await page.getByRole("button", { name: "Создать черновик" }).click();
@@ -1839,13 +2023,15 @@ async function newOrderCategoryFilters(context: BrowserContext): Promise<void> {
     assert.equal(url.searchParams.get("mappedOnly"), "true");
   }
   await page.setViewportSize({ width: 1440, height: 900 });
-  await capture(page, "after-category-filters-1440.png");
+  await capture(page, "after-category-filters-1440.png", false);
+  await page.setViewportSize({ width: 800, height: 900 });
+  await capture(page, "after-category-filters-800.png", false);
   await page.setViewportSize({ width: 375, height: 812 });
   await capture(page, "after-category-filters-375.png");
   await page.close();
 }
 
-async function composerCustomerSearchAndPagination(
+async function composerCustomerPagination(
   context: BrowserContext,
 ): Promise<void> {
   const page = await context.newPage();
@@ -1858,22 +2044,11 @@ async function composerCustomerSearchAndPagination(
   await expect(target).toHaveCount(0);
   await next.click();
   await expect(target).toHaveCount(1);
-  await expect(
-    picker.getByRole("option", { name: "Клиент 1", exact: true }),
-  ).toHaveCount(1);
-  const search = page.getByRole("textbox", { name: "Поиск клиента" });
-  await search.fill("Миронова");
-  await expect(
-    picker.getByRole("option", { name: "Клиент 1", exact: true }),
-  ).toHaveCount(0);
   await picker.selectOption(paginatedCustomerRef);
   await expect(page).toHaveURL(
     new RegExp(`customerRef=${paginatedCustomerRef}$`),
   );
-  await search.clear();
-  await expect(next).toBeVisible();
   await expect(picker).toHaveValue(paginatedCustomerRef);
-  await expect(target).toBeAttached();
   await page.close();
 }
 
@@ -4144,7 +4319,6 @@ async function ordersListStates(context: BrowserContext): Promise<void> {
 async function routeSemantics(context: BrowserContext): Promise<void> {
   const page = await context.newPage();
   const telemetry = await installCommonMocks(page, {
-    catalogNextCursor: true,
     customerNextCursor: true,
   });
   const requests: Array<{ method: string; url: URL }> = [];
@@ -4215,15 +4389,19 @@ async function routeSemantics(context: BrowserContext): Promise<void> {
 
   const browseStart = requests.length;
   await page.goto(`${origin}/app/catalog`, { waitUntil: "networkidle" });
-  await page.getByRole("heading", { name: "Капучино" }).waitFor();
+  const registryTable = page.getByRole("table", { name: "Товары" });
+  await registryTable.getByText("Капучино").first().waitFor();
   const browse = requests.slice(browseStart);
-  const firstPage = browse.find(
+  const registryPages = browse.filter(
     (request) => request.url.pathname === "/api/client-v1/catalog/products",
   );
-  assert.ok(firstPage);
+  const firstPage = registryPages[0];
+  assert.ok(firstPage, "реестр обязан запросить каталог");
+  assert.equal(firstPage.url.searchParams.get("includeCounts"), "true");
+  assert.equal(firstPage.url.searchParams.get("limit"), "50");
   assert.equal(firstPage.url.searchParams.has("query"), false);
-  assert.equal(firstPage.url.searchParams.get("availability"), "Available");
-  assert.equal(firstPage.url.searchParams.get("limit"), "20");
+  assert.equal(firstPage.url.searchParams.has("availability"), false);
+  assert.equal(firstPage.url.searchParams.has("mappedOnly"), false);
   assert.equal(
     browse.some((request) =>
       request.url.pathname.startsWith("/api/client-v1/orders"),
@@ -4234,125 +4412,48 @@ async function routeSemantics(context: BrowserContext): Promise<void> {
     browse.some((request) => request.method !== "GET"),
     false,
   );
+  const registryHeaders = (
+    await registryTable.getByRole("columnheader").allTextContents()
+  ).map((text) => text.trim());
+  assert.deepEqual(registryHeaders, [
+    "Товар",
+    "Доступность",
+    "Фасовка",
+    "Закупка",
+    "Продажа",
+    "Варианты помола",
+    "Связь AROMA / скидка",
+    "",
+  ]);
+  for (const legacyControl of [
+    "Доступные",
+    "Следующая страница",
+    "Добавить",
+    "Найти",
+  ]) {
+    assert.equal(
+      await page
+        .getByRole("button", { name: legacyControl, exact: true })
+        .count(),
+      0,
+      `реестр не должен показывать legacy-контрол ${legacyControl}`,
+    );
+  }
+  assert.equal(await page.getByLabel("Скидка поставщика").count(), 0);
+  assert.equal(await page.getByLabel("Доступность").count(), 0);
   assert.equal(await page.getByLabel("Количество для Капучино").count(), 0);
   assert.equal(await page.getByLabel("Помол для Капучино").count(), 0);
   assert.equal(
-    await page.getByRole("button", { name: "Добавить", exact: true }).count(),
+    await page
+      .getByRole("link", { name: "Выбрать клиента и создать заказ" })
+      .count(),
     0,
   );
-  await page
-    .getByRole("link", { name: "Выбрать клиента и создать заказ" })
-    .waitFor();
-  await page.getByRole("button", { name: "Следующая страница" }).click();
-  await expect(page).toHaveURL(
-    (url) => url.searchParams.get("cursor") === "catalog-next-page",
-  );
-  await expect
-    .poll(() =>
-      requests.some(
-        (request) =>
-          request.url.pathname === "/api/client-v1/catalog/products" &&
-          request.url.searchParams.get("cursor") === "catalog-next-page" &&
-          !request.url.searchParams.has("query"),
-      ),
-    )
-    .toBe(true);
-  const discountFilter = page.getByLabel("Скидка поставщика");
-  await discountFilter.selectOption("3500");
-  await page.getByRole("button", { name: "Найти" }).click();
-  await expect(page).toHaveURL(
-    (url) =>
-      url.searchParams.get("supplierDiscountBasisPoints") === "3500" &&
-      !url.searchParams.has("cursor"),
-  );
-  await expect
-    .poll(() =>
-      requests.some(
-        (request) =>
-          request.url.pathname === "/api/client-v1/catalog/products" &&
-          request.url.searchParams.get("supplierDiscountBasisPoints") ===
-            "3500" &&
-          !request.url.searchParams.has("cursor"),
-      ),
-    )
-    .toBe(true);
-  await page.getByRole("heading", { name: "Товар 3500" }).waitFor();
-  await page.getByRole("button", { name: "Следующая страница" }).click();
-  await expect(page).toHaveURL(
-    (url) =>
-      url.searchParams.get("supplierDiscountBasisPoints") === "3500" &&
-      url.searchParams.get("cursor") === "catalog-next-page",
-  );
-  await expect
-    .poll(() =>
-      requests.some(
-        (request) =>
-          request.url.pathname === "/api/client-v1/catalog/products" &&
-          request.url.searchParams.get("supplierDiscountBasisPoints") ===
-            "3500" &&
-          request.url.searchParams.get("cursor") === "catalog-next-page",
-      ),
-    )
-    .toBe(true);
-  await page.getByRole("heading", { name: "Товар 3500 страница 2" }).waitFor();
-  await discountFilter.selectOption("1000");
-  await page.getByRole("button", { name: "Найти" }).click();
-  await expect(page).toHaveURL(
-    (url) =>
-      url.searchParams.get("supplierDiscountBasisPoints") === "1000" &&
-      !url.searchParams.has("cursor"),
-  );
-  await expect
-    .poll(() =>
-      requests.some(
-        (request) =>
-          request.url.pathname === "/api/client-v1/catalog/products" &&
-          request.url.searchParams.get("supplierDiscountBasisPoints") ===
-            "1000" &&
-          !request.url.searchParams.has("cursor"),
-      ),
-    )
-    .toBe(true);
-  await page.getByRole("heading", { name: "Товар 1000" }).waitFor();
-  await page.goBack({ waitUntil: "networkidle" });
-  await expect(discountFilter).toHaveValue("3500");
-  await page.getByRole("heading", { name: "Товар 3500 страница 2" }).waitFor();
-  await expect(page).toHaveURL(
-    (url) => url.searchParams.get("cursor") === "catalog-next-page",
-  );
-  await page.goForward({ waitUntil: "networkidle" });
-  await expect(discountFilter).toHaveValue("1000");
-  await page.getByRole("heading", { name: "Товар 1000" }).waitFor();
-  await page.getByRole("textbox", { name: "Название товара" }).fill("кофе");
-  await expect(page).toHaveURL(
-    (url) =>
-      url.searchParams.get("q") === "кофе" &&
-      url.searchParams.get("supplierDiscountBasisPoints") === "1000" &&
-      !url.searchParams.has("cursor"),
-  );
-  await expect
-    .poll(() =>
-      requests.some(
-        (request) =>
-          request.url.pathname === "/api/client-v1/catalog/products" &&
-          request.url.searchParams.get("query") === "кофе" &&
-          request.url.searchParams.get("supplierDiscountBasisPoints") ===
-            "1000",
-      ),
-    )
-    .toBe(true);
-  await page.getByRole("textbox", { name: "Название товара" }).fill("");
-  await expect(page).toHaveURL((url) => !url.searchParams.has("q"));
-  await discountFilter.selectOption("");
-  await page.getByRole("button", { name: "Найти" }).click();
-  await expect(page).toHaveURL(
-    (url) => !url.searchParams.has("supplierDiscountBasisPoints"),
-  );
-  await page.getByRole("button", { name: "Следующая страница" }).click();
-  await expect(page).toHaveURL(
-    (url) => url.searchParams.get("cursor") === "catalog-next-page",
-  );
-  await page.getByRole("textbox", { name: "Название товара" }).fill("кофе");
+
+  const registrySearch = page.getByRole("textbox", {
+    name: "Название или категория",
+  });
+  await registrySearch.fill("кофе");
   await expect(page).toHaveURL((url) => url.searchParams.get("q") === "кофе");
   await expect
     .poll(() =>
@@ -4360,45 +4461,66 @@ async function routeSemantics(context: BrowserContext): Promise<void> {
         (request) =>
           request.url.pathname === "/api/client-v1/catalog/products" &&
           request.url.searchParams.get("query") === "кофе" &&
-          !request.url.searchParams.has("cursor"),
+          request.url.searchParams.get("includeCounts") === "true" &&
+          request.url.searchParams.get("limit") === "50",
       ),
     )
     .toBe(true);
-  assert.equal(new URL(page.url()).searchParams.has("cursor"), false);
-  assert.equal(new URL(page.url()).searchParams.has("orderRef"), false);
-  await page.getByRole("textbox", { name: "Название товара" }).fill("");
-  await page.evaluate(
-    () =>
-      new Promise<void>((resolve) => {
-        window.addEventListener("popstate", () => resolve(), { once: true });
-        window.history.pushState(window.history.state, "", "/app/catalog");
-        window.history.back();
-      }),
+
+  const singleCharacterStart = requests.length;
+  await registrySearch.fill("к");
+  await page.getByText("Введите не менее двух символов.").waitFor();
+  await page.waitForTimeout(500);
+  assert.equal(
+    requests
+      .slice(singleCharacterStart)
+      .filter(
+        (request) => request.url.pathname === "/api/client-v1/catalog/products",
+      ).length,
+    0,
+    "один символ не должен запускать запрос",
   );
-  await expect(page).toHaveURL((url) => url.searchParams.get("q") === "кофе");
-  await expect(
-    page.getByRole("textbox", { name: "Название товара" }),
-  ).toHaveValue("кофе");
-  await page.getByRole("textbox", { name: "Название товара" }).fill("");
+
+  await registrySearch.fill("");
   await expect(page).toHaveURL((url) => !url.searchParams.has("q"));
-  await page.goBack({ waitUntil: "networkidle" });
-  await expect(page).toHaveURL((url) => url.searchParams.get("q") === "кофе");
-  await expect(
-    page.getByRole("textbox", { name: "Название товара" }),
-  ).toHaveValue("кофе");
-  await page.goForward({ waitUntil: "networkidle" });
-  await expect(page).toHaveURL((url) => !url.searchParams.has("q"));
-  await expect(
-    page.getByRole("textbox", { name: "Название товара" }),
-  ).toHaveValue("");
-  await page.getByRole("button", { name: "Следующая страница" }).click();
-  await page.getByLabel("Доступность").selectOption("Stopped");
-  await page.getByRole("button", { name: "Найти" }).click();
+  await page.getByRole("button", { name: "Кофе", exact: true }).click();
   await expect(page).toHaveURL(
-    (url) =>
-      url.searchParams.get("availability") === "Stopped" &&
-      !url.searchParams.has("cursor"),
+    (url) => url.searchParams.get("family") === "coffee",
   );
+  await expect
+    .poll(() =>
+      requests.some(
+        (request) =>
+          request.url.pathname === "/api/client-v1/catalog/products" &&
+          request.url.searchParams.get("family") === "coffee",
+      ),
+    )
+    .toBe(true);
+  assert.equal(
+    await page
+      .getByRole("button", { name: "Кофе", exact: true })
+      .getAttribute("aria-pressed"),
+    "true",
+  );
+  await page.getByRole("button", { name: "Все", exact: true }).click();
+  await expect(page).toHaveURL((url) => !url.searchParams.has("family"));
+
+  // изменения q не плодят записи истории: реестр заменяет запись, а не пушит
+  const historyLength = await page.evaluate(() => window.history.length);
+  await registrySearch.fill("кофе");
+  await expect(page).toHaveURL((url) => url.searchParams.get("q") === "кофе");
+  assert.equal(
+    await page.evaluate(() => window.history.length),
+    historyLength,
+    "поиск не должен добавлять записи истории",
+  );
+  await page.goBack({ waitUntil: "networkidle" });
+  await expect(page).toHaveURL((url) => url.pathname === "/app/orders/new");
+  await page.goForward({ waitUntil: "networkidle" });
+  await expect(page).toHaveURL((url) => url.searchParams.get("q") === "кофе");
+  await expect(registrySearch).toHaveValue("кофе");
+  await registrySearch.fill("");
+  await expect(page).toHaveURL((url) => !url.searchParams.has("q"));
   assert.equal(telemetry.quoteRequests.length, 0);
   assert.equal(telemetry.putRequests.length, 0);
 
@@ -4505,6 +4627,247 @@ async function routeSemantics(context: BrowserContext): Promise<void> {
 
   await page.goto(`${origin}/app/unknown`, { waitUntil: "networkidle" });
   await page.getByRole("heading", { name: "Маршрут не найден" }).waitFor();
+  await page.close();
+}
+
+async function catalogRegistryAndProductCard(
+  context: BrowserContext,
+): Promise<void> {
+  const target = process.env.CATALOG_ASSERT ?? "all";
+  const wants = (key: string) => target === "all" || target === key;
+  const page = await context.newPage();
+  await installCommonMocks(page, {
+    catalogManyGrinds: true,
+    multipleCatalogProducts: true,
+  });
+  const registryRequests: Array<URLSearchParams> = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.pathname === "/api/client-v1/catalog/products")
+      registryRequests.push(url.searchParams);
+  });
+  await page.goto(`${origin}/app/catalog`, { waitUntil: "networkidle" });
+  await page.getByRole("heading", { name: "Товары", exact: true }).waitFor();
+  const table = page.getByRole("table", { name: "Товары" });
+  const coffeeRow = table
+    .getByRole("row")
+    .filter({ hasText: "Капучино" })
+    .first();
+  await coffeeRow.waitFor();
+  const ensureExpanded = async (): Promise<void> => {
+    if ((await coffeeRow.getAttribute("aria-expanded")) !== "true")
+      await coffeeRow.click();
+  };
+
+  if (wants("a1")) {
+    // счётчик вариантов и первые два названия с +N
+    await expect(
+      coffeeRow.getByText("10 вариантов", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      coffeeRow.getByText("Помол 1 · Помол 2 · +8", { exact: true }),
+    ).toBeVisible();
+    await ensureExpanded();
+    await expect(coffeeRow).toHaveAttribute("aria-expanded", "true");
+    const grindList = table.getByRole("list", {
+      name: "Доступные варианты помола",
+    });
+    await expect(grindList.getByRole("listitem")).toHaveCount(10);
+    await expect(grindList.getByText("Помол 1", { exact: true })).toBeVisible();
+    await expect(
+      grindList.getByText("Помол 10", { exact: true }),
+    ).toBeVisible();
+    assert.equal(
+      await table.getByRole("combobox").count(),
+      0,
+      "раскрытие не использует выпадающий список помола",
+    );
+  }
+
+  if (wants("a2")) {
+    // доступность, фасовка, закупка/продажа и скидки — из серверного ответа
+    await expect(
+      coffeeRow.getByText("Доступен", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      coffeeRow.getByText("180,15 ₽", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      coffeeRow.getByText("235,90 ₽", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      coffeeRow.getByText("Есть привязка", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      coffeeRow.getByText("Скидка 35% / 12,34% · есть условия", {
+        exact: true,
+      }),
+    ).toBeVisible();
+    assert.equal(
+      await page.getByRole("combobox", { name: /Помол/u }).count(),
+      0,
+      "реестр не показывает выпадающий список помола",
+    );
+
+    // сводка — серверный countsByAvailability, а не длина загруженной страницы
+    const summaryMetric = (label: string) =>
+      page
+        .locator(".page-summary-metric")
+        .filter({ hasText: label })
+        .locator("strong");
+    await expect(summaryMetric("Вариантов")).toHaveText("6");
+    await expect(summaryMetric("Доступно")).toHaveText("5");
+
+    // плотность — общий контрол оболочки, строки реестра сжимаются
+    const standardBox = await coffeeRow.boundingBox();
+    assert.ok(standardBox);
+    await page
+      .getByRole("group", { name: "Плотность реестров" })
+      .getByRole("button", { name: "Плотная", exact: true })
+      .click();
+    const tightBox = await coffeeRow.boundingBox();
+    assert.ok(tightBox);
+    assert.ok(
+      tightBox.height < standardBox.height,
+      `плотная строка должна быть ниже: ${tightBox.height} < ${standardBox.height}`,
+    );
+    await page
+      .getByRole("group", { name: "Плотность реестров" })
+      .getByRole("button", { name: "Обычная", exact: true })
+      .click();
+
+    // B1: один символ — подсказка, но реестр не сбрасывается в Loading и 0/0
+    const requestsBeforeShortQuery = registryRequests.length;
+    await page
+      .getByRole("textbox", { name: "Название или категория" })
+      .fill("к");
+    await expect(
+      page.getByText("Введите не менее двух символов."),
+    ).toBeVisible();
+    await expect
+      .poll(() => new URL(page.url()).searchParams.get("q"))
+      .toBe("к");
+    assert.equal(
+      await page.getByText("Загружаем каталог").count(),
+      0,
+      "короткий запрос не должен показывать загрузку",
+    );
+    await expect(summaryMetric("Вариантов")).toHaveText("6");
+    await expect(summaryMetric("Доступно")).toHaveText("5");
+    await expect(coffeeRow).toBeVisible();
+    assert.equal(
+      registryRequests
+        .slice(requestsBeforeShortQuery)
+        .some((params) => params.get("query") === "к"),
+      false,
+      "запрос с одним символом не отправляется",
+    );
+
+    // поиск и чипы меняют серверный запрос, сводка пересчитывается по фильтру
+    await page
+      .getByRole("textbox", { name: "Название или категория" })
+      .fill("кап");
+    await expect
+      .poll(() =>
+        registryRequests.some(
+          (params) =>
+            params.get("query") === "кап" &&
+            params.get("includeCounts") === "true" &&
+            params.get("limit") === "50",
+        ),
+      )
+      .toBe(true);
+    await page.getByRole("button", { name: "Кофе", exact: true }).click();
+    await expect
+      .poll(() =>
+        registryRequests.some((params) => params.get("family") === "coffee"),
+      )
+      .toBe(true);
+    await expect(summaryMetric("Вариантов")).toHaveText("4");
+    await expect(summaryMetric("Доступно")).toHaveText("3");
+    await page.getByRole("button", { name: "Все", exact: true }).click();
+    await expect(summaryMetric("Вариантов")).toHaveText("6");
+    await expect(summaryMetric("Доступно")).toHaveText("5");
+  }
+
+  if (wants("a4")) {
+    await ensureExpanded();
+    // 1440x900 и 800x900, страница не скроллится по горизонтали
+    for (const width of [1440, 800]) {
+      await page.setViewportSize({ width, height: 900 });
+      const geometry = await page.evaluate(() => {
+        const scroll = document.querySelector(".catalog-table-scroll");
+        return {
+          clientWidth: document.documentElement.clientWidth,
+          pageScrollWidth: document.documentElement.scrollWidth,
+          tableClientWidth: scroll?.clientWidth ?? 0,
+          tableScrollWidth: scroll?.scrollWidth ?? 0,
+          detailColumns: getComputedStyle(
+            document.querySelector(".product-detail") as Element,
+          ).gridTemplateColumns,
+        };
+      });
+      assert.ok(
+        geometry.pageScrollWidth <= geometry.clientWidth + 1,
+        `${width}px: страница не должна расширяться ${JSON.stringify(geometry)}`,
+      );
+      if (width === 800) {
+        assert.ok(
+          geometry.tableScrollWidth > geometry.tableClientWidth,
+          `800px: горизонтальный скролл остаётся внутри таблицы ${JSON.stringify(geometry)}`,
+        );
+        assert.equal(
+          geometry.detailColumns.split(" ").length,
+          1,
+          `800px: раскрытие в одну колонку (${geometry.detailColumns})`,
+        );
+      } else {
+        assert.ok(
+          geometry.tableScrollWidth <= geometry.tableClientWidth + 1,
+          `1440px: таблица помещается без внутреннего скролла ${JSON.stringify(geometry)}`,
+        );
+      }
+      await capture(page, `catalog-registry-${width}.png`);
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+  }
+
+  if (wants("a3")) {
+    await ensureExpanded();
+    // карточка товара по deep-link и все помолы сеткой
+    await page.getByRole("button", { name: "Карточка", exact: true }).click();
+    await page.getByRole("heading", { name: "Капучино" }).waitFor();
+    assert.equal(
+      new URL(page.url()).pathname,
+      `/app/catalog/${productRef}/${variantRef}`,
+    );
+    const cardGrinds = page.getByRole("list", {
+      name: "Доступные варианты помола",
+    });
+    await expect(cardGrinds.getByRole("listitem")).toHaveCount(10);
+    await expect(
+      cardGrinds.getByText("Помол 1", { exact: true }),
+    ).toBeVisible();
+    assert.equal(await page.getByRole("combobox").count(), 0);
+
+    // «Добавить в новый заказ» передаёт товар и вариант конструктору #419
+    await page
+      .getByRole("button", { name: "Добавить в новый заказ", exact: true })
+      .click();
+    await page.getByRole("heading", { name: "Новый заказ" }).waitFor();
+    const composerUrl = new URL(page.url());
+    assert.equal(composerUrl.pathname, "/app/orders/new");
+    assert.equal(composerUrl.searchParams.get("productRef"), productRef);
+    assert.equal(composerUrl.searchParams.get("variantRef"), variantRef);
+    await page.getByRole("textbox", { name: "Количество Капучино" }).waitFor();
+
+    // «Вернуться к списку» с карточки ведёт в реестр
+    await page.goBack({ waitUntil: "networkidle" });
+    await page.getByRole("link", { name: "Вернуться к списку" }).click();
+    await page.getByRole("heading", { name: "Товары", exact: true }).waitFor();
+  }
+
+  console.log(`catalog-registry ${target}: PASS`);
   await page.close();
 }
 
@@ -4665,29 +5028,17 @@ async function staleQuoteAndConcurrentChange(
   });
   await updateQuantity.fill("3");
   await conflictPage.getByRole("button", { name: "Обновить" }).click();
-  const conflictDialog = conflictPage.getByRole("dialog", {
-    name: "Заказ изменился на сервере",
-  });
-  await conflictDialog.waitFor();
-  assert.equal(await updateQuantity.inputValue(), "3");
-  assert.ok(
-    baselineOrderCardStatusCount >= 1 &&
-      orderCardStatuses.every((status) => status === 200),
-  );
-  await conflictDialog
-    .getByRole("button", { name: "Обновить карточку" })
-    .click();
-  await expect
-    .poll(() => orderCardStatuses.slice(baselineOrderCardStatusCount))
-    .toEqual([503, 503]);
-  await conflictPage
-    .getByText("Не удалось проверить актуальность карточки", { exact: true })
+  const failedConflictStatus = conflictPage
+    .getByRole("status")
+    .filter({ hasText: "Заказ изменился на сервере" });
+  await failedConflictStatus
+    .getByText("Не удалось перечитать карточку", { exact: false })
     .waitFor();
-  await conflictDialog.waitFor();
-  assert.equal(
-    await updateQuantity.inputValue(),
-    "3",
-    "failed refresh keeps the unsaved quantity and conflict choice",
+  assert.equal(await updateQuantity.inputValue(), "3");
+  assert.deepEqual(
+    orderCardStatuses.slice(baselineOrderCardStatusCount),
+    [503],
+    "a failed post-conflict read is attempted once and is not retried automatically",
   );
   assert.equal(
     conflict.putRequests.length,
@@ -4699,50 +5050,104 @@ async function staleQuoteAndConcurrentChange(
     1,
     "failed refresh must not create another quote",
   );
-  await conflictDialog
-    .getByRole("button", { name: "Обновить карточку" })
-    .click();
-  await conflictDialog.waitFor({ state: "hidden" });
-  assert.deepEqual(
-    orderCardStatuses.slice(baselineOrderCardStatusCount),
-    [503, 503, 200],
+  assert.equal(
+    await conflictPage
+      .getByRole("dialog", { name: "Заказ изменился на сервере" })
+      .count(),
+    0,
+    "conflict is a non-modal status, not a dialog",
   );
-  await conflictPage
+  assert.equal(
+    await conflictPage
+      .getByRole("button", { name: "Обновить", exact: true })
+      .isDisabled(),
+    true,
+    "failed refresh keeps stale-version writes blocked",
+  );
+  await conflictPage.close();
+
+  const recoveredConflictPage = await context.newPage();
+  const recoveredConflict = await installCommonMocks(recoveredConflictPage, {
+    conflictPut: true,
+    initialItem: true,
+  });
+  const recoveredStatuses: number[] = [];
+  recoveredConflictPage.on("response", (response) => {
+    if (
+      new URL(response.url()).pathname ===
+        `/api/client-v1/orders/${orderRef}` &&
+      response.request().method() === "GET"
+    )
+      recoveredStatuses.push(response.status());
+  });
+  await recoveredConflictPage.goto(`${origin}/app/orders/${orderRef}`, {
+    waitUntil: "networkidle",
+  });
+  const recoveredStatusBaseline = recoveredStatuses.length;
+  const recoveredQuantity = recoveredConflictPage.getByRole("textbox", {
+    name: "Количество Капучино",
+  });
+  await recoveredQuantity.fill("3");
+  await recoveredConflictPage
+    .getByRole("button", { name: "Обновить", exact: true })
+    .click();
+  const recoveredConflictStatus = recoveredConflictPage
+    .getByRole("status")
+    .filter({ hasText: "Заказ изменился на сервере" });
+  await recoveredConflictStatus
+    .getByText("Карточка перечитана с сервера", { exact: false })
+    .waitFor();
+  assert.deepEqual(
+    recoveredStatuses.slice(recoveredStatusBaseline),
+    [200],
+    "one fresh GET is issued after a version conflict",
+  );
+  await recoveredConflictPage
     .getByText("Версия заказа")
     .locator("..")
     .getByText("4", { exact: true })
     .waitFor();
-  assert.equal(await updateQuantity.inputValue(), "3");
+  assert.equal(await recoveredQuantity.inputValue(), "3");
+  await recoveredConflictPage.setViewportSize({ width: 1440, height: 900 });
+  await capture(recoveredConflictPage, "order-conflict-status-1440.png", false);
+  await recoveredConflictPage.setViewportSize({ width: 800, height: 900 });
+  await capture(recoveredConflictPage, "order-conflict-status-800.png", false);
+  await recoveredConflictPage.setViewportSize({ width: 1280, height: 900 });
   assert.equal(
-    conflict.putRequests.length,
+    recoveredConflict.putRequests.length,
     1,
-    "successful fresh GET must not automatically retry the PUT",
+    "fresh GET must not automatically retry the PUT",
   );
-  await conflictPage
+  assert.equal(
+    recoveredConflict.quoteRequests.length,
+    1,
+    "fresh GET must not automatically create another quote",
+  );
+  await recoveredConflictPage
     .getByRole("button", { name: "Обновить", exact: true })
     .click();
-  await conflictPage
+  await recoveredConflictPage
     .getByText("Версия заказа")
     .locator("..")
     .getByText("5", { exact: true })
     .waitFor();
   assert.equal(
-    conflict.putRequests.length,
+    recoveredConflict.putRequests.length,
     2,
     "only the explicit update after successful GET sends another PUT",
   );
-  const recoveredPut = JSON.parse(conflict.putRequests[1] ?? "{}") as {
+  const recoveredPut = JSON.parse(recoveredConflict.putRequests[1] ?? "{}") as {
     expectedVersion?: string;
     quantity?: string;
   };
   assert.equal(recoveredPut.expectedVersion, "4");
   assert.equal(recoveredPut.quantity, "3");
   assert.notEqual(
-    conflict.putIntentKeys[1],
-    conflict.putIntentKeys[0],
+    recoveredConflict.putIntentKeys[1],
+    recoveredConflict.putIntentKeys[0],
     "explicit recovery must use a fresh idempotency key",
   );
-  await conflictPage.close();
+  await recoveredConflictPage.close();
 
   const catalogConflictPage = await context.newPage();
   const catalogConflict = await installCommonMocks(catalogConflictPage, {
@@ -4817,6 +5222,229 @@ async function staleQuoteAndConcurrentChange(
     "manual retry must use a fresh idempotency key",
   );
   await catalogConflictPage.close();
+}
+
+async function confirmAndEditorConflictShareWriteGuard(
+  context: BrowserContext,
+): Promise<void> {
+  const page = await context.newPage();
+  await installCommonMocks(page, {
+    confirmConflict: true,
+    initialItem: true,
+    orderRefetchUnavailableAfterConflict: true,
+  });
+  const writes: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "PUT" || request.method() === "DELETE")
+      writes.push(request.method());
+  });
+  await page.goto(`${origin}/app/orders/${orderRef}`);
+  await page.getByRole("button", { name: "Подтвердить заказ" }).click();
+  const confirmDialog = page.getByRole("dialog", {
+    name: "Подтвердить заказ?",
+  });
+  await confirmDialog
+    .getByRole("button", { name: "Подтвердить", exact: true })
+    .click();
+  await expect(confirmDialog).toBeHidden();
+  await page.getByText("Не удалось перечитать карточку").waitFor();
+  await expect(page.getByRole("button", { name: "Обновить" })).toBeDisabled();
+  await expect(
+    page.getByRole("button", { name: "Удалить", exact: true }),
+  ).toBeDisabled();
+  assert.deepEqual(writes, []);
+  await page.close();
+
+  const editorPage = await context.newPage();
+  const editorTelemetry = await installCommonMocks(editorPage, {
+    conflictPut: true,
+    initialItem: true,
+    orderRefetchUnavailableAfterConflict: true,
+  });
+  await editorPage.goto(`${origin}/app/orders/${orderRef}`);
+  await editorPage.getByRole("button", { name: "Обновить" }).click();
+  await editorPage.getByText("Не удалось перечитать карточку").waitFor();
+  await expect(
+    editorPage.getByRole("button", { name: "Подтвердить заказ" }),
+  ).toBeDisabled();
+  await editorPage.waitForTimeout(300);
+  assert.equal(editorTelemetry.putRequests.length, 1);
+  await editorPage.close();
+}
+
+async function staleConflictReadKeepsWritesBlocked(
+  context: BrowserContext,
+): Promise<void> {
+  const page = await context.newPage();
+  const telemetry = await installCommonMocks(page, {
+    initialItem: true,
+    initialOrderVersion: "4",
+    staleConflictRead: true,
+  });
+  await page.goto(`${origin}/app/orders/${orderRef}`);
+  const putRequest = page.waitForRequest(
+    (request) =>
+      request.method() === "PUT" &&
+      new URL(request.url()).pathname ===
+        `/api/client-v1/orders/${orderRef}/items/itm_01ARZ3NDEKTSV4RRFFQ69G5FAV`,
+  );
+  await page.getByRole("button", { name: "Обновить" }).click();
+  await putRequest;
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event("offline"));
+    window.dispatchEvent(new Event("online"));
+  });
+  await page.getByText(/версия представления 5/u).waitFor();
+  await page.getByText("Не удалось перечитать карточку").waitFor();
+  await expect(page.getByRole("button", { name: "Обновить" })).toBeDisabled();
+  await expect(
+    page.getByRole("button", { name: "Удалить", exact: true }),
+  ).toBeDisabled();
+  assert.equal(telemetry.putRequests.length, 1);
+  assert.deepEqual(telemetry.orderReadVersions.slice(-3), ["4", "5", "4"]);
+  await page.waitForTimeout(300);
+  assert.equal(telemetry.putRequests.length, 1);
+  await page.close();
+}
+
+async function staleProjectionAcceptanceKeepsWritesBlocked(
+  context: BrowserContext,
+): Promise<void> {
+  const page = await context.newPage();
+  const telemetry = await installCommonMocks(page, {
+    initialItem: true,
+    initialOrderVersion: "4",
+    initialOrderProjectionVersion: "4",
+    staleProjectionConflict: true,
+  });
+  await page.goto(`${origin}/app/orders/${orderRef}`);
+  const putRequest = page.waitForRequest(
+    (request) =>
+      request.method() === "PUT" &&
+      new URL(request.url()).pathname ===
+        `/api/client-v1/orders/${orderRef}/items/itm_01ARZ3NDEKTSV4RRFFQ69G5FAV`,
+  );
+  await page.getByRole("button", { name: "Обновить" }).click();
+  await putRequest;
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event("offline"));
+    window.dispatchEvent(new Event("online"));
+  });
+  await page.getByText(/версия представления 7/u).waitFor();
+  await page.getByText("Не удалось перечитать карточку").waitFor();
+  await expect(page.getByRole("button", { name: "Обновить" })).toBeDisabled();
+  await expect(
+    page.getByRole("button", { name: "Удалить", exact: true }),
+  ).toBeDisabled();
+  assert.equal(telemetry.putRequests.length, 1);
+  assert.deepEqual(telemetry.orderReadVersions.slice(-3), ["4", "5", "5"]);
+  assert.deepEqual(telemetry.orderReadProjectionVersions.slice(-3), [
+    "4",
+    "7",
+    "6",
+  ]);
+  await page.waitForTimeout(300);
+  assert.equal(telemetry.putRequests.length, 1);
+  await page.close();
+}
+
+async function stagedBatchConflictReadsDraftOnce(
+  context: BrowserContext,
+): Promise<void> {
+  const page = await context.newPage();
+  const telemetry = await installCommonMocks(page, {
+    composerGrindOptions: true,
+    conflictPutAt: 2,
+    multipleCatalogProducts: true,
+  });
+  const orderReadStatuses: number[] = [];
+  page.on("response", (response) => {
+    const url = new URL(response.url());
+    if (
+      url.pathname === `/api/client-v1/orders/${orderRef}` &&
+      response.request().method() === "GET"
+    )
+      orderReadStatuses.push(response.status());
+  });
+  await page.goto(`${origin}/app/orders/new?customerRef=${customerRef}`);
+  await stageComposerProduct(page);
+  await page
+    .getByRole("combobox", { name: "Помол для Капучино" })
+    .selectOption(replacementGrindHash);
+  await stageComposerProduct(page);
+  await page
+    .getByRole("button", { name: "Добавить Пуэр в заказ", exact: true })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "Новый заказ" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Создать черновик" }).click();
+  await page.getByText(/Добавлено 1 из 3/u).waitFor();
+  await expect(
+    page.getByRole("heading", { name: "Новый заказ" }),
+  ).toBeVisible();
+  assert.equal(telemetry.quoteRequests.length, 2);
+  assert.equal(telemetry.putRequests.length, 2);
+  assert.deepEqual(orderReadStatuses, [200]);
+  assert.equal(
+    await page.getByRole("textbox", { name: /Количество /u }).count(),
+    3,
+  );
+  await page.waitForTimeout(300);
+  assert.equal(telemetry.putRequests.length, 2);
+  assert.deepEqual(orderReadStatuses, [200]);
+  await page.close();
+}
+
+async function confirmConflictClosesDialog(
+  context: BrowserContext,
+): Promise<void> {
+  const page = await context.newPage();
+  await installCommonMocks(page, { confirmConflict: true, initialItem: true });
+  let confirmRequests = 0;
+  const cardStatuses: number[] = [];
+  page.on("request", (request) => {
+    if (
+      request.method() === "POST" &&
+      new URL(request.url()).pathname ===
+        `/api/client-v1/orders/${orderRef}/commands/confirm`
+    )
+      confirmRequests += 1;
+  });
+  page.on("response", (response) => {
+    if (
+      new URL(response.url()).pathname ===
+        `/api/client-v1/orders/${orderRef}` &&
+      response.request().method() === "GET"
+    )
+      cardStatuses.push(response.status());
+  });
+  await page.goto(`${origin}/app/orders/${orderRef}`, {
+    waitUntil: "networkidle",
+  });
+  const baseline = cardStatuses.length;
+  await page.getByRole("button", { name: "Подтвердить заказ" }).click();
+  const confirmDialog = page.getByRole("dialog", {
+    name: "Подтвердить заказ?",
+  });
+  await confirmDialog
+    .getByRole("button", { name: "Подтвердить", exact: true })
+    .click();
+  await confirmDialog.waitFor({ state: "hidden" });
+  await page
+    .getByRole("status")
+    .filter({ hasText: "Заказ изменился на сервере" })
+    .getByText("Карточка перечитана с сервера", { exact: false })
+    .waitFor();
+  assert.equal(confirmRequests, 1, "confirm is not retried automatically");
+  assert.deepEqual(cardStatuses.slice(baseline), [200]);
+  assert.equal(
+    await page
+      .getByRole("dialog", { name: "Заказ изменился на сервере" })
+      .count(),
+    0,
+  );
+  await page.close();
 }
 
 async function expiredQuoteCanBeRefreshedAtSameQuantity(
@@ -4981,15 +5609,19 @@ async function orderCardConfirmationRequiresSavedQuantities(
   await confirmedPage
     .getByRole("button", { name: "Обновить", exact: true })
     .click();
-  const conflictDialog = confirmedPage.getByRole("dialog", {
-    name: "Заказ изменился на сервере",
-  });
-  await conflictDialog.waitFor();
-  await conflictDialog
-    .getByRole("button", { name: "Обновить карточку" })
-    .click();
-  await conflictDialog.waitFor({ state: "hidden" });
+  await confirmedPage
+    .getByRole("status")
+    .filter({ hasText: "Заказ изменился на сервере" })
+    .getByText("Карточка перечитана с сервера", { exact: false })
+    .waitFor();
   await confirmedPage.getByText("Подтверждён").waitFor();
+  assert.equal(
+    await confirmedPage
+      .getByRole("dialog", { name: "Заказ изменился на сервере" })
+      .count(),
+    0,
+    "a version conflict on confirm is not a dialog",
+  );
   assert.equal(
     await confirmedQuantity.inputValue(),
     "2",
@@ -6018,6 +6650,21 @@ async function main(): Promise<void> {
       },
     ]);
     const group = process.env.WEB_TEST_GROUP ?? "all";
+    // Точечный выбор сценария нужен QA для адресуемых утверждений по
+    // acceptance criteria: один запуск — один сценарий и один exit code.
+    const selectedScenarios = process.env.WEB_TEST_SCENARIO?.split(",")
+      .map((name) => name.trim())
+      .filter((name) => name.length > 0);
+    let scenariosExecuted = 0;
+    const scenario = async (
+      name: string,
+      run: () => Promise<void>,
+    ): Promise<void> => {
+      if (selectedScenarios && !selectedScenarios.includes(name)) return;
+      await run();
+      scenariosExecuted += 1;
+      console.log(`scenario PASS ${name}`);
+    };
     if (["all", "realtime"].includes(group)) {
       const executed = await realtimeScenarios(context, fixture);
       console.log(`realtime: executed ${executed} scenarios`);
@@ -6028,56 +6675,159 @@ async function main(): Promise<void> {
       await ordersCatalogFiltersAndCardReturn(context);
     if (["all", "routes", "registry"].includes(group))
       await ordersListStates(context);
-    if (["all", "routes"].includes(group)) await newOrderComposer(context);
-    if (["all", "routes"].includes(group))
-      await newOrderCategoryFilters(context);
+
     if (["all", "routes"].includes(group)) {
-      await emptyComposerBlocksDraft(context);
-      await directProductLinkWithoutReadShowsExplicitState(context);
-      await composerCustomerSearchAndPagination(context);
-      await composerKeepsTwoGrinds(context);
-    }
-    if (["all", "routes"].includes(group)) {
-      await orderRouteDialogsResetOnBrowserBack(context);
-      await routeSemantics(context);
-      await missingOrderUsesRouteRecovery(context);
-      await fatalOrderRefetchHidesCachedCard(context);
-      await browserBackDoesNotRepeatDraft(context);
-      await staleQuoteAndConcurrentChange(context);
-      await expiredQuoteCanBeRefreshedAtSameQuantity(context);
-      await quoteUsesCanonicalQuantity(context);
-      await orderCardConfirmationRequiresSavedQuantities(context);
-      await deleteItemReturnsFocusToItemsHeading(context);
-      await actorChangeClearsCustomerFormAfterPeriodicSessionCheck(context);
-      await unavailableSessionHidesPrivateRoutes(context);
-      await forbiddenResourceKeepsSessionAndShowsRightsError(context);
-      await cachedCustomersAreHiddenAfterForbiddenRefetch(context);
-      await cachedCatalogRefetchKeepsAccessAndAvailabilitySeparate(context);
-      await unavailableDependenciesPreserveOperatorContext(context);
-      await grindSelectionFlows(context);
-      await aromaBlockedAndUnknownOutcomeUseOwnerActions(context);
+      await scenario("newOrderEmptyParity", () => newOrderEmptyParity(context));
+      await scenario("newOrderComposer", () => newOrderComposer(context));
+      await scenario("newOrderCategoryFilters", () =>
+        newOrderCategoryFilters(context),
+      );
+      await scenario("catalogRegistryAndProductCard", () =>
+        catalogRegistryAndProductCard(context),
+      );
+      await scenario("emptyComposerBlocksDraft", () =>
+        emptyComposerBlocksDraft(context),
+      );
+      await scenario("directProductLinkWithoutReadShowsExplicitState", () =>
+        directProductLinkWithoutReadShowsExplicitState(context),
+      );
+      await scenario("composerCustomerPagination", () =>
+        composerCustomerPagination(context),
+      );
+      await scenario("composerKeepsTwoGrinds", () =>
+        composerKeepsTwoGrinds(context),
+      );
+      await scenario("orderRouteDialogsResetOnBrowserBack", () =>
+        orderRouteDialogsResetOnBrowserBack(context),
+      );
+      await scenario("ordersCatalogFiltersAndCardReturn", () =>
+        ordersCatalogFiltersAndCardReturn(context),
+      );
+      await scenario("routeSemantics", () => routeSemantics(context));
+      await scenario("missingOrderUsesRouteRecovery", () =>
+        missingOrderUsesRouteRecovery(context),
+      );
+      await scenario("fatalOrderRefetchHidesCachedCard", () =>
+        fatalOrderRefetchHidesCachedCard(context),
+      );
+      await scenario("browserBackDoesNotRepeatDraft", () =>
+        browserBackDoesNotRepeatDraft(context),
+      );
+      await scenario("staleQuoteAndConcurrentChange", () =>
+        staleQuoteAndConcurrentChange(context),
+      );
+      await scenario("confirmConflictClosesDialog", () =>
+        confirmConflictClosesDialog(context),
+      );
+      await scenario("confirmAndEditorConflictShareWriteGuard", () =>
+        confirmAndEditorConflictShareWriteGuard(context),
+      );
+      await scenario("staleConflictReadKeepsWritesBlocked", () =>
+        staleConflictReadKeepsWritesBlocked(context),
+      );
+      await scenario("staleProjectionAcceptanceKeepsWritesBlocked", () =>
+        staleProjectionAcceptanceKeepsWritesBlocked(context),
+      );
+      await scenario("stagedBatchConflictReadsDraftOnce", () =>
+        stagedBatchConflictReadsDraftOnce(context),
+      );
+      await scenario("expiredQuoteCanBeRefreshedAtSameQuantity", () =>
+        expiredQuoteCanBeRefreshedAtSameQuantity(context),
+      );
+      await scenario("quoteUsesCanonicalQuantity", () =>
+        quoteUsesCanonicalQuantity(context),
+      );
+      await scenario("orderCardConfirmationRequiresSavedQuantities", () =>
+        orderCardConfirmationRequiresSavedQuantities(context),
+      );
+      await scenario("deleteItemReturnsFocusToItemsHeading", () =>
+        deleteItemReturnsFocusToItemsHeading(context),
+      );
+      await scenario(
+        "actorChangeClearsCustomerFormAfterPeriodicSessionCheck",
+        () => actorChangeClearsCustomerFormAfterPeriodicSessionCheck(context),
+      );
+      await scenario("unavailableSessionHidesPrivateRoutes", () =>
+        unavailableSessionHidesPrivateRoutes(context),
+      );
+      await scenario("forbiddenResourceKeepsSessionAndShowsRightsError", () =>
+        forbiddenResourceKeepsSessionAndShowsRightsError(context),
+      );
+      await scenario("cachedCustomersAreHiddenAfterForbiddenRefetch", () =>
+        cachedCustomersAreHiddenAfterForbiddenRefetch(context),
+      );
+      await scenario(
+        "cachedCatalogRefetchKeepsAccessAndAvailabilitySeparate",
+        () => cachedCatalogRefetchKeepsAccessAndAvailabilitySeparate(context),
+      );
+      await scenario("unavailableDependenciesPreserveOperatorContext", () =>
+        unavailableDependenciesPreserveOperatorContext(context),
+      );
+      await scenario("grindSelectionFlows", () => grindSelectionFlows(context));
+      await scenario("aromaBlockedAndUnknownOutcomeUseOwnerActions", () =>
+        aromaBlockedAndUnknownOutcomeUseOwnerActions(context),
+      );
+      await scenario("malformedResponse", () => malformedResponse(context));
+
     }
     if (["all", "idempotency"].includes(group)) {
-      await ambiguousRecovery(context);
-      await actorSwitchBlocksRecovery(context);
-      await replayFreshSessionBlocksActorConfusion(context);
-      await replayRejectsTerminalFromAnotherOperation(context);
-      await sameActorReauthPreservesExplicitRecovery(context);
-      await missingCsrfBlocksMutation(context);
-      await freshSessionBlocksActorConfusion(context);
-      await csrfChangeDuringIntentPreparationBlocksMutation(context);
-      await logoutDuringFingerprintDoesNotCreateIntent(context);
-      await mismatchedProblemStatusRetainsIntent(context);
-      await reconciliationAcceptanceCannotBeResubmitted(context);
-      await reconciliationUnlocksAfterNewOwnerProjection(context);
-      await reconciliationStaysBlockedDuringOwnerRefresh(context);
-      await replayDoesNotPublishHistoricalCard(context);
-      await replayVerificationUpdatesExactOrderQuery(context);
-      await lateMutationCannotRestoreAfterFatalOwnerRead(context);
-      await explicitLogoutClearsRecovery(context);
-      await expiredSessionHidesPrivateRoutes(context);
+      await scenario("ambiguousRecovery", () => ambiguousRecovery(context));
+      await scenario("actorSwitchBlocksRecovery", () =>
+        actorSwitchBlocksRecovery(context),
+      );
+      await scenario("replayFreshSessionBlocksActorConfusion", () =>
+        replayFreshSessionBlocksActorConfusion(context),
+      );
+      await scenario("replayRejectsTerminalFromAnotherOperation", () =>
+        replayRejectsTerminalFromAnotherOperation(context),
+      );
+      await scenario("sameActorReauthPreservesExplicitRecovery", () =>
+        sameActorReauthPreservesExplicitRecovery(context),
+      );
+      await scenario("missingCsrfBlocksMutation", () =>
+        missingCsrfBlocksMutation(context),
+      );
+      await scenario("freshSessionBlocksActorConfusion", () =>
+        freshSessionBlocksActorConfusion(context),
+      );
+      await scenario("csrfChangeDuringIntentPreparationBlocksMutation", () =>
+        csrfChangeDuringIntentPreparationBlocksMutation(context),
+      );
+      await scenario("logoutDuringFingerprintDoesNotCreateIntent", () =>
+        logoutDuringFingerprintDoesNotCreateIntent(context),
+      );
+      await scenario("mismatchedProblemStatusRetainsIntent", () =>
+        mismatchedProblemStatusRetainsIntent(context),
+      );
+      await scenario("reconciliationAcceptanceCannotBeResubmitted", () =>
+        reconciliationAcceptanceCannotBeResubmitted(context),
+      );
+      await scenario("reconciliationUnlocksAfterNewOwnerProjection", () =>
+        reconciliationUnlocksAfterNewOwnerProjection(context),
+      );
+      await scenario("reconciliationStaysBlockedDuringOwnerRefresh", () =>
+        reconciliationStaysBlockedDuringOwnerRefresh(context),
+      );
+      await scenario("replayDoesNotPublishHistoricalCard", () =>
+        replayDoesNotPublishHistoricalCard(context),
+      );
+      await scenario("replayVerificationUpdatesExactOrderQuery", () =>
+        replayVerificationUpdatesExactOrderQuery(context),
+      );
+      await scenario("lateMutationCannotRestoreAfterFatalOwnerRead", () =>
+        lateMutationCannotRestoreAfterFatalOwnerRead(context),
+      );
+      await scenario("explicitLogoutClearsRecovery", () =>
+        explicitLogoutClearsRecovery(context),
+      );
+      await scenario("expiredSessionHidesPrivateRoutes", () =>
+        expiredSessionHidesPrivateRoutes(context),
+      );
     }
-    if (["all", "routes"].includes(group)) await malformedResponse(context);
+    if (selectedScenarios && scenariosExecuted !== selectedScenarios.length)
+      throw new Error(
+        `WEB_TEST_SCENARIO=${selectedScenarios.join(",")}: выполнено ${scenariosExecuted} из ${selectedScenarios.length} сценариев группы ${group}`,
+      );
     if (["all", "accessibility"].includes(group))
       await serverValidationIsAssociated(context);
     assert.deepEqual(
@@ -6167,7 +6917,7 @@ export async function runServedBrowser(
     await page.getByRole("heading", { name: "Клиенты", exact: true }).waitFor();
     for (const [route, heading] of [
       ["/app/customers", "Клиенты"],
-      ["/app/catalog", "Поиск товаров"],
+      ["/app/catalog", "Товары"],
       ["/app/orders", "Заказы"],
       ["/app/orders/new", "Новый заказ"],
       [`/app/orders/${orderRef}`, "Иван Петров"],
@@ -6175,7 +6925,7 @@ export async function runServedBrowser(
       assert.equal((await page.goto(`${base}${route}`))?.status(), 200);
       await page.getByText(heading!, { exact: true }).first().waitFor();
       if (route === "/app/catalog")
-        await page.getByRole("heading", { name: "Капучино" }).waitFor();
+        await page.getByRole("table", { name: "Товары" }).waitFor();
       assert.equal((await page.reload())?.status(), 200);
       await page.getByText(heading!, { exact: true }).first().waitFor();
     }
@@ -6490,22 +7240,18 @@ export async function runServedBrowser(
     });
     controls.conflict();
     await page.getByRole("textbox", { name: "Количество Капучино" }).fill("3");
-    await press(page.getByRole("button", { name: "Обновить", exact: true }));
-    await page
-      .getByRole("dialog", { name: "Заказ изменился на сервере" })
-      .waitFor();
     const commandsBefore = controls
       .records()
       .filter((r) => r.operation === "upsertOrderItem").length;
     const readsBefore = controls
       .records()
       .filter((r) => r.operation === "getOrderCard").length;
-    await press(
-      page.getByRole("button", { name: "Обновить карточку", exact: true }),
-    );
+    await press(page.getByRole("button", { name: "Обновить", exact: true }));
     await page
-      .getByRole("dialog", { name: "Заказ изменился на сервере" })
-      .waitFor({ state: "hidden" });
+      .getByRole("status")
+      .filter({ hasText: "Заказ изменился на сервере" })
+      .getByText("Карточка перечитана с сервера", { exact: false })
+      .waitFor();
     assert.ok(
       controls.records().filter((r) => r.operation === "getOrderCard").length >
         readsBefore,
@@ -6514,6 +7260,12 @@ export async function runServedBrowser(
       controls.records().filter((r) => r.operation === "upsertOrderItem")
         .length,
       commandsBefore,
+    );
+    assert.equal(
+      await page
+        .getByRole("dialog", { name: "Заказ изменился на сервере" })
+        .count(),
+      0,
     );
     await passed("conflict-explicit-owner-get-no-resubmit");
     for (const fatalStatus of [403, 404] as const) {

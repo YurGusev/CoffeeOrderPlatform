@@ -406,7 +406,7 @@ async function testProductionShell(context: BrowserContext): Promise<void> {
   await page.getByRole("heading", { name: "Заказы", exact: true }).waitFor();
   assert.equal(await shell.getAttribute("data-density"), "tight");
   await page.getByRole("link", { name: "Товары", exact: true }).click();
-  await page.getByRole("heading", { name: "Поиск товаров" }).waitFor();
+  await page.getByRole("heading", { name: "Товары", exact: true }).waitFor();
   assert.equal(await shell.getAttribute("data-density"), "tight");
   await page.getByRole("link", { name: "Клиенты", exact: true }).click();
   await page.getByRole("heading", { name: "Клиенты", exact: true }).waitFor();

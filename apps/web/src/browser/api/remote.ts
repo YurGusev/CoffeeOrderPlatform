@@ -1,4 +1,6 @@
+import { useCallback, useRef, useState } from "react";
 import {
+  keepPreviousData,
   useMutation,
   useQuery,
   useQueryClient,
@@ -7,6 +9,7 @@ import {
 import type { BrowserSession } from "@coffee-platform/generated-edge-auth-v1";
 import type {
   CatalogProductSummary,
+  CatalogSearchResponse,
   CustomerCreateRequest,
   CustomerResponse,
   OrderCardResponse,
@@ -20,6 +23,7 @@ import {
   SESSION_INVALIDATED,
   type OrderListQuery,
 } from "./client.js";
+import { compareDecimalVersion } from "./format.js";
 import {
   clearPendingIntents,
   dismissRecoveryDiscardedWarning,
@@ -146,6 +150,7 @@ function orderCardQueryOptions(
   queryClient: QueryClient,
   actorRef: string,
   orderRef: string,
+  onResponse?: (card: OrderCardResponse) => void,
 ) {
   const orderKey = queryKeys.orderDetail(orderRef);
   return {
@@ -159,6 +164,7 @@ function orderCardQueryOptions(
           orderFetchCorrelation(queryClient, orderKey, signal),
         );
         assertApplicationSession(session);
+        onResponse?.(next);
         const accepted = acceptOrderCard(
           queryClient.getQueryData<OrderCardResponse>(orderKey),
           next,
@@ -195,6 +201,49 @@ export function useOrderCard(
       ? {}
       : { staleTime: options.staleTime }),
   });
+}
+
+export type OrderConflictReadState =
+  "idle" | "refreshing" | "refreshed" | "failed";
+
+export function useOrderConflictRefresh(actorRef: string, orderRef: string) {
+  const queryClient = useQueryClient();
+  const [state, setState] = useState<OrderConflictReadState>("idle");
+  const reading = useRef(false);
+  const settle = useCallback(
+    async (conflictVersion?: string): Promise<void> => {
+      if (reading.current) return;
+      reading.current = true;
+      setState("refreshing");
+      const orderKey = queryKeys.orderDetail(orderRef);
+      const versionBefore =
+        conflictVersion ??
+        queryClient.getQueryData<OrderCardResponse>(orderKey)?.version;
+      let response: OrderCardResponse | undefined;
+      try {
+        await queryClient.cancelQueries({ exact: true, queryKey: orderKey });
+        const accepted = await queryClient.fetchQuery({
+          ...orderCardQueryOptions(queryClient, actorRef, orderRef, (next) => {
+            response = next;
+          }),
+          retry: false,
+        });
+        const fresh =
+          response !== undefined &&
+          versionBefore !== undefined &&
+          compareDecimalVersion(response.version, versionBefore) > 0 &&
+          accepted.version === response.version &&
+          accepted.projectionVersion === response.projectionVersion;
+        setState(fresh ? "refreshed" : "failed");
+      } catch {
+        setState("failed");
+      } finally {
+        reading.current = false;
+      }
+    },
+    [actorRef, orderRef, queryClient],
+  );
+  return { settle, state };
 }
 
 export function useOrderList(actorRef: string, input: OrderListQuery) {
@@ -240,14 +289,21 @@ export function useCatalogSearch(
       const session = captureApplicationSession(actorRef);
       try {
         const result = await api.searchCatalog(
-          input.q,
-          input.availability,
-          input.supplierDiscountBasisPoints,
-          input.cursor,
+          {
+            availability: input.availability,
+            ...(input.categoryCode ? { categoryCode: input.categoryCode } : {}),
+            ...(input.cursor ? { cursor: input.cursor } : {}),
+            ...(input.family ? { family: input.family } : {}),
+            ...(input.mappedOnly ? { mappedOnly: input.mappedOnly } : {}),
+            q: input.q,
+            ...(input.supplierDiscountBasisPoints
+              ? {
+                  supplierDiscountBasisPoints:
+                    input.supplierDiscountBasisPoints,
+                }
+              : {}),
+          },
           signal,
-          input.mappedOnly,
-          input.categoryCode,
-          input.family,
         );
         assertApplicationSession(session);
         return result;
@@ -262,12 +318,127 @@ export function useCatalogSearch(
   });
 }
 
+export type CatalogRegistryInput = Readonly<{
+  family?: "coffee" | "tea";
+  q: string;
+}>;
+
+export type CatalogRegistryData = Readonly<{
+  countsByAvailability?: CatalogSearchResponse["countsByAvailability"];
+  items: CatalogProductSummary[];
+  snapshotRevision: string;
+  truncated: boolean;
+}>;
+
+const catalogRegistryPageSize = 10;
+
+function catalogRegistryQueryOptions(
+  actorRef: string,
+  input: CatalogRegistryInput,
+) {
+  const queryKey = queryKeys.catalogRegistry(input);
+  return {
+    queryKey,
+    queryFn: async ({
+      client,
+      signal,
+    }: {
+      client: QueryClient;
+      signal: AbortSignal;
+    }): Promise<CatalogRegistryData> => {
+      const session = captureApplicationSession(actorRef);
+      try {
+        const items: CatalogProductSummary[] = [];
+        let cursor: string | undefined;
+        let counts: CatalogSearchResponse["countsByAvailability"];
+        let snapshotRevision = "";
+        let truncated = false;
+        for (let page = 0; ; page += 1) {
+          const result = await api.searchCatalog(
+            {
+              ...(cursor ? { cursor } : {}),
+              ...(input.family ? { family: input.family } : {}),
+              includeCounts: true,
+              limit: "50",
+              q: input.q,
+            },
+            signal,
+          );
+          if (page === 0) {
+            counts = result.countsByAvailability;
+            snapshotRevision = result.snapshotRevision;
+          }
+          items.push(...result.items);
+          if (!result.nextCursor) break;
+          if (page + 1 >= catalogRegistryPageSize) {
+            truncated = true;
+            break;
+          }
+          cursor = result.nextCursor;
+        }
+        assertApplicationSession(session);
+        return {
+          ...(counts ? { countsByAvailability: counts } : {}),
+          items,
+          snapshotRevision,
+          truncated,
+        };
+      } catch (error) {
+        const previousError = client.getQueryState(queryKey)?.error;
+        if (isForbiddenSearchError(previousError)) throw previousError;
+        throw error;
+      }
+    },
+    placeholderData: keepPreviousData,
+    staleTime: 30_000,
+  };
+}
+
+export function useCatalogRegistry(
+  actorRef: string,
+  input: CatalogRegistryInput,
+  enabled = true,
+) {
+  return useQuery({
+    ...catalogRegistryQueryOptions(actorRef, input),
+    enabled: enabled && (input.q.length === 0 || input.q.length >= 2),
+  });
+}
+
+export function useCatalogProductRow(
+  actorRef: string,
+  productRef: string,
+  variantRef: string,
+) {
+  return useQuery({
+    ...catalogRegistryQueryOptions(actorRef, { q: "" }),
+    select: (data: CatalogRegistryData) =>
+      data.items.find(
+        (item) =>
+          item.productRef === productRef && item.variantRef === variantRef,
+      ) ?? null,
+  });
+}
+
 export type QuoteAndPutInput = Readonly<{
   itemRef: string;
   product: Pick<CatalogProductSummary, "productRef" | "variantRef">;
   quantity: string;
   sourceGrindKeyHash?: string;
 }>;
+
+const attemptedVersions = new WeakMap<object, string>();
+
+export function attemptedVersion(error: unknown): string | undefined {
+  return error !== null && typeof error === "object"
+    ? attemptedVersions.get(error)
+    : undefined;
+}
+
+function rememberAttemptedVersion(error: unknown, version: string): void {
+  if (error !== null && typeof error === "object")
+    attemptedVersions.set(error, version);
+}
 
 export function useQuoteAndPutItem(actorRef: string, orderRef: string) {
   const queryClient = useQueryClient();
@@ -284,34 +455,46 @@ export function useQuoteAndPutItem(actorRef: string, orderRef: string) {
           "Текущее состояние заказа не разрешает изменение состава",
         );
       }
-      const quote = await api.createQuote(actorRef, {
-        customerRef: current.customer.customerRef,
-        lines: [
+      try {
+        const quote = await api.createQuote(actorRef, {
+          customerRef: current.customer.customerRef,
+          lines: [
+            {
+              productRef: input.product.productRef,
+              quantity: input.quantity,
+              variantRef: input.product.variantRef,
+              ...(input.sourceGrindKeyHash
+                ? { sourceGrindKeyHash: input.sourceGrindKeyHash }
+                : {}),
+            },
+          ],
+        });
+        const line = quote.lines[0];
+        if (!line)
+          throw new ProtocolError(
+            "Сервис Pricing вернул цену без строки товара",
+          );
+        return await api.putOrderItem(
+          actorRef,
+          current.orderRef,
+          input.itemRef,
           {
+            expectedVersion: current.version,
             productRef: input.product.productRef,
-            quantity: input.quantity,
+            quantity: line.quantity,
+            quoteHash: quote.hash,
+            quoteLineNumber: line.lineNumber,
+            quoteRef: quote.quoteRef,
             variantRef: input.product.variantRef,
             ...(input.sourceGrindKeyHash
               ? { sourceGrindKeyHash: input.sourceGrindKeyHash }
               : {}),
           },
-        ],
-      });
-      const line = quote.lines[0];
-      if (!line)
-        throw new ProtocolError("Сервис Pricing вернул цену без строки товара");
-      return api.putOrderItem(actorRef, current.orderRef, input.itemRef, {
-        expectedVersion: current.version,
-        productRef: input.product.productRef,
-        quantity: line.quantity,
-        quoteHash: quote.hash,
-        quoteLineNumber: line.lineNumber,
-        quoteRef: quote.quoteRef,
-        variantRef: input.product.variantRef,
-        ...(input.sourceGrindKeyHash
-          ? { sourceGrindKeyHash: input.sourceGrindKeyHash }
-          : {}),
-      });
+        );
+      } catch (error) {
+        rememberAttemptedVersion(error, current.version);
+        throw error;
+      }
     },
     onMutate: () => queryClient.cancelQueries({ queryKey: orderKey }),
     onSuccess: (next) => storeAcceptedOrderCard(queryClient, next),
@@ -326,15 +509,20 @@ export function useDeleteOrderItem(
   const queryClient = useQueryClient();
   const orderKey = queryKeys.orderDetail(orderRef);
   return useMutation({
-    mutationFn: (itemRef: string) => {
+    mutationFn: async (itemRef: string) => {
       const current = queryClient.getQueryData<OrderCardResponse>(orderKey);
       if (!current) throw new ProtocolError("Карточка заказа недоступна");
-      return api.deleteOrderItem(
-        actorRef,
-        current.orderRef,
-        itemRef,
-        current.version,
-      );
+      try {
+        return await api.deleteOrderItem(
+          actorRef,
+          current.orderRef,
+          itemRef,
+          current.version,
+        );
+      } catch (error) {
+        rememberAttemptedVersion(error, current.version);
+        throw error;
+      }
     },
     onMutate: () => queryClient.cancelQueries({ queryKey: orderKey }),
     onSuccess: (next) => {
@@ -352,10 +540,19 @@ export function useConfirmOrder(
   const queryClient = useQueryClient();
   const orderKey = queryKeys.orderDetail(orderRef);
   return useMutation({
-    mutationFn: () => {
+    mutationFn: async () => {
       const current = queryClient.getQueryData<OrderCardResponse>(orderKey);
       if (!current) throw new ProtocolError("Карточка заказа недоступна");
-      return api.confirmOrder(actorRef, current.orderRef, current.version);
+      try {
+        return await api.confirmOrder(
+          actorRef,
+          current.orderRef,
+          current.version,
+        );
+      } catch (error) {
+        rememberAttemptedVersion(error, current.version);
+        throw error;
+      }
     },
     onMutate: () => queryClient.cancelQueries({ queryKey: orderKey }),
     onSuccess: (next) => {
@@ -373,15 +570,20 @@ export function useRequestReconciliation(
   const queryClient = useQueryClient();
   const orderKey = queryKeys.orderDetail(orderRef);
   return useMutation({
-    mutationFn: (reason: string) => {
+    mutationFn: async (reason: string) => {
       const current = queryClient.getQueryData<OrderCardResponse>(orderKey);
       if (!current) throw new ProtocolError("Карточка заказа недоступна");
-      return api.requestReconciliation(
-        actorRef,
-        current.orderRef,
-        current.version,
-        reason,
-      );
+      try {
+        return await api.requestReconciliation(
+          actorRef,
+          current.orderRef,
+          current.version,
+          reason,
+        );
+      } catch (error) {
+        rememberAttemptedVersion(error, current.version);
+        throw error;
+      }
     },
     onMutate: () => queryClient.cancelQueries({ queryKey: orderKey }),
     onSuccess: () => {
