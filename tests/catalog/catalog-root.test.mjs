@@ -283,6 +283,44 @@ void test("public Catalog route validates actor/query, forwards to owner, and re
   assert.equal(counted.statusCode, 200);
   assert.deepEqual(counted.json(), countedSearchResponse);
   assert.equal(state.search.query.includeCounts, true);
+  state.result = {
+    status: 200,
+    body: pricedSearchResponse,
+  };
+  const legacy = await app.inject({
+    method: "GET",
+    url: "/api/client-v1/catalog/products?query=coffee&availability=Available&supplierDiscountBasisPoints=3500&limit=5",
+    headers: { "x-actor-context": "signed-edge-context" },
+  });
+  assert.equal(legacy.statusCode, 200);
+  assert.deepEqual(legacy.json(), pricedSearchResponse);
+  const bodyWithoutCounts = { ...countedSearchResponse };
+  delete bodyWithoutCounts.countsByAvailability;
+  state.result = { status: 200, body: bodyWithoutCounts };
+  state.preview = undefined;
+  const missingCounts = await app.inject({
+    method: "GET",
+    url: "/api/client-v1/catalog/products?query=coffee&includeCounts=true",
+    headers: { "x-actor-context": "signed-edge-context" },
+  });
+  assert.equal(missingCounts.statusCode, 503);
+  assert.equal(missingCounts.json().code, "CATALOG_UNAVAILABLE");
+  assert.equal(state.preview, undefined);
+  const firstItemWithoutCount = { ...countedSearchResponse.items[0] };
+  delete firstItemWithoutCount.grindOptionCount;
+  state.result = {
+    status: 200,
+    body: { ...countedSearchResponse, items: [firstItemWithoutCount] },
+  };
+  state.preview = undefined;
+  const missingRowCount = await app.inject({
+    method: "GET",
+    url: "/api/client-v1/catalog/products?query=coffee&includeCounts=true",
+    headers: { "x-actor-context": "signed-edge-context" },
+  });
+  assert.equal(missingRowCount.statusCode, 503);
+  assert.equal(missingRowCount.json().code, "CATALOG_UNAVAILABLE");
+  assert.equal(state.preview, undefined);
   state.result = undefined;
   assert.equal(
     (

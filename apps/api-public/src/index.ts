@@ -1383,6 +1383,14 @@ export function registerPublicRoutes(
           return sendCatalogForward(request, reply, catalogPage);
         if (!isCatalogSearchResponse(catalogPage.body))
           throw new Error("invalid catalog page");
+        if (decoded.includeCounts === true) {
+          const { countsByAvailability, items } = catalogPage.body;
+          if (
+            countsByAvailability === undefined ||
+            !items.every((item) => item.grindOptionCount !== undefined)
+          )
+            throw new Error("catalog counts are incomplete");
+        }
         requestContext.signal.throwIfAborted();
         // Catalog owns display facts. Only Pricing may supply the two monetary values.
         const items = catalogPage.body.items.map(
