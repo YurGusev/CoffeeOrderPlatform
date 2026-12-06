@@ -36,6 +36,18 @@ void test("client-v1 browser operation inventory is contract-derived and permiss
       },
       {
         method: "GET",
+        path: "/api/client-v1/catalog/products/{productRef}/variants/{variantRef}",
+        operationId: "getCatalogProductVariant",
+        permission: "catalog:read",
+      },
+      {
+        method: "GET",
+        path: "/api/client-v1/orders/customer-stats",
+        operationId: "getCustomerOrderStats",
+        permission: "orders:read:any",
+      },
+      {
+        method: "GET",
         path: "/api/client-v1/orders/{orderRef}",
         operationId: "getOrderCard",
         permission: "orders:read:any",
@@ -101,6 +113,8 @@ void test("client-v1 browser operation inventory is contract-derived and permiss
     confirmOrder: "orders:confirm:any",
     createOrderDraft: "orders:create",
     createPricingQuote: "pricing:create",
+    getCatalogProductVariant: "catalog:read",
+    getCustomerOrderStats: "orders:read:any",
     getOrderCard: "orders:read:any",
     listOrders: "orders:read:any",
     previewCatalogPrices: "catalog:read",
@@ -111,7 +125,7 @@ void test("client-v1 browser operation inventory is contract-derived and permiss
     streamOrderInvalidations: "orders:read:any",
     upsertOrderItem: "orders:edit:any",
   });
-  assert.equal(clientV1BrowserOperations.length, 13);
+  assert.equal(clientV1BrowserOperations.length, 15);
   assert.equal(
     clientV1BrowserOperations.filter(
       (operation) => operation.permission === undefined,
@@ -143,6 +157,17 @@ void test("contract resolver binds exact method, audience and permission; unboun
     },
   );
   assert.deepEqual(
+    resolveBrowserOperation(
+      "GET",
+      "/api/client-v1/catalog/products/prd_01ARZ3NDEKTSV4RRFFQ69G5FAV/variants/var_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+    ),
+    {
+      operationId: "getCatalogProductVariant",
+      audience: "api-public",
+      requiredPermission: "catalog:read",
+    },
+  );
+  assert.deepEqual(
     resolveBrowserOperation("GET", "/events?lastEventId=event-1"),
     {
       operationId: "streamOrderInvalidations",
@@ -163,6 +188,8 @@ void test("contract resolver binds exact method, audience and permission; unboun
     ["POST", "/events"],
     ["GET", "/api/agent-v1/orders"],
     ["GET", "/api/client-v1/catalog/products/extra"],
+    ["GET", "/api/client-v1/catalog/products/prd_1/variants"],
+    ["POST", "/api/client-v1/catalog/products/prd_1/variants/var_1"],
     ["GET", "/api/client-v1/orders/%2e%2e"],
     ["PUT", "/api/client-v1/orders/ord_1/items/../../confirm"],
   ])

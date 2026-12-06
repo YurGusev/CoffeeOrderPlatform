@@ -99,6 +99,14 @@ optionalExpansions:
     location: contracts/openapi/internal-v1.yaml#AromaRemoveLineRequest
     property: sourceGrindKeyHash
     fixture: contracts/fixtures/positive/http/success.json
+  - schemaPath: contracts/openapi/client-v1.yaml
+    location: contracts/openapi/client-v1.yaml#CatalogProductSummary
+    property: grindOptionCount
+    fixture: contracts/fixtures/positive/http/catalog-counts.json
+  - schemaPath: contracts/openapi/client-v1.yaml
+    location: contracts/openapi/client-v1.yaml#CatalogSearchResponse
+    property: countsByAvailability
+    fixture: contracts/fixtures/positive/http/catalog-counts.json
 
 # Владелец утвердил замену приватного verify-контракта без старого endpoint.
 # Хеши фиксируют прежнюю и новую схемы; любые последующие изменения запрещены.

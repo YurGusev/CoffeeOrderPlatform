@@ -112,6 +112,21 @@ export type CatalogProductSummary = {
   prices?: CatalogPrices;
   supplierPromotions?: Array<CatalogSupplierPromotion>;
   grindOptions?: Array<GrindOption>;
+  /**
+   * Число валидных вариантов помола в `grindOptions`; возвращается только при `includeCounts=true`.
+   */
+  grindOptionCount?: number;
+};
+
+/**
+ * Вариант товара и все варианты помола из той же активной ревизии снимка.
+ */
+export type CatalogProductVariant = {
+  productRef: IdentifiersV1SchemaProductRef;
+  variantRef: IdentifiersV1SchemaVariantRef;
+  snapshotRevision: IdentifiersV1SchemaVersion;
+  availability: 'Available' | 'Unavailable' | 'Stopped';
+  grindOptions: Array<GrindOption>;
 };
 
 export type GrindOption = {
@@ -124,6 +139,14 @@ export type CatalogSearchResponse = {
   items: Array<CatalogProductSummary>;
   policyVersionRef?: PolicyVersionRef;
   nextCursor: string | null;
+  /**
+   * Число вариантов полного фильтрованного набора по состояниям доступности до курсора, из того же снимка; возвращается только при `includeCounts=true`.
+   */
+  countsByAvailability?: {
+    Available: number;
+    Unavailable: number;
+    Stopped: number;
+  };
 };
 
 export type CatalogPriceMinor = MoneyVersionTimeV1SchemaMoneyMinor & string;
@@ -284,6 +307,23 @@ export type OrderSummary = {
 export type OrderListResponse = {
   items: Array<OrderSummary>;
   nextCursor: string | null;
+};
+
+export type OrderCurrencyTotal = {
+  currency: MoneyVersionTimeV1SchemaCurrency;
+  totalMinor: MoneyVersionTimeV1SchemaMoneyMinor;
+};
+
+export type CustomerOrderStatsItem = {
+  customerRef: IdentifiersV1SchemaCustomerRef;
+  orderCount: number;
+  orderTotals: Array<OrderCurrencyTotal>;
+  lastOrderAt: MoneyVersionTimeV1SchemaTimestamp | null;
+};
+
+export type CustomerOrderStatsResponse = {
+  items: Array<CustomerOrderStatsItem>;
+  missingRefs: Array<IdentifiersV1SchemaCustomerRef>;
 };
 
 export type OrderCardResponse = {
@@ -585,6 +625,11 @@ export type CatalogFamily = 'coffee' | 'tea';
 export type CatalogMappedOnly = 'true';
 
 /**
+ * При значении true добавляет в ответ счётчики вариантов и помола — `grindOptionCount` в каждой строке и `countsByAvailability` по полному фильтрованному набору до курсора. Без параметра ответ не меняется.
+ */
+export type CatalogIncludeCounts = 'true';
+
+/**
  * Наличие правила поставщика 10% или 35%; без применения скидки к цене.
  */
 export type SupplierDiscountBasisPoints = 1000 | 3500;
@@ -617,6 +662,11 @@ export type OrderListOrderRef = IdentifiersV1SchemaOrderRef;
  * Exact Customer reference filter.
  */
 export type OrderListCustomerRef = IdentifiersV1SchemaCustomerRef;
+
+/**
+ * Customer reference to aggregate; repeat for a bounded batch. Duplicates are rejected.
+ */
+export type CustomerStatsRefs = Array<IdentifiersV1SchemaCustomerRef>;
 
 export type OrderListCursor = string;
 
@@ -760,6 +810,10 @@ export type SearchCatalogProductsData = {
      * При значении true возвращает только варианты с активной привязкой к предложению. Без параметра фильтр не применяется.
      */
     mappedOnly?: 'true';
+    /**
+     * При значении true добавляет в ответ счётчики вариантов и помола — `grindOptionCount` в каждой строке и `countsByAvailability` по полному фильтрованному набору до курсора. Без параметра ответ не меняется.
+     */
+    includeCounts?: 'true';
     availability?: 'Available' | 'Unavailable' | 'Stopped';
     /**
      * Наличие правила поставщика 10% или 35%; без применения скидки к цене.
@@ -800,6 +854,60 @@ export type SearchCatalogProductsResponses = {
 };
 
 export type SearchCatalogProductsResponse = SearchCatalogProductsResponses[keyof SearchCatalogProductsResponses];
+
+export type GetCatalogProductVariantData = {
+  body?: never;
+  headers?: {
+    'X-Correlation-ID'?: Uuid2;
+    traceparent?: MoneyVersionTimeV1SchemaTraceparent;
+  };
+  path: {
+    /**
+     * Ссылка на товар из активного снимка.
+     */
+    productRef: IdentifiersV1SchemaProductRef;
+    /**
+     * Ссылка на вариант того же товара из того же активного снимка.
+     */
+    variantRef: IdentifiersV1SchemaVariantRef;
+  };
+  query?: never;
+  url: '/api/client-v1/catalog/products/{productRef}/variants/{variantRef}';
+};
+
+export type GetCatalogProductVariantErrors = {
+  /**
+   * Неверная ссылка на товар или вариант.
+   */
+  400: ErrorValidationFailed;
+  /**
+   * No valid authenticated actor context was supplied.
+   */
+  401: ErrorAuthenticationRequired;
+  /**
+   * The trusted actor assertion is invalid or expired.
+   */
+  403: ErrorActorContextInvalid;
+  /**
+   * Пары товар/вариант нет в активном снимке.
+   */
+  404: ErrorCatalogProductNotFound;
+  /**
+   * Активный снимок неполон или владелец недоступен.
+   */
+  503: ErrorCatalogSnapshotIncomplete | ErrorCatalogUnavailable;
+};
+
+export type GetCatalogProductVariantError = GetCatalogProductVariantErrors[keyof GetCatalogProductVariantErrors];
+
+export type GetCatalogProductVariantResponses = {
+  /**
+   * Вариант товара и его варианты помола из одной активной ревизии снимка.
+   */
+  200: CatalogProductVariant;
+};
+
+export type GetCatalogProductVariantResponse = GetCatalogProductVariantResponses[keyof GetCatalogProductVariantResponses];
 
 export type PreviewCatalogPricesData = {
   body: PricingPreviewRequest;
@@ -975,6 +1083,60 @@ export type ListOrdersResponses = {
 };
 
 export type ListOrdersResponse = ListOrdersResponses[keyof ListOrdersResponses];
+
+export type GetCustomerOrderStatsData = {
+  body?: never;
+  headers?: {
+    'X-Correlation-ID'?: Uuid2;
+    traceparent?: MoneyVersionTimeV1SchemaTraceparent;
+  };
+  path?: never;
+  query: {
+    /**
+     * Customer reference to aggregate; repeat for a bounded batch. Duplicates are rejected.
+     */
+    customerRef: Array<IdentifiersV1SchemaCustomerRef>;
+  };
+  url: '/api/client-v1/orders/customer-stats';
+};
+
+export type GetCustomerOrderStatsErrors = {
+  /**
+   * Invalid or unbounded customer reference list.
+   */
+  400: ErrorValidationFailed;
+  /**
+   * No valid authenticated actor context was supplied.
+   */
+  401: ErrorAuthenticationRequired;
+  /**
+   * The trusted actor assertion is invalid or expired.
+   */
+  403: ErrorActorContextInvalid;
+  /**
+   * Customer does not exist.
+   */
+  404: ErrorCustomerNotFound;
+  /**
+   * Safe unexpected error.
+   */
+  500: ErrorInternalError;
+  /**
+   * Customer owner is unavailable for existence verification.
+   */
+  503: ErrorCustomerUnavailable;
+};
+
+export type GetCustomerOrderStatsError = GetCustomerOrderStatsErrors[keyof GetCustomerOrderStatsErrors];
+
+export type GetCustomerOrderStatsResponses = {
+  /**
+   * One aggregate per requested known customer, in request order.
+   */
+  200: CustomerOrderStatsResponse;
+};
+
+export type GetCustomerOrderStatsResponse = GetCustomerOrderStatsResponses[keyof GetCustomerOrderStatsResponses];
 
 export type CreateOrderDraftData = {
   body?: OrderDraftCreateRequest;

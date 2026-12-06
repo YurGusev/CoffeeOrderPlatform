@@ -1,6 +1,7 @@
 import { withTransaction, type Database } from "@coffee-platform/database";
 import type {
   CatalogAvailability,
+  CatalogAvailabilityCounts,
   CatalogCursorPosition,
   CatalogPageStore,
   CatalogPricingInputRow,
@@ -33,6 +34,7 @@ export class CatalogStore implements CatalogOwnerStore {
       categoryCode: string | null;
       family?: CatalogFamily;
       mappedOnly?: true;
+      includeCounts?: true;
       availability: CatalogAvailability | null;
       supplierDiscountBasisPoints: 1000 | 3500 | null;
       after: CatalogCursorPosition | null;
@@ -45,6 +47,7 @@ export class CatalogStore implements CatalogOwnerStore {
       snapshotRevision: string | null;
       cursorValid: boolean;
       rows: readonly CatalogSearchRow[];
+      countsByAvailability: CatalogAvailabilityCounts | null;
     }>
   > {
     const rows = await withTransaction(
@@ -62,6 +65,7 @@ export class CatalogStore implements CatalogOwnerStore {
       snapshotRevision: rows[0]?.snapshotRevision ?? null,
       cursorValid: rows[0]?.cursorValid === true,
       rows: rows.filter((row) => row.productRef !== null),
+      countsByAvailability: rows[0]?.countsByAvailability ?? null,
     };
   }
   public async pricingInput(

@@ -31,6 +31,20 @@ export const clientV1BrowserOperations = [
   },
   {
     "method": "GET",
+    "path": "/api/client-v1/catalog/products/{productRef}/variants/{variantRef}",
+    "operationId": "getCatalogProductVariant",
+    "audience": "api-public",
+    "permission": "catalog:read"
+  },
+  {
+    "method": "GET",
+    "path": "/api/client-v1/orders/customer-stats",
+    "operationId": "getCustomerOrderStats",
+    "audience": "api-public",
+    "permission": "orders:read:any"
+  },
+  {
+    "method": "GET",
     "path": "/api/client-v1/orders/{orderRef}",
     "operationId": "getOrderCard",
     "audience": "api-public",

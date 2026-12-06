@@ -21,9 +21,13 @@ import {
   catalogSearchQueryError,
   decodeCatalogSearchQuery,
   isCatalogOperationProblem,
+  isCatalogProductRef,
+  isCatalogProductVariant,
   isCatalogSearchResponse,
+  isCatalogVariantRef,
 } from "@coffee-platform/contracts-catalog-v1";
 import type {
+  CatalogProductVariant,
   CatalogSearchQuery,
   CatalogSearchResponse,
 } from "@coffee-platform/contracts-catalog-v1";
@@ -49,6 +53,8 @@ import {
   isOrderCardResponse,
   isOrderConfirmRequest,
   isOrderDraftCreateRequest,
+  isCustomerOrderStatsResponse,
+  isCustomerRef,
   isOrderItemPutRequest,
   isOrderListResponse,
   isOrderRef,
@@ -115,6 +121,10 @@ type CatalogForwardResult = Readonly<
   | { status: 200; body: CatalogSearchResponse }
   | { status: 400 | 401 | 403 | 503; body: unknown }
 >;
+type CatalogVariantForwardResult = Readonly<
+  | { status: 200; body: CatalogProductVariant }
+  | { status: 400 | 401 | 403 | 404 | 503; body: unknown }
+>;
 type ForwardContext = Readonly<{
   actor: ActorContextClaims;
   context: Context;
@@ -137,11 +147,13 @@ type OrdersOperationId =
   | "confirmOrder"
   | "requestAromaReconciliation"
   | "getOrderCard"
-  | "listOrders";
+  | "listOrders"
+  | "getCustomerOrderStats";
 const ordersPermissionByOperation = {
   createOrderDraft: "orders:create",
   getOrderCard: "orders:read:any",
   listOrders: "orders:read:any",
+  getCustomerOrderStats: "orders:read:any",
   upsertOrderItem: "orders:edit:any",
   removeOrderItem: "orders:edit:any",
   confirmOrder: "orders:confirm:any",
@@ -210,6 +222,10 @@ export type PublicApiAdapters = Readonly<{
       query: CatalogSearchQuery,
       context: CatalogForwardContext,
     ) => Promise<CatalogForwardResult>;
+    variant: (
+      identity: Readonly<{ productRef: string; variantRef: string }>,
+      context: CatalogForwardContext,
+    ) => Promise<CatalogVariantForwardResult>;
   }>;
   pricing?: Readonly<{
     preview: (
@@ -412,6 +428,36 @@ function sendCatalogForward(
   );
 }
 
+function sendCatalogVariantForward(
+  request: Request,
+  reply: Reply,
+  result: CatalogVariantForwardResult,
+): Reply {
+  reply.header("cache-control", "no-store");
+  if (result.status === 200 && isCatalogProductVariant(result.body))
+    return reply.code(200).send(result.body as CatalogProductVariant);
+  if (isCatalogOperationProblem(result.body, "variant", result.status)) {
+    return sendProblem(
+      reply,
+      problem(
+        request,
+        result.status,
+        result.body.code,
+        "catalog request failed",
+      ),
+    );
+  }
+  return sendProblem(
+    reply,
+    problem(
+      request,
+      503,
+      "CATALOG_UNAVAILABLE",
+      "catalog owner returned an invalid response",
+    ),
+  );
+}
+
 const pricingErrorCodes: Readonly<Record<number, readonly string[]>> =
   Object.freeze({
     400: ["VALIDATION_FAILED"],
@@ -570,6 +616,14 @@ const ordersAllowedProblemCodes: Readonly<
     403: ["ACTOR_CONTEXT_INVALID"],
     500: ["INTERNAL_ERROR"],
   },
+  getCustomerOrderStats: {
+    400: ["VALIDATION_FAILED"],
+    401: ["AUTHENTICATION_REQUIRED"],
+    403: ["ACTOR_CONTEXT_INVALID"],
+    404: ["CUSTOMER_NOT_FOUND"],
+    500: ["INTERNAL_ERROR"],
+    503: ["CUSTOMER_UNAVAILABLE"],
+  },
 });
 
 function sendOrdersForward(
@@ -592,6 +646,7 @@ function sendOrdersForward(
     requestAromaReconciliation: 202,
     getOrderCard: 200,
     listOrders: 200,
+    getCustomerOrderStats: 200,
   };
   if (result.status === successStatus[operationId]) {
     const validBody =
@@ -599,7 +654,9 @@ function sendOrdersForward(
         ? isReconciliationAcceptedResponse(result.body)
         : operationId === "listOrders"
           ? isOrderListResponse(result.body)
-          : isOrderCardResponse(result.body);
+          : operationId === "getCustomerOrderStats"
+            ? isCustomerOrderStatsResponse(result.body)
+            : isOrderCardResponse(result.body);
     if (!validBody)
       return sendProblem(
         reply,
@@ -644,7 +701,8 @@ function sendOrdersForward(
     if (
       result.replayed === true &&
       operationId !== "getOrderCard" &&
-      operationId !== "listOrders"
+      operationId !== "listOrders" &&
+      operationId !== "getCustomerOrderStats"
     )
       reply.header("idempotency-replayed", "true");
     return reply.code(result.status).send(result.body);
@@ -739,6 +797,20 @@ function ordersHasNoQuery(request: Request): boolean {
   );
 }
 
+function ordersCustomerStats(request: Request): readonly string[] | undefined {
+  const query = request.query;
+  if (query === null || typeof query !== "object" || Array.isArray(query))
+    return undefined;
+  const keys = Object.keys(query);
+  if (keys.length !== 1 || keys[0] !== "customerRef") return undefined;
+  const raw = (query as Readonly<Record<string, unknown>>)["customerRef"];
+  const values = Array.isArray(raw) ? raw : [raw];
+  if (values.length < 1 || values.length > 50) return undefined;
+  if (!values.every((value) => isCustomerRef(value))) return undefined;
+  if (new Set(values).size !== values.length) return undefined;
+  return values as readonly string[];
+}
+
 function ordersReplayOnly(request: Request): boolean | Problem {
   const raw = header(request, "idempotency-replay-only");
   const value = Array.isArray(raw) ? (raw.length === 1 ? raw[0] : null) : raw;
@@ -814,7 +886,7 @@ async function forwardOrder(
     request,
     operationId === "getOrderCard"
       ? 1_000
-      : operationId === "listOrders"
+      : operationId === "listOrders" || operationId === "getCustomerOrderStats"
         ? 2_000
         : undefined,
   );
@@ -912,7 +984,9 @@ async function catalogActor(
   adapters: PublicApiAdapters,
   signal: AbortSignal,
   operationId:
-    "searchCatalogProducts" | "previewCatalogPrices" = "searchCatalogProducts",
+    | "searchCatalogProducts"
+    | "getCatalogProductVariant"
+    | "previewCatalogPrices" = "searchCatalogProducts",
 ): Promise<ActorContextClaims> {
   if (spoofed(request)) throw new Error("ACTOR_CONTEXT_INVALID");
   const token = oneHeader(header(request, "x-actor-context"));
@@ -1383,6 +1457,14 @@ export function registerPublicRoutes(
           return sendCatalogForward(request, reply, catalogPage);
         if (!isCatalogSearchResponse(catalogPage.body))
           throw new Error("invalid catalog page");
+        if (decoded.includeCounts === true) {
+          const { countsByAvailability, items } = catalogPage.body;
+          if (
+            countsByAvailability === undefined ||
+            !items.every((item) => item.grindOptionCount !== undefined)
+          )
+            throw new Error("catalog counts are incomplete");
+        }
         requestContext.signal.throwIfAborted();
         // Catalog owns display facts. Only Pricing may supply the two monetary values.
         const items = catalogPage.body.items.map(
@@ -1395,6 +1477,11 @@ export function registerPublicRoutes(
           snapshotRevision: catalogPage.body.snapshotRevision,
           items,
           nextCursor: catalogPage.body.nextCursor,
+          ...(catalogPage.body.countsByAvailability === undefined
+            ? {}
+            : {
+                countsByAvailability: catalogPage.body.countsByAvailability,
+              }),
         };
         if (eligible.length > 0) {
           const previewRequest = {
@@ -1449,6 +1536,100 @@ export function registerPublicRoutes(
           };
         }
         return sendCatalogForward(request, reply, { status: 200, body });
+      } catch {
+        return sendProblem(
+          reply,
+          problem(
+            request,
+            503,
+            "CATALOG_UNAVAILABLE",
+            "catalog owner is unavailable",
+          ),
+        );
+      }
+    },
+  });
+
+  app.get("/api/client-v1/catalog/products/:productRef/variants/:variantRef", {
+    config: { runtimeDeadlineProfile: "defaultMs" },
+    schema: {
+      params: {
+        type: "object",
+        additionalProperties: false,
+        required: ["productRef", "variantRef"],
+        properties: {
+          productRef: catalogContractSchemas.productRef,
+          variantRef: catalogContractSchemas.variantRef,
+        },
+      },
+      response: catalogResponseSchema(
+        catalogContractSchemas.variant,
+        200,
+        [400, 401, 403, 404, 503],
+      ),
+    },
+    handler: async (request, rawReply) => {
+      const reply = rawReply as unknown as Reply;
+      if (
+        !adapters.verifyTransport(
+          request,
+          adapters.expectedIngressCaller ?? "edge-nginx",
+        )
+      )
+        return sendProblem(
+          reply,
+          problem(
+            request,
+            401,
+            "AUTHENTICATION_REQUIRED",
+            "service identity is required",
+          ),
+        );
+      const requestContext = context(request, 1_000);
+      let claims: ActorContextClaims;
+      try {
+        claims = await catalogActor(
+          request,
+          adapters,
+          requestContext.signal,
+          "getCatalogProductVariant",
+        );
+      } catch (error) {
+        const code =
+          error instanceof Error ? error.message : "ACTOR_CONTEXT_INVALID";
+        return sendProblem(
+          reply,
+          problem(
+            request,
+            code === "AUTHENTICATION_REQUIRED" ? 401 : 403,
+            code === "AUTHENTICATION_REQUIRED" ? code : "ACTOR_CONTEXT_INVALID",
+            "signed actor context is invalid",
+          ),
+        );
+      }
+      const params = request.params as Record<string, unknown>;
+      if (
+        !isCatalogProductRef(params["productRef"]) ||
+        !isCatalogVariantRef(params["variantRef"])
+      )
+        return sendProblem(
+          reply,
+          problem(
+            request,
+            400,
+            "VALIDATION_FAILED",
+            "Request validation failed",
+          ),
+        );
+      try {
+        const result = await adapters.catalog.variant(
+          {
+            productRef: params["productRef"],
+            variantRef: params["variantRef"],
+          },
+          { actor: claims, context: requestContext },
+        );
+        return sendCatalogVariantForward(request, reply, result);
       } catch {
         return sendProblem(
           reply,
@@ -1832,6 +2013,49 @@ export function registerPublicRoutes(
     });
   }
 
+  app.get("/api/client-v1/orders/customer-stats", {
+    config: { runtimeDeadlineProfile: "defaultMs" },
+    schema: {
+      response: {
+        200: ordersContractSchemas.customerStatsResponse,
+        400: ordersContractSchemas.problem,
+        401: ordersContractSchemas.problem,
+        403: ordersContractSchemas.problem,
+        404: ordersContractSchemas.problem,
+        500: ordersContractSchemas.problem,
+        503: ordersContractSchemas.problem,
+      },
+    },
+    handler: async (request, rawReply) => {
+      const reply = rawReply as unknown as Reply;
+      if (
+        request.body !== undefined ||
+        ["idempotency-key", "idempotency-replay-only", "if-match-version"].some(
+          (name) => header(request, name) !== undefined,
+        ) ||
+        ordersCustomerStats(request) === undefined
+      )
+        return sendProblem(
+          reply,
+          problem(
+            request,
+            400,
+            "VALIDATION_FAILED",
+            "Request path or headers are invalid",
+          ),
+        );
+      return forwardOrder(
+        request,
+        reply,
+        adapters,
+        "getCustomerOrderStats",
+        "GET",
+        request.url,
+        undefined,
+      );
+    },
+  });
+
   app.get("/api/client-v1/orders/:orderRef", {
     config: { runtimeDeadlineProfile: "defaultMs" },
     schema: {
@@ -2035,6 +2259,7 @@ export function createHttpCatalogClient(
         params.set("categoryCode", query.categoryCode);
       if (query.family !== undefined) params.set("family", query.family);
       if (query.mappedOnly) params.set("mappedOnly", "true");
+      if (query.includeCounts) params.set("includeCounts", "true");
       if (query.supplierDiscountBasisPoints !== undefined)
         params.set(
           "supplierDiscountBasisPoints",
@@ -2070,6 +2295,42 @@ export function createHttpCatalogClient(
       if (!isCatalogOperationProblem(body, "search", response.status))
         throw new Error("catalog owner returned an invalid response");
       return { status: response.status as 400 | 401 | 403 | 503, body };
+    },
+    variant: async (identity, requestContext) => {
+      const delegation = sign(
+        requestContext.actor,
+        "catalog-service",
+        "getCatalogProductVariant",
+        requestContext.context,
+      );
+      const headers: Record<string, string> = {
+        "x-actor-context": delegation,
+        "x-correlation-id": requestContext.context.correlationId,
+        accept: "application/json, application/problem+json",
+      };
+      if (requestContext.context.traceparent !== undefined)
+        headers["traceparent"] = requestContext.context.traceparent;
+      const response = await client.fetch(
+        `/api/client-v1/catalog/products/${encodeURIComponent(identity.productRef)}/variants/${encodeURIComponent(identity.variantRef)}`,
+        { method: "GET", headers, signal: requestContext.context.signal },
+      );
+      if (![200, 400, 401, 403, 404, 503].includes(response.status))
+        throw new Error("catalog owner returned an unsupported status");
+      const expectedMediaType =
+        response.status === 200
+          ? "application/json"
+          : "application/problem+json";
+      if (mediaType(response) !== expectedMediaType)
+        throw new Error("catalog owner returned an unsupported media type");
+      const body = await boundedCatalogJson(response, 1_048_576);
+      if (response.status === 200) {
+        if (!isCatalogProductVariant(body))
+          throw new Error("catalog owner returned an invalid response");
+        return { status: 200, body: body as CatalogProductVariant };
+      }
+      if (!isCatalogOperationProblem(body, "variant", response.status))
+        throw new Error("catalog owner returned an invalid response");
+      return { status: response.status as 400 | 401 | 403 | 404 | 503, body };
     },
   };
 }
@@ -2258,6 +2519,7 @@ export function createHttpOrdersClient(
               requestAromaReconciliation: 202,
               getOrderCard: 200,
               listOrders: 200,
+              getCustomerOrderStats: 200,
             } satisfies Record<OrdersOperationId, number>
           )[operationId] ||
         ordersAllowedProblemCodes[operationId][response.status] !== undefined;
@@ -2274,6 +2536,7 @@ export function createHttpOrdersClient(
             requestAromaReconciliation: 202,
             getOrderCard: 200,
             listOrders: 200,
+            getCustomerOrderStats: 200,
           } satisfies Record<OrdersOperationId, number>
         )[operationId];
       if (
@@ -2297,7 +2560,9 @@ export function createHttpOrdersClient(
             ? isReconciliationAcceptedResponse(responseBody)
             : operationId === "listOrders"
               ? isOrderListResponse(responseBody)
-              : isOrderCardResponse(responseBody);
+              : operationId === "getCustomerOrderStats"
+                ? isCustomerOrderStatsResponse(responseBody)
+                : isOrderCardResponse(responseBody);
         if (!valid)
           throw new Error("orders owner returned invalid response body");
       } else if (
@@ -2585,6 +2850,9 @@ export function createUnavailablePublicAdapters(): PublicApiAdapters {
     },
     catalog: {
       search: async () => {
+        throw new Error("PUBLIC_API_CATALOG_CLIENT_NOT_CONFIGURED");
+      },
+      variant: async () => {
         throw new Error("PUBLIC_API_CATALOG_CLIENT_NOT_CONFIGURED");
       },
     },

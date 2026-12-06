@@ -99,6 +99,7 @@ export function readRoutes(spec) {
     "POST /api/client-v1/customers",
     "GET /api/client-v1/customers",
     "GET /api/client-v1/catalog/products",
+    "GET /api/client-v1/catalog/products/{productRef}/variants/{variantRef}",
     "POST /api/client-v1/pricing/quotes",
     "POST /api/client-v1/pricing/catalog-preview",
     "POST /api/client-v1/orders/drafts",
@@ -107,6 +108,7 @@ export function readRoutes(spec) {
     "POST /api/client-v1/orders/{orderRef}/commands/confirm",
     "POST /api/client-v1/orders/{orderRef}/commands/request-aroma-reconciliation",
     "GET /api/client-v1/orders",
+    "GET /api/client-v1/orders/customer-stats",
     "GET /api/client-v1/orders/{orderRef}",
     "GET /events",
   ].sort();
@@ -127,11 +129,15 @@ function routeBlock(route, profile) {
   const variable = event ? "$realtime_auth_target" : "$api_auth_target";
   const template = route.path
     .replaceAll("{orderRef}", "ORDERREF")
-    .replaceAll("{itemRef}", "ITEMREF");
+    .replaceAll("{itemRef}", "ITEMREF")
+    .replaceAll("{productRef}", "PRODUCTREF")
+    .replaceAll("{variantRef}", "VARIANTREF");
   const path = template
     .replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
     .replaceAll("ORDERREF", "[A-Za-z0-9_-]+")
-    .replaceAll("ITEMREF", "[A-Za-z0-9_-]+");
+    .replaceAll("ITEMREF", "[A-Za-z0-9_-]+")
+    .replaceAll("PRODUCTREF", "[A-Za-z0-9_-]+")
+    .replaceAll("VARIANTREF", "[A-Za-z0-9_-]+");
   const location = path.includes("[") ? `~ ^${path}$` : `= ${path}`;
   const methods = route.methods.sort().join(" ");
   const rejectImplicitHead = route.methods.includes("GET")
@@ -209,7 +215,7 @@ http {
   default_type application/octet-stream;
   log_format edge_safe escape=json '{"method":"$request_method","status":$status,"request_id":"$request_id","correlation_id":"$edge_log_correlation","traceparent":"$edge_traceparent","route":"$edge_route","request_bytes":$request_length,"response_bytes":$bytes_sent,"duration_seconds":$request_time,"request_completion":"$request_completion"}';
   access_log /dev/stdout edge_safe;
-  map $uri $edge_route { default "unmatched"; ~^/api/client-v1/customers$ "client.customers"; ~^/api/client-v1/catalog/products$ "client.catalog.products"; ~^/api/client-v1/pricing/quotes$ "client.pricing.quotes"; ~^/api/client-v1/pricing/catalog-preview$ "client.pricing.catalog-preview"; ~^/api/client-v1/orders/ "client.orders"; =/events "events"; =/auth/session "auth.session"; =/auth/login "auth.login"; =/auth/callback "auth.callback"; =/auth/logout "auth.logout"; }
+  map $uri $edge_route { default "unmatched"; ~^/api/client-v1/customers$ "client.customers"; ~^/api/client-v1/catalog/products$ "client.catalog.products"; ~^/api/client-v1/catalog/products/[A-Za-z0-9_-]+/variants/[A-Za-z0-9_-]+$ "client.catalog.variant"; ~^/api/client-v1/pricing/quotes$ "client.pricing.quotes"; ~^/api/client-v1/pricing/catalog-preview$ "client.pricing.catalog-preview"; ~^/api/client-v1/orders/ "client.orders"; =/events "events"; =/auth/session "auth.session"; =/auth/login "auth.login"; =/auth/callback "auth.callback"; =/auth/logout "auth.logout"; }
   map $http_traceparent $edge_traceparent { default ""; "~^(?!ff)[a-f0-9]{2}-(?!0{32})[a-f0-9]{32}-(?!0{16})[a-f0-9]{16}-[a-f0-9]{2}$" $http_traceparent; }
   map $http_x_correlation_id $edge_client_correlation { default ""; "~^[A-Fa-f0-9]{8}-[A-Fa-f0-9]{4}-[1-5][A-Fa-f0-9]{3}-[89ABab][A-Fa-f0-9]{3}-[A-Fa-f0-9]{12}$" $http_x_correlation_id; }
   map $edge_auth_correlation $edge_safe_auth_correlation { default ""; "~^[A-Fa-f0-9]{8}-[A-Fa-f0-9]{4}-[1-5][A-Fa-f0-9]{3}-[89ABab][A-Fa-f0-9]{3}-[A-Fa-f0-9]{12}$" $edge_auth_correlation; }
