@@ -1,0 +1,132 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://coffeeorderplatform.local/contracts/schemas/events/invoice-order-allocations-changed.v1.schema.json",
+  "title": "InvoiceOrderAllocationsChanged.v1",
+  "allOf": [
+    {
+      "$ref": "../common/message-envelope.v1.schema.json#/$defs/MessageEnvelope"
+    },
+    {
+      "type": "object",
+      "required": ["messageType", "producer", "aggregate", "payload"],
+      "properties": {
+        "messageType": {
+          "const": "InvoiceOrderAllocationsChanged.v1"
+        },
+        "producer": {
+          "const": "invoices-command-handler"
+        },
+        "aggregate": {
+          "allOf": [
+            {
+              "$ref": "../common/message-envelope.v1.schema.json#/$defs/Aggregate"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "Invoice"
+                },
+                "ref": {
+                  "$ref": "../common/invoice-identifiers.v1.schema.json#/$defs/InvoiceRef"
+                },
+                "version": {
+                  "$ref": "../common/invoice-identifiers.v1.schema.json#/$defs/Sequence"
+                }
+              }
+            }
+          ]
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["invoiceRef", "sequence", "allocations"],
+          "properties": {
+            "invoiceRef": {
+              "$ref": "../common/invoice-identifiers.v1.schema.json#/$defs/InvoiceRef"
+            },
+            "sequence": {
+              "$ref": "../common/invoice-identifiers.v1.schema.json#/$defs/Sequence"
+            },
+            "allocations": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "orderRef",
+                  "orderItemRef",
+                  "allocationRef",
+                  "quantity",
+                  "allocatedMinor",
+                  "currency",
+                  "allocationStatus"
+                ],
+                "properties": {
+                  "orderRef": {
+                    "$ref": "../common/identifiers.v1.schema.json#/$defs/OrderRef"
+                  },
+                  "orderItemRef": {
+                    "$ref": "../common/identifiers.v1.schema.json#/$defs/ItemRef"
+                  },
+                  "allocationRef": {
+                    "$ref": "../common/invoice-identifiers.v1.schema.json#/$defs/AllocationRef"
+                  },
+                  "quantity": {
+                    "$ref": "../common/money-version-time.v1.schema.json#/$defs/QuantityDecimal"
+                  },
+                  "allocatedMinor": {
+                    "anyOf": [
+                      {
+                        "$ref": "../common/money-version-time.v1.schema.json#/$defs/MoneyMinor"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "currency": {
+                    "$ref": "../common/money-version-time.v1.schema.json#/$defs/Currency"
+                  },
+                  "allocationStatus": {
+                    "$ref": "../common/invoice-identifiers.v1.schema.json#/$defs/AllocationStatus"
+                  }
+                },
+                "allOf": [
+                  {
+                    "if": {
+                      "type": "object",
+                      "properties": {
+                        "allocationStatus": {
+                          "const": "Applied"
+                        }
+                      },
+                      "required": ["allocationStatus"]
+                    },
+                    "then": {
+                      "type": "object",
+                      "properties": {
+                        "allocatedMinor": {
+                          "$ref": "../common/money-version-time.v1.schema.json#/$defs/MoneyMinor"
+                        }
+                      }
+                    },
+                    "else": {
+                      "type": "object",
+                      "properties": {
+                        "allocatedMinor": {
+                          "type": "null"
+                        }
+                      }
+                    }
+                  }
+                ]
+              },
+              "minItems": 1
+            }
+          }
+        }
+      }
+    }
+  ]
+}

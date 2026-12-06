@@ -45,6 +45,8 @@ type OrderInputRow = Readonly<{
 
 type ConflictRow = Readonly<{ phone_e164: unknown }>;
 
+type ExistenceRow = Readonly<{ customer_ref: unknown }>;
+
 export type CustomerAggregateWrite = Readonly<{
   customerRef: string;
   addressRef: string | null;
@@ -167,6 +169,10 @@ export class CustomerRepository {
     OrderInputRow,
     readonly SqlScalar[]
   >;
+  private readonly readExistence: OwnerStatement<
+    ExistenceRow,
+    readonly SqlScalar[]
+  >;
 
   public constructor(database: Database) {
     this.insertCustomer = defineStatement(
@@ -261,6 +267,14 @@ export class CustomerRepository {
       SELECT customer_ref, version::text, display_name, status
       FROM customer.customers
       WHERE customer_ref = $1`,
+    );
+    this.readExistence = defineStatement(
+      database,
+      `
+      SELECT customer_ref
+      FROM customer.customers
+      WHERE customer_ref = ANY($1::text[])
+      ORDER BY customer_ref`,
     );
   }
 
@@ -394,6 +408,19 @@ export class CustomerRepository {
                 limit,
               ]);
     return result.rows.map(searchRow);
+  }
+
+  public async listExisting(
+    transaction: Transaction,
+    customerRefs: readonly string[],
+  ): Promise<readonly string[]> {
+    const result = await this.readExistence(transaction, [
+      `{${customerRefs.join(",")}}`,
+    ]);
+    return result.rows.map((row) => {
+      assertCustomerRow(row, "existence");
+      return (row as Readonly<{ customer_ref: string }>).customer_ref;
+    });
   }
 
   public async getOrderInput(

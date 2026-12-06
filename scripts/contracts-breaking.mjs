@@ -64,6 +64,8 @@ const approvedResponseExpansions =
   compatibilityEvidence.approvedResponseExpansions ?? [];
 const approvedCommandRecoveryExpansions =
   compatibilityEvidence.approvedCommandRecoveryExpansions ?? [];
+const approvedCommandAdditions =
+  compatibilityEvidence.approvedCommandAdditions ?? [];
 const approvedInternalCallerExpansions =
   compatibilityEvidence.approvedInternalCallerExpansions ?? [];
 const privateVerifySchemas = new Set([
@@ -576,6 +578,7 @@ function allowPricingGrindRecoveryExpansion(sourcePath, before, after) {
     return false;
   const previous = before?.terminalSchemas?.[operationId];
   const next = after?.terminalSchemas?.[operationId];
+  if (JSON.stringify(previous) === JSON.stringify(next)) return false;
   const fixturePath = resolve(root, entry.fixture);
   if (
     !Array.isArray(previous) ||
@@ -600,6 +603,78 @@ function allowPricingGrindRecoveryExpansion(sourcePath, before, after) {
     fail(`${sourcePath}: command recovery expansion fixture is incomplete`);
   }
   after.terminalSchemas[operationId] = previous;
+  return true;
+}
+
+function allowNewCommandRecoveryAdditions(
+  sourcePath,
+  beforeDocument,
+  afterDocument,
+  before,
+  after,
+) {
+  const added = Object.keys(after?.terminalSchemas ?? {}).filter(
+    (operationId) => before?.terminalSchemas?.[operationId] === undefined,
+  );
+  if (added.length === 0) return false;
+  const operations = (document) =>
+    new Set(
+      Object.values(document.paths ?? {})
+        .flatMap((item) => Object.values(item ?? {}))
+        .map((operation) => operation?.operationId)
+        .filter(Boolean),
+    );
+  const baselineOperations = operations(beforeDocument);
+  const currentOperations = operations(afterDocument);
+  for (const operationId of added) {
+    const entry = approvedCommandAdditions.find(
+      (item) =>
+        item?.schemaPath === sourcePath && item.operationId === operationId,
+    );
+    if (!entry)
+      fail(
+        `${sourcePath}: new command ${operationId} recovery addition lacks approved evidence`,
+      );
+    if (baselineOperations.has(operationId))
+      fail(`${sourcePath}: ${operationId} is not a new command`);
+    if (!currentOperations.has(operationId))
+      fail(`${sourcePath}: ${operationId} operation is missing`);
+    if (
+      !Array.isArray(entry.terminalSchemas) ||
+      entry.terminalSchemas.length === 0 ||
+      JSON.stringify(entry.terminalSchemas) !==
+        JSON.stringify(after.terminalSchemas[operationId])
+    )
+      fail(
+        `${sourcePath}: new command ${operationId} recovery evidence does not match terminalSchemas`,
+      );
+    if (
+      !Number.isInteger(entry.issue) ||
+      typeof entry.fixture !== "string" ||
+      typeof entry.fixtureCase !== "string"
+    )
+      fail(
+        `${sourcePath}: new command ${operationId} recovery evidence is incomplete`,
+      );
+    const fixturePath = resolve(root, entry.fixture);
+    if (!existsSync(fixturePath))
+      fail(
+        `${sourcePath}: new command ${operationId} recovery evidence fixture is missing`,
+      );
+    const fixtures = JSON.parse(readFileSync(fixturePath, "utf8"));
+    if (
+      !fixtures.some(
+        (fixture) =>
+          fixture.document === "client-v1" &&
+          fixture.operationId === operationId &&
+          fixture.schema === entry.fixtureCase,
+      )
+    )
+      fail(
+        `${sourcePath}: new command ${operationId} recovery evidence fixture is incomplete`,
+      );
+    delete after.terminalSchemas[operationId];
+  }
   return true;
 }
 
@@ -831,7 +906,14 @@ function compareOpenApi(before, after, path) {
   const newRecovery = structuredClone(after["x-command-recovery"] ?? null);
   if (
     JSON.stringify(oldRecovery) !== JSON.stringify(newRecovery) &&
-    !allowPricingGrindRecoveryExpansion(path, oldRecovery, newRecovery)
+    !allowPricingGrindRecoveryExpansion(path, oldRecovery, newRecovery) &&
+    !allowNewCommandRecoveryAdditions(
+      path,
+      before,
+      after,
+      oldRecovery,
+      newRecovery,
+    )
   ) {
     fail(`${path}: command recovery protocol changed`);
   }

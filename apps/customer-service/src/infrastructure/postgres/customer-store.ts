@@ -225,6 +225,20 @@ export class CustomerStore {
     );
   }
 
+  public async listExisting(
+    customerRefs: readonly string[],
+    signal?: AbortSignal,
+  ): Promise<readonly string[]> {
+    return withTransaction(
+      this.database,
+      {
+        mode: "interactive",
+        ...(signal === undefined ? {} : { signal }),
+      },
+      (transaction) => this.repository.listExisting(transaction, customerRefs),
+    );
+  }
+
   public async getOrderInput(
     customerRef: string,
     signal?: AbortSignal,

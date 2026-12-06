@@ -90,6 +90,7 @@ const migrations = [
   "0021_optimize_observed_format_checks",
   "0022_terminal_cart_item_rejection",
   "0023_ascii_observed_identity",
+  "0026_create_order_deletion",
 ];
 const closeDatabase = async (database) => {
   if (!database) return;

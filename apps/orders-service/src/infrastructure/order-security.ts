@@ -14,13 +14,18 @@ const PERMISSION = {
   createOrderDraft: "orders:create",
   getOrderCard: "orders:read:any",
   listOrders: "orders:read:any",
+  getCustomerOrderStats: "orders:read:any",
   upsertOrderItem: "orders:edit:any",
   removeOrderItem: "orders:edit:any",
   confirmOrder: "orders:confirm:any",
   requestAromaReconciliation: "orders:reconcile:any",
+  deleteOrder: "orders:delete:any",
+  returnOrderToDraft: "orders:returntodraft:any",
+  markOrderPaid: "payments:markpaid:any",
 } as const;
 const INTERNAL_OPERATIONS = [
   "getCustomerOrderInput",
+  "getCustomerExistence",
   "verifyPricingQuote",
 ] as const;
 type OrdersOperation = keyof typeof PERMISSION;

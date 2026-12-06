@@ -37,6 +37,7 @@ const migrations = [
   "0021_optimize_observed_format_checks.sql",
   "0022_terminal_cart_item_rejection.sql",
   "0023_ascii_observed_identity.sql",
+  "0026_create_order_deletion.sql",
 ];
 const pool = {
   max: 4,
