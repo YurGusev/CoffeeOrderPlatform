@@ -42,7 +42,7 @@ export type RegistryRow = Readonly<{
   }> | null;
   totalMinor: string | null;
   currency: string;
-  aroma: Readonly<{ state: RegistryAromaState; blockerCount: number }>;
+  aroma: Readonly<{ state: RegistryAromaState; blockerCount: number }> | null;
   payment: Readonly<{
     state: "paid" | "unpaid" | "unknown";
     paidAt: string | null;
@@ -91,7 +91,7 @@ export function registryRowFromOrderSummary(order: OrderSummary): RegistryRow {
     composition: null,
     totalMinor: order.totalMinor,
     currency: "RUB",
-    aroma: { state: "UnknownOutcome", blockerCount: 0 },
+    aroma: null,
     payment: { state: "unknown", paidAt: null },
     allowedActions: [],
   };

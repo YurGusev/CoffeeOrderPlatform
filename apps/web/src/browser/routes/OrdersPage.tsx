@@ -160,7 +160,7 @@ export function OrdersPage(): ReactElement {
               label="Номер заказа"
               maxLength={64}
               onChange={setDraftOrderRef}
-              placeholder="№, клиент, телефон, счёт, товар"
+              placeholder="Номер заказа"
               value={draftOrderRef}
             />
             <Button onPress={submitOrderRef}>Найти</Button>
