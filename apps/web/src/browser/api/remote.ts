@@ -1,3 +1,4 @@
+import { useCallback, useRef, useState } from "react";
 import {
   keepPreviousData,
   useMutation,
@@ -22,6 +23,7 @@ import {
   SESSION_INVALIDATED,
   type OrderListQuery,
 } from "./client.js";
+import { compareDecimalVersion } from "./format.js";
 import {
   clearPendingIntents,
   dismissRecoveryDiscardedWarning,
@@ -148,6 +150,7 @@ function orderCardQueryOptions(
   queryClient: QueryClient,
   actorRef: string,
   orderRef: string,
+  onResponse?: (card: OrderCardResponse) => void,
 ) {
   const orderKey = queryKeys.orderDetail(orderRef);
   return {
@@ -161,6 +164,7 @@ function orderCardQueryOptions(
           orderFetchCorrelation(queryClient, orderKey, signal),
         );
         assertApplicationSession(session);
+        onResponse?.(next);
         const accepted = acceptOrderCard(
           queryClient.getQueryData<OrderCardResponse>(orderKey),
           next,
@@ -190,6 +194,49 @@ export function useOrderCard(actorRef: string, orderRef: string) {
     ...orderCardQueryOptions(queryClient, actorRef, orderRef),
     enabled: /^ord_[0-9A-HJKMNP-TV-Z]{26}$/u.test(orderRef),
   });
+}
+
+export type OrderConflictReadState =
+  "idle" | "refreshing" | "refreshed" | "failed";
+
+export function useOrderConflictRefresh(actorRef: string, orderRef: string) {
+  const queryClient = useQueryClient();
+  const [state, setState] = useState<OrderConflictReadState>("idle");
+  const reading = useRef(false);
+  const settle = useCallback(
+    async (conflictVersion?: string): Promise<void> => {
+      if (reading.current) return;
+      reading.current = true;
+      setState("refreshing");
+      const orderKey = queryKeys.orderDetail(orderRef);
+      const versionBefore =
+        conflictVersion ??
+        queryClient.getQueryData<OrderCardResponse>(orderKey)?.version;
+      let response: OrderCardResponse | undefined;
+      try {
+        await queryClient.cancelQueries({ exact: true, queryKey: orderKey });
+        const accepted = await queryClient.fetchQuery({
+          ...orderCardQueryOptions(queryClient, actorRef, orderRef, (next) => {
+            response = next;
+          }),
+          retry: false,
+        });
+        const fresh =
+          response !== undefined &&
+          versionBefore !== undefined &&
+          compareDecimalVersion(response.version, versionBefore) > 0 &&
+          accepted.version === response.version &&
+          accepted.projectionVersion === response.projectionVersion;
+        setState(fresh ? "refreshed" : "failed");
+      } catch {
+        setState("failed");
+      } finally {
+        reading.current = false;
+      }
+    },
+    [actorRef, orderRef, queryClient],
+  );
+  return { settle, state };
 }
 
 export function useOrderList(actorRef: string, input: OrderListQuery) {
@@ -373,6 +420,19 @@ export type QuoteAndPutInput = Readonly<{
   sourceGrindKeyHash?: string;
 }>;
 
+const attemptedVersions = new WeakMap<object, string>();
+
+export function attemptedVersion(error: unknown): string | undefined {
+  return error !== null && typeof error === "object"
+    ? attemptedVersions.get(error)
+    : undefined;
+}
+
+function rememberAttemptedVersion(error: unknown, version: string): void {
+  if (error !== null && typeof error === "object")
+    attemptedVersions.set(error, version);
+}
+
 export function useQuoteAndPutItem(actorRef: string, orderRef: string) {
   const queryClient = useQueryClient();
   const orderKey = queryKeys.orderDetail(orderRef);
@@ -388,34 +448,46 @@ export function useQuoteAndPutItem(actorRef: string, orderRef: string) {
           "Текущее состояние заказа не разрешает изменение состава",
         );
       }
-      const quote = await api.createQuote(actorRef, {
-        customerRef: current.customer.customerRef,
-        lines: [
+      try {
+        const quote = await api.createQuote(actorRef, {
+          customerRef: current.customer.customerRef,
+          lines: [
+            {
+              productRef: input.product.productRef,
+              quantity: input.quantity,
+              variantRef: input.product.variantRef,
+              ...(input.sourceGrindKeyHash
+                ? { sourceGrindKeyHash: input.sourceGrindKeyHash }
+                : {}),
+            },
+          ],
+        });
+        const line = quote.lines[0];
+        if (!line)
+          throw new ProtocolError(
+            "Сервис Pricing вернул цену без строки товара",
+          );
+        return await api.putOrderItem(
+          actorRef,
+          current.orderRef,
+          input.itemRef,
           {
+            expectedVersion: current.version,
             productRef: input.product.productRef,
-            quantity: input.quantity,
+            quantity: line.quantity,
+            quoteHash: quote.hash,
+            quoteLineNumber: line.lineNumber,
+            quoteRef: quote.quoteRef,
             variantRef: input.product.variantRef,
             ...(input.sourceGrindKeyHash
               ? { sourceGrindKeyHash: input.sourceGrindKeyHash }
               : {}),
           },
-        ],
-      });
-      const line = quote.lines[0];
-      if (!line)
-        throw new ProtocolError("Сервис Pricing вернул цену без строки товара");
-      return api.putOrderItem(actorRef, current.orderRef, input.itemRef, {
-        expectedVersion: current.version,
-        productRef: input.product.productRef,
-        quantity: line.quantity,
-        quoteHash: quote.hash,
-        quoteLineNumber: line.lineNumber,
-        quoteRef: quote.quoteRef,
-        variantRef: input.product.variantRef,
-        ...(input.sourceGrindKeyHash
-          ? { sourceGrindKeyHash: input.sourceGrindKeyHash }
-          : {}),
-      });
+        );
+      } catch (error) {
+        rememberAttemptedVersion(error, current.version);
+        throw error;
+      }
     },
     onMutate: () => queryClient.cancelQueries({ queryKey: orderKey }),
     onSuccess: (next) => storeAcceptedOrderCard(queryClient, next),
@@ -430,15 +502,20 @@ export function useDeleteOrderItem(
   const queryClient = useQueryClient();
   const orderKey = queryKeys.orderDetail(orderRef);
   return useMutation({
-    mutationFn: (itemRef: string) => {
+    mutationFn: async (itemRef: string) => {
       const current = queryClient.getQueryData<OrderCardResponse>(orderKey);
       if (!current) throw new ProtocolError("Карточка заказа недоступна");
-      return api.deleteOrderItem(
-        actorRef,
-        current.orderRef,
-        itemRef,
-        current.version,
-      );
+      try {
+        return await api.deleteOrderItem(
+          actorRef,
+          current.orderRef,
+          itemRef,
+          current.version,
+        );
+      } catch (error) {
+        rememberAttemptedVersion(error, current.version);
+        throw error;
+      }
     },
     onMutate: () => queryClient.cancelQueries({ queryKey: orderKey }),
     onSuccess: (next) => {
@@ -456,10 +533,19 @@ export function useConfirmOrder(
   const queryClient = useQueryClient();
   const orderKey = queryKeys.orderDetail(orderRef);
   return useMutation({
-    mutationFn: () => {
+    mutationFn: async () => {
       const current = queryClient.getQueryData<OrderCardResponse>(orderKey);
       if (!current) throw new ProtocolError("Карточка заказа недоступна");
-      return api.confirmOrder(actorRef, current.orderRef, current.version);
+      try {
+        return await api.confirmOrder(
+          actorRef,
+          current.orderRef,
+          current.version,
+        );
+      } catch (error) {
+        rememberAttemptedVersion(error, current.version);
+        throw error;
+      }
     },
     onMutate: () => queryClient.cancelQueries({ queryKey: orderKey }),
     onSuccess: (next) => {
@@ -477,15 +563,20 @@ export function useRequestReconciliation(
   const queryClient = useQueryClient();
   const orderKey = queryKeys.orderDetail(orderRef);
   return useMutation({
-    mutationFn: (reason: string) => {
+    mutationFn: async (reason: string) => {
       const current = queryClient.getQueryData<OrderCardResponse>(orderKey);
       if (!current) throw new ProtocolError("Карточка заказа недоступна");
-      return api.requestReconciliation(
-        actorRef,
-        current.orderRef,
-        current.version,
-        reason,
-      );
+      try {
+        return await api.requestReconciliation(
+          actorRef,
+          current.orderRef,
+          current.version,
+          reason,
+        );
+      } catch (error) {
+        rememberAttemptedVersion(error, current.version);
+        throw error;
+      }
     },
     onMutate: () => queryClient.cancelQueries({ queryKey: orderKey }),
     onSuccess: () => {
