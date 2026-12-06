@@ -283,8 +283,13 @@ void test("Provider cart safe GET waits at least 250 ms after releasing the fail
   assert.equal(await collect(client.read({ kind: "cart" }, signal())), "{}");
   assert.equal(calls, 2);
   assert.equal(typeof cancelledAt, "number");
+  /* libuv не обязан поднимать таймер строго после номинала относительно performance.now():
+     500 замеров setTimeout(250) дали 9 значений < 250 мс (мин. 249.15, медиана 250.39),
+     поэтому строгое >= 250 даёт ~2 % ложных падений в CI (issue #434). Допускаем дрейф 5 мс,
+     смысл проверки сохраняется: мгновенный повтор (0–10 мс) по-прежнему должен падать. */
+  const RETRY_DELAY_TOLERANCE_MS = 5;
   assert.ok(
-    callTimes[1] - cancelledAt >= 250,
+    callTimes[1] - cancelledAt >= 250 - RETRY_DELAY_TOLERANCE_MS,
     `retry delay was ${callTimes[1] - cancelledAt} ms`,
   );
 });
