@@ -1,11 +1,15 @@
 import { Ajv2020 } from "ajv/dist/2020.js";
 import type { AnySchema, ValidateFunction } from "ajv";
-import type { CatalogSearchResponse } from "@coffee-platform/generated-client-v1";
+import type {
+  CatalogProductVariant,
+  CatalogSearchResponse,
+} from "@coffee-platform/generated-client-v1";
 import { clientV1Schemas } from "@coffee-platform/generated-client-v1/runtime-schemas.gen.js";
 import type { CatalogPricingInput } from "@coffee-platform/generated-internal-v1";
 
 export type {
   CatalogProductSummary,
+  CatalogProductVariant,
   CatalogSearchResponse,
 } from "@coffee-platform/generated-client-v1";
 export type { CatalogPricingInput } from "@coffee-platform/generated-internal-v1";
@@ -13,6 +17,7 @@ export type { CatalogPricingInput } from "@coffee-platform/generated-internal-v1
 type RuntimeSchema = AnySchema;
 type CatalogRuntimeSchemas = Readonly<{
   searchResponse: RuntimeSchema;
+  variant: RuntimeSchema;
   pricingInput: RuntimeSchema;
   problem: RuntimeSchema;
   query: RuntimeSchema;
@@ -231,6 +236,7 @@ const querySchema = {
 
 export const catalogContractSchemas: CatalogRuntimeSchemas = Object.freeze({
   searchResponse: searchResponseSchema,
+  variant: clientV1Schemas.CatalogProductVariant,
   pricingInput: pricingInputSchema,
   problem: clientV1Schemas.ProblemDetails,
   query: querySchema,
@@ -243,6 +249,9 @@ const validateSearchResponse: ValidateFunction = ajv.compile(
 );
 const validatePricingInput: ValidateFunction = ajv.compile(
   catalogContractSchemas.pricingInput,
+);
+const validateVariant: ValidateFunction = ajv.compile(
+  catalogContractSchemas.variant,
 );
 const validateProblem: ValidateFunction = ajv.compile(
   catalogContractSchemas.problem,
@@ -267,6 +276,12 @@ export function isCatalogPricingInput(
   value: unknown,
 ): value is CatalogPricingInput {
   return validatePricingInput(value) as boolean;
+}
+
+export function isCatalogProductVariant(
+  value: unknown,
+): value is CatalogProductVariant {
+  return validateVariant(value) as boolean;
 }
 
 export function isCatalogProblem(
@@ -412,6 +427,13 @@ const operationErrors = {
     403: ["ACTOR_CONTEXT_INVALID"],
     503: ["CATALOG_SNAPSHOT_INCOMPLETE", "CATALOG_UNAVAILABLE"],
   },
+  variant: {
+    400: ["VALIDATION_FAILED"],
+    401: ["AUTHENTICATION_REQUIRED"],
+    403: ["ACTOR_CONTEXT_INVALID"],
+    404: ["CATALOG_PRODUCT_NOT_FOUND"],
+    503: ["CATALOG_SNAPSHOT_INCOMPLETE", "CATALOG_UNAVAILABLE"],
+  },
   pricing: {
     400: ["VALIDATION_FAILED"],
     401: ["SERVICE_AUTHENTICATION_REQUIRED"],
@@ -423,7 +445,7 @@ const operationErrors = {
 
 export function isCatalogOperationProblem(
   value: unknown,
-  operation: "search" | "pricing",
+  operation: "search" | "pricing" | "variant",
   status: number,
 ): value is Readonly<{ status: number; code: string; detail: string }> {
   if (!isCatalogProblem(value) || value.status !== status) return false;

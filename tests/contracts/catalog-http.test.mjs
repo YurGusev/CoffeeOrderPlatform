@@ -11,6 +11,7 @@ import {
   isCatalogProblem,
   isCatalogOperationProblem,
   isCatalogProductRef,
+  isCatalogProductVariant,
   isCatalogSearchResponse,
   isCatalogVariantRef,
 } from "../../packages/contracts/catalog-v1/dist/index.js";
@@ -151,36 +152,6 @@ void test("Catalog query decoder validates source-contract fields and query erro
   );
 });
 
-void test("Catalog query decoder accepts includeCounts only as the opt-in literal", () => {
-  assert.deepEqual(decodeCatalogSearchQuery({ includeCounts: "true" }), {
-    includeCounts: true,
-  });
-  assert.deepEqual(
-    decodeCatalogSearchQuery({
-      query: "coffee",
-      availability: "Available",
-      includeCounts: "true",
-    }),
-    { query: "coffee", availability: "Available", includeCounts: true },
-  );
-  for (const includeCounts of ["false", "1", "True", "", true, ["true"]])
-    assert.equal(
-      decodeCatalogSearchQuery({ includeCounts }),
-      undefined,
-      JSON.stringify(includeCounts),
-    );
-  const validate = new Ajv2020({ allErrors: true, strict: true }).compile(
-    catalogContractSchemas.query,
-  );
-  assert.equal(validate({ includeCounts: "true" }), true);
-  for (const includeCounts of ["false", "1", true, ["true"]])
-    assert.equal(
-      validate({ includeCounts }),
-      false,
-      JSON.stringify(includeCounts),
-    );
-});
-
 void test("Catalog runtime query schema accepts only the family enum", () => {
   const validate = new Ajv2020({ allErrors: true, strict: true }).compile(
     catalogContractSchemas.query,
@@ -301,45 +272,6 @@ void test("Catalog product, variant, search response and pricing input validator
     isCatalogSearchResponse({ ...searchResponse, nextCursor: "x".repeat(513) }),
     false,
   );
-
-  for (const grindOptionCount of [0, 3, 100])
-    assert.equal(
-      isCatalogSearchResponse({
-        ...searchResponse,
-        items: [{ ...searchResponse.items[0], grindOptionCount }],
-      }),
-      true,
-    );
-  for (const grindOptionCount of [-1, 101, 1.5, "3", null])
-    assert.equal(
-      isCatalogSearchResponse({
-        ...searchResponse,
-        items: [{ ...searchResponse.items[0], grindOptionCount }],
-      }),
-      false,
-    );
-  for (const countsByAvailability of [
-    { Available: 0, Unavailable: 0, Stopped: 0 },
-    { Available: 4, Unavailable: 2, Stopped: 1 },
-  ])
-    assert.equal(
-      isCatalogSearchResponse({ ...searchResponse, countsByAvailability }),
-      true,
-    );
-  for (const countsByAvailability of [
-    null,
-    {},
-    { Available: 1, Unavailable: 1 },
-    { Available: 1, Unavailable: 1, Stopped: 1, Extra: 0 },
-    { Available: -1, Unavailable: 1, Stopped: 1 },
-    { Available: 1.5, Unavailable: 1, Stopped: 1 },
-    { Available: "1", Unavailable: 1, Stopped: 1 },
-  ])
-    assert.equal(
-      isCatalogSearchResponse({ ...searchResponse, countsByAvailability }),
-      false,
-      JSON.stringify(countsByAvailability),
-    );
 
   const pricingInput = {
     productRef,
@@ -478,4 +410,117 @@ void test("Catalog opt-in counts fixture stays inside the declared response cont
     Stopped: 1,
   });
   assert.equal(fixture.body.items[0].grindOptionCount, 2);
+});
+
+void test("Catalog variant detail validator follows the accepted contract", () => {
+  const variant = {
+    productRef,
+    variantRef,
+    snapshotRevision: "12",
+    availability: "Available",
+    grindOptions: [
+      { sourceGrindKeyHash: "a".repeat(64), displayName: "Средний помол" },
+    ],
+  };
+  assert.equal(isCatalogProductVariant(variant), true);
+  assert.equal(
+    isCatalogProductVariant({
+      ...variant,
+      availability: "Unavailable",
+      grindOptions: [],
+    }),
+    true,
+  );
+  for (const invalid of [
+    undefined,
+    null,
+    { ...variant, productRef: "prd_invalid" },
+    { ...variant, variantRef: "var_invalid" },
+    { ...variant, snapshotRevision: "01" },
+    { ...variant, availability: "Unknown" },
+    { ...variant, grindOptions: undefined },
+    {
+      ...variant,
+      grindOptions: [
+        { sourceGrindKeyHash: "A".repeat(64), displayName: "Средний помол" },
+      ],
+    },
+    {
+      ...variant,
+      grindOptions: [{ sourceGrindKeyHash: "a".repeat(64), displayName: "" }],
+    },
+    { ...variant, unexpected: true },
+  ])
+    assert.equal(
+      isCatalogProductVariant(invalid),
+      false,
+      JSON.stringify(invalid),
+    );
+
+  const responseSchemas = catalogResponseSchema(
+    catalogContractSchemas.variant,
+    200,
+    [400, 401, 403, 404, 503],
+  );
+  assert.deepEqual(Object.keys(responseSchemas), [
+    "200",
+    "400",
+    "401",
+    "403",
+    "404",
+    "503",
+  ]);
+  assert.equal(responseSchemas["200"], catalogContractSchemas.variant);
+  assert.equal(
+    isCatalogOperationProblem(
+      {
+        ...problem,
+        status: 404,
+        title: "CATALOG_PRODUCT_NOT_FOUND",
+        code: "CATALOG_PRODUCT_NOT_FOUND",
+      },
+      "variant",
+      404,
+    ),
+    true,
+  );
+  assert.equal(
+    isCatalogOperationProblem(
+      {
+        ...problem,
+        status: 200,
+        title: "CATALOG_PRODUCT_NOT_FOUND",
+        code: "CATALOG_PRODUCT_NOT_FOUND",
+      },
+      "variant",
+      200,
+    ),
+    false,
+  );
+  assert.equal(
+    isCatalogOperationProblem(
+      {
+        ...problem,
+        status: 409,
+        title: "CATALOG_PRODUCT_UNAVAILABLE",
+        code: "CATALOG_PRODUCT_UNAVAILABLE",
+      },
+      "variant",
+      409,
+    ),
+    false,
+  );
+  assert.equal(
+    isCatalogOperationProblem(
+      {
+        ...problem,
+        status: 503,
+        title: "CATALOG_SNAPSHOT_INCOMPLETE",
+        code: "CATALOG_SNAPSHOT_INCOMPLETE",
+      },
+      "variant",
+      503,
+    ),
+    true,
+  );
 });

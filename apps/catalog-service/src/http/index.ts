@@ -4,6 +4,7 @@ import {
   isCatalogOperationProblem,
   isCatalogPricingInput,
   isCatalogProductRef,
+  isCatalogProductVariant,
   isCatalogSearchResponse,
   isCatalogVariantRef,
   decodeCatalogSearchQuery,
@@ -15,6 +16,7 @@ import type {
 } from "@coffee-platform/runtime";
 import type { Database } from "@coffee-platform/database";
 import {
+  readCatalogVariant,
   searchCatalog,
   validatedGrindOptions,
   CatalogOwnerError,
@@ -101,6 +103,13 @@ export type CatalogOwner = Readonly<{
       variantRef: string;
       context: Context;
       maxSnapshotAgeMs?: number;
+    }>,
+  ) => Promise<OwnerResult>;
+  variant: (
+    input: Readonly<{
+      productRef: string;
+      variantRef: string;
+      context: Context;
     }>,
   ) => Promise<OwnerResult>;
 }>;
@@ -273,9 +282,11 @@ function normalizedQueryForContract(value: unknown): unknown {
       : {}),
   };
 }
+type PublicOperationId = "searchCatalogProducts" | "getCatalogProductVariant";
 async function publicClaims(
   request: Request,
   adapters: CatalogHttpAdapters,
+  operationId: PublicOperationId,
 ): Promise<PublicClaims> {
   if (spoofed(request, "x-actor-context"))
     throw new Error("ACTOR_CONTEXT_INVALID");
@@ -283,14 +294,14 @@ async function publicClaims(
   if (token === undefined) throw new Error("AUTHENTICATION_REQUIRED");
   const claims = await adapters.verifyPublicDelegation(
     token,
-    "searchCatalogProducts",
+    operationId,
     requestContext(request).signal,
   );
   if (
     claims.iss !== "api-public" ||
     claims.aud !== "catalog-service" ||
     claims.originalIssuer !== "edge-gateway" ||
-    claims.operationId !== "searchCatalogProducts" ||
+    claims.operationId !== operationId ||
     !claims.sub ||
     !claims.permissions.includes("catalog:read")
   )
@@ -350,7 +361,7 @@ function sendOwnerResult(
   request: Request,
   reply: Reply,
   result: OwnerResult,
-  success: "search" | "pricing",
+  success: "search" | "pricing" | "variant",
 ): Reply {
   reply.header("cache-control", "no-store");
   if (result.status >= 400) {
@@ -377,7 +388,9 @@ function sendOwnerResult(
   const valid =
     success === "search"
       ? isCatalogSearchResponse(result.body)
-      : isCatalogPricingInput(result.body);
+      : success === "variant"
+        ? isCatalogProductVariant(result.body)
+        : isCatalogPricingInput(result.body);
   return valid && result.status === 200
     ? reply.code(200).send(result.body)
     : sendProblem(
@@ -389,7 +402,7 @@ function ownerResult(
   request: Request,
   reply: Reply,
   work: () => Promise<OwnerResult>,
-  kind: "search" | "pricing",
+  kind: "search" | "pricing" | "variant",
 ): Promise<Reply> {
   return work()
     .then((result) => sendOwnerResult(request, reply, result, kind))
@@ -409,6 +422,18 @@ export function createCatalogOwner(
       return {
         status: 200,
         body: await searchCatalog(store, input, cursorSigner),
+      };
+    },
+    variant: async (input) => {
+      const row = await store.pricingInput(
+        input.productRef,
+        input.variantRef,
+        input.context.signal,
+        input.context.correlationId,
+      );
+      return {
+        status: 200,
+        body: readCatalogVariant(row),
       };
     },
     pricingInput: async (input) => {
@@ -505,7 +530,7 @@ export function registerCatalogRoutes(
           ),
         );
       try {
-        await publicClaims(request, adapters);
+        await publicClaims(request, adapters, "searchCatalogProducts");
       } catch (error) {
         return sendProblem(reply, authProblem(request, error, "public"));
       }
@@ -531,6 +556,67 @@ export function registerCatalogRoutes(
             context: requestContext(request),
           }),
         "search",
+      );
+    },
+  });
+  app.get("/api/client-v1/catalog/products/:productRef/variants/:variantRef", {
+    config: { runtimeDeadlineProfile: "defaultMs" },
+    schema: {
+      params: {
+        type: "object",
+        additionalProperties: false,
+        required: ["productRef", "variantRef"],
+        properties: {
+          productRef: catalogContractSchemas.productRef,
+          variantRef: catalogContractSchemas.variantRef,
+        },
+      },
+      response: catalogResponseSchema(
+        catalogContractSchemas.variant,
+        200,
+        [400, 401, 403, 404, 503],
+      ),
+    },
+    handler: async (request, reply) => {
+      if (!adapters.verifyTransport(request, "api-public"))
+        return sendProblem(
+          reply,
+          problem(
+            request,
+            401,
+            "AUTHENTICATION_REQUIRED",
+            "api-public transport identity is required",
+          ),
+        );
+      try {
+        await publicClaims(request, adapters, "getCatalogProductVariant");
+      } catch (error) {
+        return sendProblem(reply, authProblem(request, error, "public"));
+      }
+      const params = request.params as Record<string, unknown>;
+      if (
+        !isCatalogProductRef(params["productRef"]) ||
+        !isCatalogVariantRef(params["variantRef"])
+      )
+        return sendProblem(
+          reply,
+          problem(
+            request,
+            400,
+            "VALIDATION_FAILED",
+            "product or variant reference is invalid",
+          ),
+        );
+      return ownerResult(
+        request,
+        reply,
+        () =>
+          adapters.owner.variant({
+            productRef: params["productRef"] as string,
+            variantRef: params["variantRef"] as string,
+            context: requestContext(request),
+          }),
+        "variant",
       );
     },
   });
