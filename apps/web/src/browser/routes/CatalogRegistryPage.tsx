@@ -105,12 +105,12 @@ export function CatalogRegistryPage(): ReactElement {
   const suffix = querySuffix(params);
 
   const openCard = (product: CatalogProductSummary) => {
-    navigate(
+    void navigate(
       `/app/catalog/${product.productRef}/${product.variantRef}${suffix}`,
     );
   };
   const addToOrder = (product: CatalogProductSummary) => {
-    navigate(
+    void navigate(
       `/app/orders/new?productRef=${product.productRef}&variantRef=${product.variantRef}`,
       { state: { selectedProduct: product } },
     );
