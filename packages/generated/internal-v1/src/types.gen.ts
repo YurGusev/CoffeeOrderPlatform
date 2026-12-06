@@ -382,17 +382,19 @@ export type IdentifiersV1SchemaVariantRef = string;
 
 export type IdentifiersV1SchemaVersion = string;
 
-export type AllocationManifestSchemaVersion = '1';
-
 export type AllocationRef = string;
 
 export type AllocationStatus = 'Pending' | 'Review' | 'Applied';
+
+export type ArtifactByteSize = string;
 
 export type ArtifactRef = string;
 
 export type InvoiceRef = string;
 
 export type ProfileName = string;
+
+export type Sequence = string;
 
 export type WholesaleOrderRef = string;
 
@@ -469,12 +471,12 @@ export type InvoiceMaterializationRequestedV1Schema = MessageEnvelope & {
     allocationManifest: {
       artifactRef: ArtifactRef;
       sha256: HashSha256;
-      byteSize: number;
-      schemaVersion: AllocationManifestSchemaVersion;
+      byteSize: ArtifactByteSize;
+      schemaVersion: 1;
     };
     wholesaleOrderSnapshot: {
       wholesaleOrderRef: WholesaleOrderRef;
-      wholesaleOrderNumber?: string;
+      wholesaleOrderNumber?: string | null;
       observedAtUtc: MoneyVersionTimeV1SchemaTimestamp;
     };
   };
@@ -489,10 +491,11 @@ export type InvoiceOrderAllocationsChangedV1Schema = MessageEnvelope & {
   aggregate: Aggregate & {
     type?: 'Invoice';
     ref?: InvoiceRef;
+    version?: Sequence;
   };
   payload: {
     invoiceRef: InvoiceRef;
-    sequence: IdentifiersV1SchemaVersion;
+    sequence: Sequence;
     allocations: Array<unknown & {
       orderRef: OrderRef;
       orderItemRef: ItemRef;

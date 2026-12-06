@@ -10,8 +10,12 @@
       "type": "object",
       "required": ["messageType", "producer", "aggregate", "payload"],
       "properties": {
-        "messageType": { "const": "InvoiceMaterializationRequested.v1" },
-        "producer": { "const": "orders-checkout-worker" },
+        "messageType": {
+          "const": "InvoiceMaterializationRequested.v1"
+        },
+        "producer": {
+          "const": "orders-checkout-worker"
+        },
         "aggregate": {
           "allOf": [
             {
@@ -20,7 +24,9 @@
             {
               "type": "object",
               "properties": {
-                "type": { "const": "CheckoutSnapshot" },
+                "type": {
+                  "const": "CheckoutSnapshot"
+                },
                 "ref": {
                   "$ref": "../common/identifiers.v1.schema.json#/$defs/SnapshotRef"
                 }
@@ -80,9 +86,12 @@
                 "sha256": {
                   "$ref": "../common/money-version-time.v1.schema.json#/$defs/Hash"
                 },
-                "byteSize": { "type": "integer", "minimum": 1 },
+                "byteSize": {
+                  "$ref": "../common/invoice-identifiers.v1.schema.json#/$defs/ArtifactByteSize"
+                },
                 "schemaVersion": {
-                  "$ref": "../common/invoice-identifiers.v1.schema.json#/$defs/AllocationManifestSchemaVersion"
+                  "type": "integer",
+                  "const": 1
                 }
               }
             },
@@ -95,9 +104,9 @@
                   "$ref": "../common/invoice-identifiers.v1.schema.json#/$defs/WholesaleOrderRef"
                 },
                 "wholesaleOrderNumber": {
-                  "type": "string",
+                  "type": ["string", "null"],
                   "minLength": 1,
-                  "maxLength": 64
+                  "maxLength": 256
                 },
                 "observedAtUtc": {
                   "$ref": "../common/money-version-time.v1.schema.json#/$defs/Timestamp"

@@ -113,6 +113,32 @@ function manifestViolations(manifest, handoff) {
   return violations.sort((left, right) => left.localeCompare(right));
 }
 
+function snapshotViolations(event, manifest) {
+  const violations = [];
+  const rows = new Map(
+    event.payload.allocations.map((row) => [row.allocationRef, row]),
+  );
+  const expected = new Map(
+    manifest.allocations.map((row) => [row.allocationRef, row]),
+  );
+  if (rows.size !== event.payload.allocations.length)
+    violations.push("duplicate:allocationRef");
+  for (const ref of expected.keys())
+    if (!rows.has(ref)) violations.push(`missing:${ref}`);
+  for (const [ref, row] of rows) {
+    const source = expected.get(ref);
+    if (!source) {
+      violations.push(`unexpected:${ref}`);
+      continue;
+    }
+    if (row.orderRef !== source.orderRef) violations.push(`order:${ref}`);
+    if (row.orderItemRef !== source.orderItemRef)
+      violations.push(`orderItem:${ref}`);
+    if (row.quantity !== source.quantity) violations.push(`quantity:${ref}`);
+  }
+  return violations.sort((left, right) => left.localeCompare(right));
+}
+
 void test("message schema registry records the invoice topics with owner, key, consumer and replay policy", async () => {
   const registry = await readYaml(REGISTRY_PATH);
   const manifest = await readYaml(MANIFEST_PATH);
@@ -219,6 +245,45 @@ void test("the allocation manifest validates and matches the handoff scope", asy
   );
   assert.equal(validate(manifest), true, JSON.stringify(validate.errors));
   assert.deepEqual(manifestViolations(manifest, handoff), []);
+
+  const validateHandoff = validators("InvoiceMaterializationRequested.v1");
+  assert.equal(
+    validateHandoff(handoff),
+    true,
+    JSON.stringify(validateHandoff.errors),
+  );
+  const descriptor = handoff.payload.allocationManifest;
+  assert.equal(
+    typeof descriptor.byteSize,
+    "string",
+    "canonical M04 exposes the artifact size as a decimal string",
+  );
+  assert.equal(
+    descriptor.schemaVersion,
+    1,
+    "canonical M06 numbers the artifact descriptor schema version",
+  );
+  const numericByteSize = structuredClone(handoff);
+  numericByteSize.payload.allocationManifest.byteSize = 4096;
+  assert.equal(
+    validateHandoff(numericByteSize),
+    false,
+    "numeric byteSize accepted",
+  );
+  const stringSchemaVersion = structuredClone(handoff);
+  stringSchemaVersion.payload.allocationManifest.schemaVersion = "1";
+  assert.equal(
+    validateHandoff(stringSchemaVersion),
+    false,
+    "string descriptor schemaVersion accepted",
+  );
+  const nullNumber = structuredClone(handoff);
+  nullNumber.payload.wholesaleOrderSnapshot.wholesaleOrderNumber = null;
+  assert.equal(
+    validateHandoff(nullNumber),
+    true,
+    "canonical nullable wholesaleOrderNumber rejected",
+  );
 });
 
 void test("an incomplete manifest is structurally invalid and a foreign scope is rejected by the rules", async () => {
@@ -269,12 +334,51 @@ void test("allocations change is a full invoice snapshot with per-unit price ari
     ref: event.payload.invoiceRef,
     version: event.payload.sequence,
   });
+  const expected = manifest.allocations
+    .map((row) => row.allocationRef)
+    .sort((left, right) => left.localeCompare(right));
+  const actual = event.payload.allocations
+    .map((row) => row.allocationRef)
+    .sort((left, right) => left.localeCompare(right));
+  assert.deepEqual(
+    actual,
+    expected,
+    "the event must carry every manifest allocation exactly once",
+  );
+  assert.equal(
+    event.payload.allocations.length,
+    manifest.allocations.length,
+    "a full snapshot cannot shrink the manifest allocation set",
+  );
+  assert.deepEqual(snapshotViolations(event, manifest), []);
+  const partial = structuredClone(event);
+  partial.payload.allocations = partial.payload.allocations.slice(0, 1);
+  assert.deepEqual(
+    snapshotViolations(partial, manifest),
+    ["missing:alc_01ARZ3NDEKTSV4RRFFQ69G5FA8"],
+    "a partial snapshot must be rejected by the snapshot rules",
+  );
   const lines = new Map(
     manifest.allocations.map((row) => [row.allocationRef, row]),
   );
   for (const row of event.payload.allocations) {
     const source = lines.get(row.allocationRef);
     assert.ok(source, `${row.allocationRef}: not in manifest`);
+    assert.equal(
+      row.orderRef,
+      source.orderRef,
+      `${row.allocationRef}: orderRef`,
+    );
+    assert.equal(
+      row.orderItemRef,
+      source.orderItemRef,
+      `${row.allocationRef}: orderItemRef`,
+    );
+    assert.equal(
+      row.quantity,
+      source.quantity,
+      `${row.allocationRef}: quantity`,
+    );
     if (row.allocationStatus === "Applied") {
       const allocated =
         BigInt(source.supplierUnitPriceMinor) * milli(row.quantity);
@@ -325,6 +429,17 @@ void test("allocatedMinor is required for Applied and null for pending or review
   const numericSequence = structuredClone(event);
   numericSequence.payload.sequence = 4;
   assert.equal(validate(numericSequence), false, "numeric sequence accepted");
+  const zeroSequence = structuredClone(event);
+  zeroSequence.payload.sequence = "0";
+  zeroSequence.aggregate.version = "0";
+  assert.equal(validate(zeroSequence), false, "sequence 0 accepted");
+  const positiveSequence = structuredClone(event);
+  positiveSequence.payload.sequence = "1";
+  positiveSequence.aggregate.version = "1";
+  assert.equal(validate(positiveSequence), true, "positive sequence rejected");
+  const emptySnapshot = structuredClone(event);
+  emptySnapshot.payload.allocations = [];
+  assert.equal(validate(emptySnapshot), false, "empty snapshot accepted");
 });
 
 void test("invoice message schemas are generated beside the aroma export without widening it", async () => {

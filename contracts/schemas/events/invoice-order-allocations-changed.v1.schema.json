@@ -10,8 +10,12 @@
       "type": "object",
       "required": ["messageType", "producer", "aggregate", "payload"],
       "properties": {
-        "messageType": { "const": "InvoiceOrderAllocationsChanged.v1" },
-        "producer": { "const": "invoices-command-handler" },
+        "messageType": {
+          "const": "InvoiceOrderAllocationsChanged.v1"
+        },
+        "producer": {
+          "const": "invoices-command-handler"
+        },
         "aggregate": {
           "allOf": [
             {
@@ -20,9 +24,14 @@
             {
               "type": "object",
               "properties": {
-                "type": { "const": "Invoice" },
+                "type": {
+                  "const": "Invoice"
+                },
                 "ref": {
                   "$ref": "../common/invoice-identifiers.v1.schema.json#/$defs/InvoiceRef"
+                },
+                "version": {
+                  "$ref": "../common/invoice-identifiers.v1.schema.json#/$defs/Sequence"
                 }
               }
             }
@@ -37,7 +46,7 @@
               "$ref": "../common/invoice-identifiers.v1.schema.json#/$defs/InvoiceRef"
             },
             "sequence": {
-              "$ref": "../common/identifiers.v1.schema.json#/$defs/Version"
+              "$ref": "../common/invoice-identifiers.v1.schema.json#/$defs/Sequence"
             },
             "allocations": {
               "type": "array",
@@ -71,7 +80,9 @@
                       {
                         "$ref": "../common/money-version-time.v1.schema.json#/$defs/MoneyMinor"
                       },
-                      { "type": "null" }
+                      {
+                        "type": "null"
+                      }
                     ]
                   },
                   "currency": {
@@ -86,7 +97,9 @@
                     "if": {
                       "type": "object",
                       "properties": {
-                        "allocationStatus": { "const": "Applied" }
+                        "allocationStatus": {
+                          "const": "Applied"
+                        }
                       },
                       "required": ["allocationStatus"]
                     },
@@ -100,11 +113,16 @@
                     },
                     "else": {
                       "type": "object",
-                      "properties": { "allocatedMinor": { "type": "null" } }
+                      "properties": {
+                        "allocatedMinor": {
+                          "type": "null"
+                        }
+                      }
                     }
                   }
                 ]
-              }
+              },
+              "minItems": 1
             }
           }
         }

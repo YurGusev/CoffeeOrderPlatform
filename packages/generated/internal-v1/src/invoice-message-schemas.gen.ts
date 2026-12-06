@@ -127,6 +127,14 @@ export const invoiceMessageSchemas = {
       "AllocationManifestSchemaVersion": {
         "type": "string",
         "const": "1"
+      },
+      "ArtifactByteSize": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "Sequence": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
       }
     }
   },
@@ -378,11 +386,11 @@ export const invoiceMessageSchemas = {
                     "$ref": "../common/money-version-time.v1.schema.json#/$defs/Hash"
                   },
                   "byteSize": {
-                    "type": "integer",
-                    "minimum": 1
+                    "$ref": "../common/invoice-identifiers.v1.schema.json#/$defs/ArtifactByteSize"
                   },
                   "schemaVersion": {
-                    "$ref": "../common/invoice-identifiers.v1.schema.json#/$defs/AllocationManifestSchemaVersion"
+                    "type": "integer",
+                    "const": 1
                   }
                 }
               },
@@ -398,9 +406,12 @@ export const invoiceMessageSchemas = {
                     "$ref": "../common/invoice-identifiers.v1.schema.json#/$defs/WholesaleOrderRef"
                   },
                   "wholesaleOrderNumber": {
-                    "type": "string",
+                    "type": [
+                      "string",
+                      "null"
+                    ],
                     "minLength": 1,
-                    "maxLength": 64
+                    "maxLength": 256
                   },
                   "observedAtUtc": {
                     "$ref": "../common/money-version-time.v1.schema.json#/$defs/Timestamp"
@@ -449,6 +460,9 @@ export const invoiceMessageSchemas = {
                   },
                   "ref": {
                     "$ref": "../common/invoice-identifiers.v1.schema.json#/$defs/InvoiceRef"
+                  },
+                  "version": {
+                    "$ref": "../common/invoice-identifiers.v1.schema.json#/$defs/Sequence"
                   }
                 }
               }
@@ -467,7 +481,7 @@ export const invoiceMessageSchemas = {
                 "$ref": "../common/invoice-identifiers.v1.schema.json#/$defs/InvoiceRef"
               },
               "sequence": {
-                "$ref": "../common/identifiers.v1.schema.json#/$defs/Version"
+                "$ref": "../common/invoice-identifiers.v1.schema.json#/$defs/Sequence"
               },
               "allocations": {
                 "type": "array",
@@ -544,7 +558,8 @@ export const invoiceMessageSchemas = {
                       }
                     }
                   ]
-                }
+                },
+                "minItems": 1
               }
             }
           }

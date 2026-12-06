@@ -23,8 +23,8 @@
     "allocationManifest": {
       "artifactRef": "art_01ARZ3NDEKTSV4RRFFQ69G5FAY",
       "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
-      "byteSize": 4096,
-      "schemaVersion": "1"
+      "byteSize": "4096",
+      "schemaVersion": 1
     },
     "wholesaleOrderSnapshot": {
       "wholesaleOrderRef": "who_01ARZ3NDEKTSV4RRFFQ69G5FAZ",
