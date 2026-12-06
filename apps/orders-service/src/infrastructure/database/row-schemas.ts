@@ -23,6 +23,9 @@ export type OrderRow = Readonly<{
   updated_at: Date;
   created_by_actor_ref: string;
   last_modified_by_actor_ref: string;
+  deleted_at: Date | null;
+  deleted_by_actor_ref: string | null;
+  deletion_reason: string | null;
 }>;
 
 export type OrderListRow = Readonly<{
@@ -120,6 +123,17 @@ const orderRowSchema = {
       type: "string",
       minLength: 1,
       maxLength: 128,
+    },
+    deleted_at: { type: ["object", "null"] },
+    deleted_by_actor_ref: {
+      type: ["string", "null"],
+      minLength: 1,
+      maxLength: 128,
+    },
+    deletion_reason: {
+      type: ["string", "null"],
+      minLength: 1,
+      maxLength: 500,
     },
   },
 } as const;
@@ -274,6 +288,12 @@ export function decodeOrderRow(value: unknown): OrderRow {
   if (!isValidDate(row.created_at) || !isValidDate(row.updated_at))
     invalidRow();
   if (row.confirmed_at !== null && !isValidDate(row.confirmed_at)) invalidRow();
+  const deletedAt = row.deleted_at ?? null;
+  const deletedBy = row.deleted_by_actor_ref ?? null;
+  const deletionReason = row.deletion_reason ?? null;
+  if (deletedAt !== null && !isValidDate(deletedAt)) invalidRow();
+  if ((deletedAt === null) !== (deletedBy === null && deletionReason === null))
+    invalidRow();
   if ((row.status === "Draft") !== (row.confirmed_at === null)) invalidRow();
   if (row.status === "Confirmed" && row.currency !== "RUB") invalidRow();
   return row;

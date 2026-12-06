@@ -17,9 +17,11 @@ import {
 } from "@coffee-platform/idempotency";
 import {
   isOrderCardResponse,
+  isOrderDeletionResponse,
   isOrderListResponse,
   isReconciliationAcceptedResponse,
   type OrderCardResponse,
+  type OrderDeletionResponse,
   type OrderListResponse,
   type ReconciliationAcceptedResponse,
 } from "@coffee-platform/contracts-orders-v1";
@@ -112,6 +114,8 @@ export type ConfirmOrderCommand = Meta &
   Readonly<{ orderRef: string; expectedVersion: string }>;
 export type ReconciliationCommand = Meta &
   Readonly<{ orderRef: string; expectedVersion: string; reason: string }>;
+export type DeleteOrderCommand = Meta &
+  Readonly<{ orderRef: string; expectedVersion: string; reason: string }>;
 export type OrderCommandResult = Readonly<{
   status: 200 | 201;
   body: OrderCardResponse;
@@ -121,6 +125,15 @@ export type ReconciliationCommandResult = Readonly<{
   status: 202;
   body: ReconciliationAcceptedResponse;
   replayed: boolean;
+}>;
+export type OrderDeletionCommandResult = Readonly<{
+  status: 200;
+  body: OrderDeletionResponse;
+  replayed: boolean;
+}>;
+export type OrderReplayTarget = Readonly<{
+  kind: "reconciliation" | "deletion";
+  orderRef: string;
 }>;
 
 export type OrderReplayResult =
@@ -320,8 +333,24 @@ function publicReconciliationReplay(
     return fail("IDEMPOTENCY_RESULT_INVALID");
   return { status: 202, body: response.body, replayed: true };
 }
+function publicDeletionReplay(
+  response: IdempotencyResponse,
+  orderRef: string,
+): OrderDeletionCommandResult {
+  if (
+    response.status !== 200 ||
+    response.resourceRef !== orderRef ||
+    !isOrderDeletionResponse(response.body) ||
+    response.body.orderRef !== orderRef
+  )
+    return fail("IDEMPOTENCY_RESULT_INVALID");
+  return { status: 200, body: response.body, replayed: true };
+}
 function replayResponse(
-  result: OrderCommandResult | ReconciliationCommandResult,
+  result:
+    | OrderCommandResult
+    | ReconciliationCommandResult
+    | OrderDeletionCommandResult,
 ): IdempotencyResponse {
   return {
     status: result.status,
@@ -337,11 +366,22 @@ function reconciliationScope(orderRef: string): string {
     )
     .digest("hex");
 }
+function deletionScope(orderRef: string): string {
+  return createHash("sha256")
+    .update(`POST\n/api/client-v1/orders/${orderRef}/commands/delete`, "utf8")
+    .digest("hex");
+}
 function validReplay(
   identity: IdempotencyKey,
   response: IdempotencyResponse,
 ): boolean {
   const body = response.body;
+  if (isOrderDeletionResponse(body))
+    return (
+      response.status === 200 &&
+      response.resourceRef === body.orderRef &&
+      identity.scope === deletionScope(body.orderRef)
+    );
   if (isReconciliationAcceptedResponse(body))
     return (
       response.status === 202 &&
@@ -386,6 +426,8 @@ export class OrderStore {
   private readonly leaseOwners = new WeakMap<Transaction, string>();
   private readonly selectOrderForShare;
   private readonly selectOrderForUpdate;
+  private readonly selectOrderState;
+  private readonly deleteOrderRow;
   private readonly selectItems;
   private readonly selectOrderList;
   private readonly insertOrder;
@@ -399,6 +441,7 @@ export class OrderStore {
   private readonly insertDesiredLine;
   private readonly insertOutbox;
   private readonly insertReconciliationOutbox;
+  private readonly insertDeletionOutbox;
   private readonly nextOutboxSequence;
   private readonly updateReconciledOrder;
   private readonly readIdempotencyTime;
@@ -432,11 +475,19 @@ export class OrderStore {
     );
     this.selectOrderForShare = defineStatement<Row, [string]>(
       database,
-      "SELECT * FROM orders.orders WHERE order_ref=$1 FOR SHARE",
+      "SELECT * FROM orders.orders WHERE order_ref=$1 AND deleted_at IS NULL FOR SHARE",
     );
     this.selectOrderForUpdate = defineStatement<Row, [string]>(
       database,
-      "SELECT * FROM orders.orders WHERE order_ref=$1 FOR UPDATE",
+      "SELECT * FROM orders.orders WHERE order_ref=$1 AND deleted_at IS NULL FOR UPDATE",
+    );
+    this.selectOrderState = defineStatement<Row, [string]>(
+      database,
+      "SELECT status, version::text AS version FROM orders.orders WHERE order_ref=$1 AND deleted_at IS NULL",
+    );
+    this.deleteOrderRow = defineStatement<Row, readonly SqlScalar[]>(
+      database,
+      `UPDATE orders.orders SET version=version+1,deleted_at=transaction_timestamp(),deleted_by_actor_ref=$3,deletion_reason=$4,updated_at=transaction_timestamp(),last_modified_by_actor_ref=$3 WHERE order_ref=$1 AND status='Draft' AND version=$2 AND deleted_at IS NULL RETURNING version::text AS version,to_char(deleted_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS deleted_at`,
     );
     this.checkQuoteExpiry = defineStatement<Row, [string]>(
       database,
@@ -457,7 +508,8 @@ export class OrderStore {
          SELECT sum(i.line_total_minor)::text AS total_minor
          FROM orders.order_items AS i WHERE i.order_ref=o.order_ref
        ) AS totals ON TRUE
-       WHERE ($1::text IS NULL OR o.status=$1)
+       WHERE o.deleted_at IS NULL
+         AND ($1::text IS NULL OR o.status=$1)
          AND ($2::timestamptz IS NULL OR o.created_at >= $2::timestamptz)
          AND ($3::timestamptz IS NULL OR o.created_at < $3::timestamptz)
          AND ($4::text IS NULL OR o.order_ref=$4)
@@ -517,6 +569,10 @@ export class OrderStore {
       database,
       `INSERT INTO orders.outbox_messages(message_id,message_type,topic,aggregate_ref,aggregate_sequence,owner_version,partition_key,schema_version,envelope_bytes,envelope_hash,envelope,payload,payload_hash,occurred_at,correlation_id,causation_id,traceparent,lease_until) VALUES($1::text,'OrderReconciliationRequested.v1','coffee.orders.lifecycle.v1',$2::varchar(30),$3::bigint,$4::text,$2::text,'1',$5::bytea,$6::char(64),$7::jsonb,$8::jsonb,$6::char(64),$9::timestamptz,$10::text,NULL,$11::text,to_timestamp(0))`,
     );
+    this.insertDeletionOutbox = defineStatement<Row, readonly SqlScalar[]>(
+      database,
+      `INSERT INTO orders.outbox_messages(message_id,message_type,topic,aggregate_ref,aggregate_sequence,owner_version,partition_key,schema_version,envelope_bytes,envelope_hash,envelope,payload,payload_hash,occurred_at,correlation_id,causation_id,traceparent,lease_until) VALUES($1::text,'OrderDeleted.v1','coffee.orders.lifecycle.v1',$2::varchar(30),$3::bigint,$4::text,$2::text,'1',$5::bytea,$6::char(64),$7::jsonb,$8::jsonb,$6::char(64),$9::timestamptz,$10::text,NULL,$11::text,to_timestamp(0))`,
+    );
     this.nextOutboxSequence = defineStatement<Row, [string]>(
       database,
       "SELECT (COALESCE(max(aggregate_sequence),0)+1)::text AS sequence FROM orders.outbox_messages WHERE aggregate_ref=$1",
@@ -540,8 +596,13 @@ export class OrderStore {
     tx: Transaction,
     command: Meta,
     hash: string,
-    reconciliationOrderRef?: string,
-  ): Promise<"new" | OrderCommandResult | ReconciliationCommandResult> {
+    replayTarget?: OrderReplayTarget,
+  ): Promise<
+    | "new"
+    | OrderCommandResult
+    | ReconciliationCommandResult
+    | OrderDeletionCommandResult
+  > {
     checkActor(command);
     const leaseOwner = randomUUID();
     const acquired = await this.idempotency.acquire(
@@ -558,9 +619,11 @@ export class OrderStore {
       return fail("IDEMPOTENCY_REQUEST_IN_PROGRESS");
     if (acquired.kind === "replay") {
       const orderRef = string(acquired.response.resourceRef);
-      return reconciliationOrderRef === undefined
-        ? publicReplay(acquired.response, orderRef)
-        : publicReconciliationReplay(acquired.response, reconciliationOrderRef);
+      if (replayTarget?.kind === "deletion")
+        return publicDeletionReplay(acquired.response, replayTarget.orderRef);
+      return replayTarget?.kind === "reconciliation"
+        ? publicReconciliationReplay(acquired.response, replayTarget.orderRef)
+        : publicReplay(acquired.response, orderRef);
     }
     this.leaseOwners.set(tx, leaseOwner);
     return "new";
@@ -568,7 +631,10 @@ export class OrderStore {
   private async complete(
     tx: Transaction,
     command: Meta,
-    result: OrderCommandResult | ReconciliationCommandResult,
+    result:
+      | OrderCommandResult
+      | ReconciliationCommandResult
+      | OrderDeletionCommandResult,
   ): Promise<void> {
     // SqlIdempotencyStore's transaction-local permit is tied to the lease owner created at acquire.
     const permit = this.leaseOwners.get(tx);
@@ -1179,7 +1245,10 @@ export class OrderStore {
             ...(command.signal === undefined ? {} : { signal: command.signal }),
           },
           async (tx) => {
-            const acquired = await this.acquire(tx, command, hash, orderRef);
+            const acquired = await this.acquire(tx, command, hash, {
+              kind: "reconciliation",
+              orderRef,
+            });
             if (acquired !== "new")
               return acquired as ReconciliationCommandResult;
             const raw = (await this.selectOrderForUpdate(tx, [orderRef]))
@@ -1262,6 +1331,148 @@ export class OrderStore {
             } as const;
             if (!isReconciliationAcceptedResponse(result.body))
               return fail("ORDER_DATABASE_DECODE_ERROR");
+            await this.complete(tx, command, result);
+            return result;
+          },
+        ),
+      command.signal,
+    );
+  }
+  public async orderState(
+    orderRef: string,
+    options: Readonly<{ correlationId: string; signal?: AbortSignal }>,
+  ): Promise<Readonly<{ status: "Draft" | "Confirmed"; version: string }>> {
+    validRef(orderRef, "ord");
+    return observe(
+      "orders.transaction.state",
+      () =>
+        withTransaction(
+          this.database,
+          {
+            mode: "interactive",
+            correlationId: options.correlationId,
+            ...(options.signal === undefined ? {} : { signal: options.signal }),
+          },
+          async (tx) => {
+            const row = (await this.selectOrderState(tx, [orderRef])).rows[0];
+            if (row === undefined) return fail("ORDER_NOT_FOUND");
+            const status = string(row["status"]);
+            if (status !== "Draft" && status !== "Confirmed")
+              return fail("ORDER_DATABASE_DECODE_ERROR");
+            return {
+              status,
+              version: canonicalPositive(string(row["version"])),
+            };
+          },
+        ),
+      options.signal,
+    );
+  }
+  public async deleteOrder(
+    command: DeleteOrderCommand,
+  ): Promise<OrderDeletionCommandResult> {
+    const { orderRef, expectedVersion, reason } = command;
+    validRef(orderRef, "ord");
+    canonicalPositive(expectedVersion);
+    if (
+      typeof reason !== "string" ||
+      reason.length < 1 ||
+      reason.length > 500 ||
+      command.identity.scope !== deletionScope(orderRef)
+    )
+      return fail("ORDER_VALIDATION_FAILED");
+    const traceparent =
+      command.traceparent === undefined
+        ? `00-${randomBytes(16).toString("hex")}-${randomBytes(8).toString("hex")}-01`
+        : validTraceparent(command.traceparent);
+    const hash = requestHash({ orderRef, expectedVersion, reason });
+    return observe(
+      "orders.transaction.delete",
+      () =>
+        withTransaction(
+          this.database,
+          {
+            mode: "interactive",
+            correlationId: command.correlationId,
+            ...(command.signal === undefined ? {} : { signal: command.signal }),
+          },
+          async (tx) => {
+            const acquired = await this.acquire(tx, command, hash, {
+              kind: "deletion",
+              orderRef,
+            });
+            if (acquired !== "new")
+              return acquired as OrderDeletionCommandResult;
+            const raw = (await this.selectOrderForUpdate(tx, [orderRef]))
+              .rows[0];
+            if (raw === undefined) return fail("ORDER_NOT_FOUND");
+            const order = decodeOrderRow(raw);
+            if (order.status !== "Draft") return fail("ORDER_DELETE_FORBIDDEN");
+            if (order.version !== expectedVersion)
+              return fail("ORDER_VERSION_CONFLICT");
+            // Projection runs before the deletion UPDATE: the tombstone is terminal for later writes.
+            await this.advanceCardProjection(tx, [orderRef]);
+            const deleted = await this.deleteOrderRow(tx, [
+              orderRef,
+              expectedVersion,
+              command.actorRef,
+              reason,
+            ]);
+            if (deleted.rowCount !== 1) return fail("ORDER_VERSION_CONFLICT");
+            const version = string(deleted.rows[0]?.["version"]);
+            const deletedAt = timestamp(deleted.rows[0]?.["deleted_at"]);
+            await this.history(
+              tx,
+              command,
+              orderRef,
+              version,
+              "OrderDeleted",
+              null,
+              { deletionReason: reason },
+            );
+            const payload = { orderRef, orderVersion: version, deletedAt };
+            const envelope = {
+              envelopeVersion: "1",
+              messageId: newRef("msg"),
+              messageType: "OrderDeleted.v1",
+              occurredAt: deletedAt,
+              producer: "orders-service",
+              correlationId: command.correlationId,
+              causationId: null,
+              traceparent,
+              aggregate: { type: "Order", ref: orderRef, version },
+              payload,
+            };
+            const bytes = Buffer.from(canonicalJson(envelope));
+            const digest = eventHash(bytes);
+            const sequence = await this.outboxSequence(tx, orderRef);
+            await observe(
+              "orders.outbox.insert",
+              () =>
+                this.insertDeletionOutbox(tx, [
+                  envelope.messageId,
+                  orderRef,
+                  sequence,
+                  version,
+                  bytes,
+                  digest,
+                  JSON.stringify(envelope),
+                  JSON.stringify(payload),
+                  deletedAt,
+                  command.correlationId,
+                  traceparent,
+                ]),
+              command.signal,
+            );
+            const body = {
+              orderRef,
+              orderVersion: version,
+              result: "deleted",
+              deletedAt,
+            } as const;
+            if (!isOrderDeletionResponse(body))
+              return fail("ORDER_DATABASE_DECODE_ERROR");
+            const result = { status: 200, body, replayed: false } as const;
             await this.complete(tx, command, result);
             return result;
           },

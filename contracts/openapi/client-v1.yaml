@@ -74,6 +74,13 @@ x-command-recovery:
         ErrorOrderVersionConflict,
         ErrorAromaReconciliationNotAllowed,
       ]
+    deleteOrder:
+      [
+        OrderDeletionResponse,
+        ErrorOrderNotFound,
+        ErrorOrderDeleteForbidden,
+        ErrorOrderVersionConflict,
+      ]
 paths:
   /api/client-v1/customers:
     post:
@@ -858,6 +865,219 @@ paths:
                 oneOf:
                   - $ref: "#/components/schemas/ErrorInternalError"
                   - $ref: "#/components/schemas/ErrorIdempotencyResultInvalid"
+  /api/client-v1/orders/{orderRef}/commands/delete:
+    parameters:
+      - $ref: "#/components/parameters/OrderRef"
+    post:
+      tags: [orders]
+      operationId: deleteOrder
+      x-permission: orders:delete:any
+      summary: Delete a Draft order as a tombstone
+      description: >-
+        Deletes a Draft order by writing a tombstone (deleted_at,
+        deleted_by_actor_ref, deletion_reason) in one transaction with one
+        OrderDeleted history row and one OrderDeleted.v1 outbox message. Items
+        and history are preserved; Confirmed orders are rejected with
+        ORDER_DELETE_FORBIDDEN, because Orders does not observe
+        invoice/payment/freeze in this wave.
+      x-owner: orders-service
+      x-audience: api-public
+      x-caller: edge-gateway
+      x-exposure: public
+      x-deadline: 2s
+      x-side-effects: OrderDeleted
+      x-concurrency: Order.version via expectedVersion
+      x-idempotency:
+        required: true
+        replayOnlyHeader: Idempotency-Replay-Only
+        scope: sha256-uppercase-method-newline-canonical-path
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/CorrelationId"
+        - $ref: "#/components/parameters/Traceparent"
+        - $ref: "#/components/parameters/ReplayOnly"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OrderDeleteRequest"
+      responses:
+        "200":
+          description: Tombstone created, or a completed terminal response replay.
+          headers:
+            Idempotency-Replayed:
+              $ref: "#/components/headers/IdempotencyReplayed"
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+            X-Correlation-ID:
+              $ref: "#/components/headers/CorrelationResponse"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OrderDeletionResponse"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/AuthenticationRequired"
+        "403":
+          $ref: "#/components/responses/ActorContextInvalid"
+        "404":
+          description: Order does not exist or is already a tombstone.
+          headers: *command-recovery-response-headers
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorOrderNotFound"
+        "409":
+          description: Version, state, or idempotency conflict.
+          headers: *command-recovery-response-headers
+          content:
+            application/problem+json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/ErrorOrderDeleteForbidden"
+                  - $ref: "#/components/schemas/ErrorOrderVersionConflict"
+                  - $ref: "#/components/schemas/ErrorIdempotencyConflict"
+                  - $ref: "#/components/schemas/ErrorIdempotencyRequestInProgress"
+        "410":
+          $ref: "#/components/responses/IdempotencyResultNotRetained"
+        "500":
+          description: Safe unexpected error or invalid stored terminal response.
+          headers: *command-recovery-lookup-response-headers
+          content:
+            application/problem+json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/ErrorInternalError"
+                  - $ref: "#/components/schemas/ErrorIdempotencyResultInvalid"
+        "503":
+          $ref: "#/components/responses/IdempotencyLookupUnavailable"
+  /api/client-v1/orders/{orderRef}/commands/return-to-draft:
+    parameters:
+      - $ref: "#/components/parameters/OrderRef"
+    post:
+      tags: [orders]
+      operationId: returnOrderToDraft
+      x-permission: orders:returntodraft:any
+      summary: Refuse returning a Confirmed order to Draft
+      description: >-
+        Refusal-only operation. Confirmed orders cannot return to Draft
+        (ORDER_TRANSITION_FORBIDDEN); an order that is already a Draft has no
+        such intent (RETURN_TO_DRAFT_NOT_APPLICABLE). No mutation, version
+        bump, history row, outbox message or idempotency record is written, so
+        there is deliberately no 2xx response.
+      x-owner: orders-service
+      x-audience: api-public
+      x-caller: edge-gateway
+      x-exposure: public
+      x-deadline: 2s
+      x-side-effects: none
+      x-concurrency: none
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/CorrelationId"
+        - $ref: "#/components/parameters/Traceparent"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReturnOrderToDraftRequest"
+      responses:
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/AuthenticationRequired"
+        "403":
+          $ref: "#/components/responses/ActorContextInvalid"
+        "404":
+          description: Order does not exist or is a tombstone.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorOrderNotFound"
+        "409":
+          description: Refusal; the intent is never allowed in this wave.
+          headers: *command-recovery-response-headers
+          content:
+            application/problem+json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/ErrorOrderTransitionForbidden"
+                  - $ref: "#/components/schemas/ErrorReturnToDraftNotApplicable"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          description: >-
+            The public orders transport is unavailable; api-public returns
+            ORDERS_UNAVAILABLE without executing the refusal in the owner.
+  /api/client-v1/orders/{orderRef}/commands/mark-paid:
+    parameters:
+      - $ref: "#/components/parameters/OrderRef"
+    post:
+      tags: [orders]
+      operationId: markOrderPaid
+      x-permission: payments:markpaid:any
+      summary: Refuse marking an order paid without Payments evidence
+      description: >-
+        Refusal-only operation. Only Confirmed orders can be marked paid, only
+        with paymentEvidenceRef from Payments and the payments.* permission.
+        The Payments service and proof contract do not exist yet, so a
+        Confirmed order without evidence fails with PAYMENT_EVIDENCE_REQUIRED
+        and with evidence fails with PAYMENTS_INTEGRATION_UNAVAILABLE. A Draft
+        order fails with MARK_PAID_NOT_APPLICABLE. No mutation or idempotency
+        record is written, so there is deliberately no 2xx response.
+      x-owner: orders-service
+      x-audience: api-public
+      x-caller: edge-gateway
+      x-exposure: public
+      x-deadline: 2s
+      x-side-effects: none
+      x-concurrency: none
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/CorrelationId"
+        - $ref: "#/components/parameters/Traceparent"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MarkOrderPaidRequest"
+      responses:
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/AuthenticationRequired"
+        "403":
+          $ref: "#/components/responses/ActorContextInvalid"
+        "404":
+          description: Order does not exist or is a tombstone.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorOrderNotFound"
+        "409":
+          description: Refusal; the paid success path is not enabled in this wave.
+          headers: *command-recovery-response-headers
+          content:
+            application/problem+json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/ErrorMarkPaidNotApplicable"
+                  - $ref: "#/components/schemas/ErrorPaymentEvidenceRequired"
+                  - $ref: "#/components/schemas/ErrorPaymentsIntegrationUnavailable"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          description: >-
+            The public orders transport is unavailable; api-public returns
+            ORDERS_UNAVAILABLE without executing the refusal in the owner.
   /api/client-v1/orders/{orderRef}:
     parameters:
       - $ref: "#/components/parameters/OrderRef"
@@ -1747,6 +1967,37 @@ components:
           type: string
           minLength: 1
           maxLength: 500
+    OrderDeleteRequest:
+      type: object
+      additionalProperties: false
+      required: [expectedVersion, reason]
+      properties:
+        expectedVersion:
+          $ref: "../schemas/common/identifiers.v1.schema.json#/$defs/Version"
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+    ReturnOrderToDraftRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        expectedVersion:
+          $ref: "../schemas/common/identifiers.v1.schema.json#/$defs/Version"
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+    MarkOrderPaidRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        expectedVersion:
+          $ref: "../schemas/common/identifiers.v1.schema.json#/$defs/Version"
+        paymentEvidenceRef:
+          type: string
+          minLength: 8
+          maxLength: 200
     OrderCustomerSnapshot:
       type: object
       additionalProperties: false
@@ -1987,7 +2238,8 @@ components:
           uniqueItems: true
           items:
             type: string
-            enum: [edit-items, confirm, request-aroma-reconciliation]
+            enum:
+              [edit-items, confirm, request-aroma-reconciliation, delete-order]
     ReconciliationAcceptedResponse:
       type: object
       additionalProperties: false
@@ -2003,6 +2255,19 @@ components:
           type: string
           enum:
             [PendingObservation, OutOfSync, Converging, Blocked, UnknownOutcome]
+    OrderDeletionResponse:
+      type: object
+      additionalProperties: false
+      required: [orderRef, orderVersion, result, deletedAt]
+      properties:
+        orderRef:
+          $ref: "#/components/schemas/OrderRef"
+        orderVersion:
+          $ref: "../schemas/common/identifiers.v1.schema.json#/$defs/Version"
+        result:
+          const: deleted
+        deletedAt:
+          $ref: "../schemas/common/money-version-time.v1.schema.json#/$defs/Timestamp"
     SseResourceInvalidated:
       type: object
       additionalProperties: false
@@ -2266,6 +2531,48 @@ components:
           properties:
             status: { const: 503 }
             code: { const: REALTIME_CAPACITY_EXCEEDED }
+    ErrorOrderDeleteForbidden:
+      allOf:
+        - $ref: "#/components/schemas/ProblemDetails"
+        - type: object
+          properties:
+            status: { const: 409 }
+            code: { const: ORDER_DELETE_FORBIDDEN }
+    ErrorOrderTransitionForbidden:
+      allOf:
+        - $ref: "#/components/schemas/ProblemDetails"
+        - type: object
+          properties:
+            status: { const: 409 }
+            code: { const: ORDER_TRANSITION_FORBIDDEN }
+    ErrorReturnToDraftNotApplicable:
+      allOf:
+        - $ref: "#/components/schemas/ProblemDetails"
+        - type: object
+          properties:
+            status: { const: 409 }
+            code: { const: RETURN_TO_DRAFT_NOT_APPLICABLE }
+    ErrorMarkPaidNotApplicable:
+      allOf:
+        - $ref: "#/components/schemas/ProblemDetails"
+        - type: object
+          properties:
+            status: { const: 409 }
+            code: { const: MARK_PAID_NOT_APPLICABLE }
+    ErrorPaymentEvidenceRequired:
+      allOf:
+        - $ref: "#/components/schemas/ProblemDetails"
+        - type: object
+          properties:
+            status: { const: 409 }
+            code: { const: PAYMENT_EVIDENCE_REQUIRED }
+    ErrorPaymentsIntegrationUnavailable:
+      allOf:
+        - $ref: "#/components/schemas/ProblemDetails"
+        - type: object
+          properties:
+            status: { const: 409 }
+            code: { const: PAYMENTS_INTEGRATION_UNAVAILABLE }
     ErrorInternalError:
       allOf:
         - $ref: "#/components/schemas/ProblemDetails"

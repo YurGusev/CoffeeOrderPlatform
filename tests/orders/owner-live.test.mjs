@@ -45,6 +45,7 @@ const migrations = [
   "0021_optimize_observed_format_checks.sql",
   "0022_terminal_cart_item_rejection.sql",
   "0023_ascii_observed_identity.sql",
+  "0026_create_order_deletion.sql",
 ];
 const pool = {
   max: 4,
@@ -1494,7 +1495,7 @@ void test(
                 for (const table of tables)
                   result[table] = (
                     await admin.query(
-                      `SELECT (to_jsonb(t)-'source_grind_key_hash'-'grind_display_name'-'line_id'${table === "outbox_messages" ? "-'order_ref'" : ""})::text AS bytes FROM ${schema}.${table} t ORDER BY 1`,
+                      `SELECT (to_jsonb(t)-'source_grind_key_hash'-'grind_display_name'-'line_id'${table === "outbox_messages" ? "-'order_ref'" : ""}${table === "orders" ? "-'deleted_at'-'deleted_by_actor_ref'-'deletion_reason'" : ""})::text AS bytes FROM ${schema}.${table} t ORDER BY 1`,
                     )
                   ).rows;
                 return result;

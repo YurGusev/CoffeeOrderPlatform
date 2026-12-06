@@ -3,12 +3,16 @@ import { isSpanContextValid, trace } from "@opentelemetry/api";
 import type { IdempotencyKey } from "@coffee-platform/idempotency";
 import {
   isOrderCardResponse,
+  isOrderDeletionResponse,
   isOrderListResponse,
   isReconciliationAcceptedResponse,
   isOrderDraftCreateRequest,
   isOrderItemPutRequest,
   isOrderConfirmRequest,
+  isOrderDeleteRequest,
   isReconciliationRequest,
+  isReturnOrderToDraftRequest,
+  isMarkOrderPaidRequest,
   isOrdersIdempotencyKey,
   isIfMatchVersion,
   isOrderRef,
@@ -17,6 +21,7 @@ import {
 import type {
   OrderStore,
   OrderCommandResult,
+  OrderDeletionCommandResult,
   ReconciliationCommandResult,
   OrderReplayResult,
   OrderPrecheckResult,
@@ -32,6 +37,9 @@ import { confirmOrder } from "../application/confirm-order.js";
 import { getOrderCard } from "../application/get-order-card.js";
 import { listOrders } from "../application/list-orders.js";
 import { requestAromaReconciliation } from "../application/request-aroma-reconciliation.js";
+import { deleteOrder } from "../application/delete-order.js";
+import { returnOrderToDraft } from "../application/return-order-to-draft.js";
+import { markOrderPaid } from "../application/mark-order-paid.js";
 
 type App = Parameters<
   NonNullable<
@@ -63,7 +71,10 @@ type Operation =
   | "upsertOrderItem"
   | "removeOrderItem"
   | "confirmOrder"
-  | "requestAromaReconciliation";
+  | "requestAromaReconciliation"
+  | "deleteOrder"
+  | "returnOrderToDraft"
+  | "markOrderPaid";
 type Claims = Readonly<{
   iss: string;
   aud: string;
@@ -104,6 +115,8 @@ type Store = Pick<
   | "deleteItem"
   | "confirm"
   | "requestReconciliation"
+  | "deleteOrder"
+  | "orderState"
   | "getCard"
   | "listOrders"
   | "precheck"
@@ -156,6 +169,9 @@ const permissions: Readonly<Record<Operation, string>> = {
   removeOrderItem: "orders:edit:any",
   confirmOrder: "orders:confirm:any",
   requestAromaReconciliation: "orders:reconcile:any",
+  deleteOrder: "orders:delete:any",
+  returnOrderToDraft: "orders:returntodraft:any",
+  markOrderPaid: "payments:markpaid:any",
 };
 const paths = {
   create: `${BASE}/drafts`,
@@ -165,6 +181,9 @@ const paths = {
   remove: `${BASE}/:orderRef/items/:itemRef`,
   confirm: `${BASE}/:orderRef/commands/confirm`,
   reconcile: `${BASE}/:orderRef/commands/request-aroma-reconciliation`,
+  delete: `${BASE}/:orderRef/commands/delete`,
+  returnToDraft: `${BASE}/:orderRef/commands/return-to-draft`,
+  markPaid: `${BASE}/:orderRef/commands/mark-paid`,
 };
 const status: Readonly<Record<string, number>> = {
   VALIDATION_FAILED: 400,
@@ -183,6 +202,12 @@ const status: Readonly<Record<string, number>> = {
   ORDER_QUOTE_SCOPE_MISMATCH: 409,
   PRICING_QUOTE_EXPIRED: 409,
   AROMA_RECONCILIATION_NOT_ALLOWED: 409,
+  ORDER_DELETE_FORBIDDEN: 409,
+  ORDER_TRANSITION_FORBIDDEN: 409,
+  RETURN_TO_DRAFT_NOT_APPLICABLE: 409,
+  MARK_PAID_NOT_APPLICABLE: 409,
+  PAYMENT_EVIDENCE_REQUIRED: 409,
+  PAYMENTS_INTEGRATION_UNAVAILABLE: 409,
   IDEMPOTENCY_RESULT_NOT_RETAINED: 410,
   ORDER_EMPTY: 422,
   ORDER_DESIRED_OVERFLOW: 422,
@@ -195,6 +220,82 @@ const status: Readonly<Record<string, number>> = {
   INTERNAL_ERROR: 500,
 };
 const PUBLIC_CODES = new Set(Object.keys(status));
+// Машинное объяснение отказа: api-public форвардит тело владельца как есть, поэтому detail/errors живут здесь.
+const PROBLEMS: Readonly<
+  Record<
+    string,
+    Readonly<{
+      detail: string;
+      errors: readonly Readonly<Record<string, string>>[];
+    }>
+  >
+> = {
+  ORDER_DELETE_FORBIDDEN: {
+    detail: "Only Draft orders can be deleted",
+    errors: [
+      { code: "ORDER_NOT_DRAFT", message: "Only Draft orders can be deleted" },
+      {
+        code: "ORDER_CONFIRMED_DURABLE",
+        message: "Confirmed orders are durable records",
+      },
+      {
+        code: "INVOICE_PAYMENT_FREEZE_PROJECTION_ABSENT",
+        message: "Orders does not observe invoice/payment/freeze projections",
+      },
+    ],
+  },
+  ORDER_TRANSITION_FORBIDDEN: {
+    detail: "Confirmed orders cannot return to Draft",
+    errors: [
+      {
+        code: "CONFIRMED_TO_DRAFT_FORBIDDEN",
+        message: "Confirmed orders cannot return to Draft",
+      },
+    ],
+  },
+  RETURN_TO_DRAFT_NOT_APPLICABLE: {
+    detail: "Order is already a Draft",
+    errors: [
+      {
+        code: "RETURN_TO_DRAFT_NOT_APPLICABLE",
+        message: "Order is already a Draft",
+      },
+    ],
+  },
+  MARK_PAID_NOT_APPLICABLE: {
+    detail: "Only Confirmed orders can be marked paid",
+    errors: [
+      {
+        code: "MARK_PAID_NOT_APPLICABLE",
+        message: "Only Confirmed orders can be marked paid",
+      },
+    ],
+  },
+  PAYMENT_EVIDENCE_REQUIRED: {
+    detail: "paymentEvidenceRef from Payments is required",
+    errors: [
+      {
+        code: "PAYMENT_EVIDENCE_REF",
+        message: "paymentEvidenceRef from Payments is required",
+        field: "paymentEvidenceRef",
+      },
+    ],
+  },
+  PAYMENTS_INTEGRATION_UNAVAILABLE: {
+    detail:
+      "Payment proof cannot be verified: Payments service/contract is absent",
+    errors: [
+      {
+        code: "PAYMENTS_SERVICE_ABSENT",
+        message: "Payments service is absent",
+      },
+      {
+        code: "PAYMENT_PROOF_CONTRACT_ABSENT",
+        message: "Payment proof contract is absent",
+      },
+    ],
+  },
+};
 function param(r: Request, key: string): unknown {
   if (r.params === null || typeof r.params !== "object") return undefined;
   return (r.params as Readonly<Record<string, unknown>>)[key];
@@ -239,7 +340,8 @@ function ctx(r: Request): Context {
 }
 function problem(r: Request, reply: Reply, code: string): Reply {
   const safe = PUBLIC_CODES.has(code) ? code : "INTERNAL_ERROR",
-    s = status[safe] ?? 500;
+    s = status[safe] ?? 500,
+    explained = PROBLEMS[safe];
   return reply
     .header("cache-control", "no-store")
     .code(s)
@@ -249,10 +351,10 @@ function problem(r: Request, reply: Reply, code: string): Reply {
       title: safe,
       status: s,
       code: safe,
-      detail: "Request could not be completed",
+      detail: explained?.detail ?? "Request could not be completed",
       instance: r.routeOptions.url ?? r.url,
       correlationId: r.runtimeContext?.correlationId ?? r.id,
-      errors: [],
+      errors: explained?.errors ?? [],
     });
 }
 function codeOf(e: unknown): string {
@@ -274,6 +376,12 @@ function codeOf(e: unknown): string {
         "ORDER_DESIRED_OVERFLOW",
         "ORDER_CONFIRMATION_REJECTED",
         "AROMA_RECONCILIATION_NOT_ALLOWED",
+        "ORDER_DELETE_FORBIDDEN",
+        "ORDER_TRANSITION_FORBIDDEN",
+        "RETURN_TO_DRAFT_NOT_APPLICABLE",
+        "MARK_PAID_NOT_APPLICABLE",
+        "PAYMENT_EVIDENCE_REQUIRED",
+        "PAYMENTS_INTEGRATION_UNAVAILABLE",
         "IDEMPOTENCY_CONFLICT",
       ].includes(code)
     )
@@ -415,6 +523,46 @@ function sendReconciliation(
   reply.header("cache-control", "no-store");
   if (result.replayed) reply.header("idempotency-replayed", "true");
   return reply.code(202).send(result.body);
+}
+function sendDeletion(
+  r: Request,
+  reply: Reply,
+  result: OrderDeletionCommandResult,
+  expected: string,
+): Reply {
+  if (
+    result.status !== 200 ||
+    !isOrderDeletionResponse(result.body) ||
+    result.body.orderRef !== expected
+  )
+    return problem(r, reply, "INTERNAL_ERROR");
+  reply.header("cache-control", "no-store");
+  if (result.replayed) reply.header("idempotency-replayed", "true");
+  return reply.code(200).send(result.body);
+}
+function replayDeletion(
+  r: Request,
+  reply: Reply,
+  result: OrderReplayResult | OrderPrecheckResult,
+  orderRef: string,
+): Reply {
+  if (result.kind !== "completed")
+    return (
+      replayProblem(r, reply, result) ?? problem(r, reply, "INTERNAL_ERROR")
+    );
+  const saved = result.response;
+  if (
+    saved.status !== 200 ||
+    saved.resourceRef !== orderRef ||
+    !isOrderDeletionResponse(saved.body) ||
+    saved.body.orderRef !== orderRef
+  )
+    return problem(r, reply, "IDEMPOTENCY_RESULT_INVALID");
+  return reply
+    .header("cache-control", "no-store")
+    .header("idempotency-replayed", "true")
+    .code(200)
+    .send(saved.body);
 }
 function replayProblem(
   r: Request,
@@ -749,6 +897,88 @@ export function registerOrdersRoutes(app: App, a: OrdersHttpAdapters): void {
         if ("kind" in outcome)
           return replayReconciliation(r, p, outcome, orderRef);
         return sendReconciliation(r, p, outcome, orderRef);
+      } catch (e) {
+        return problem(r, p, codeOf(e));
+      }
+    }),
+  });
+  app.post(paths.delete, {
+    ...common,
+    handler: traced("orders.http.delete", async (r: Request, p: Reply) => {
+      const c = ctx(r),
+        claims = await authorize(r, p, a, "deleteOrder", c);
+      if (!claims) return p;
+      const orderRef = param(r, "orderRef");
+      if (!isOrderRef(orderRef)) return problem(r, p, "VALIDATION_FAILED");
+      const key = header(r, "idempotency-key");
+      if (!uuid(key) || !bodyBytes(r))
+        return problem(r, p, "VALIDATION_FAILED");
+      const ident = identity(
+          claims,
+          scope("POST", `${BASE}/${orderRef}/commands/delete`),
+          key,
+        ),
+        mode = replayHeader(r);
+      if (mode === "invalid") return problem(r, p, "VALIDATION_FAILED");
+      const request = isOrderDeleteRequest(r.body) ? r.body : undefined;
+      if (mode === "normal" && !request)
+        return problem(r, p, "VALIDATION_FAILED");
+      try {
+        const outcome = await deleteOrder(a.owner.store, {
+          ...commandContext(claims, ident, c, mode === "replay"),
+          orderRef,
+          expectedVersion: request?.expectedVersion,
+          reason: request?.reason,
+        });
+        if ("kind" in outcome) return replayDeletion(r, p, outcome, orderRef);
+        return sendDeletion(r, p, outcome, orderRef);
+      } catch (e) {
+        return problem(r, p, codeOf(e));
+      }
+    }),
+  });
+  app.post(paths.returnToDraft, {
+    ...common,
+    handler: traced(
+      "orders.http.return_to_draft",
+      async (r: Request, p: Reply) => {
+        const c = ctx(r),
+          claims = await authorize(r, p, a, "returnOrderToDraft", c);
+        if (!claims) return p;
+        const orderRef = param(r, "orderRef");
+        if (!isOrderRef(orderRef)) return problem(r, p, "VALIDATION_FAILED");
+        if (r.body !== undefined && !isReturnOrderToDraftRequest(r.body))
+          return problem(r, p, "VALIDATION_FAILED");
+        try {
+          return await returnOrderToDraft(a.owner.store, {
+            orderRef,
+            correlationId: c.correlationId,
+            signal: c.signal,
+          });
+        } catch (e) {
+          return problem(r, p, codeOf(e));
+        }
+      },
+    ),
+  });
+  app.post(paths.markPaid, {
+    ...common,
+    handler: traced("orders.http.mark_paid", async (r: Request, p: Reply) => {
+      const c = ctx(r),
+        claims = await authorize(r, p, a, "markOrderPaid", c);
+      if (!claims) return p;
+      const orderRef = param(r, "orderRef");
+      if (!isOrderRef(orderRef)) return problem(r, p, "VALIDATION_FAILED");
+      const request = isMarkOrderPaidRequest(r.body) ? r.body : undefined;
+      if (r.body !== undefined && !request)
+        return problem(r, p, "VALIDATION_FAILED");
+      try {
+        return await markOrderPaid(a.owner.store, {
+          orderRef,
+          paymentEvidenceRef: request?.paymentEvidenceRef,
+          correlationId: c.correlationId,
+          signal: c.signal,
+        });
       } catch (e) {
         return problem(r, p, codeOf(e));
       }

@@ -1238,6 +1238,83 @@ export const clientV1Schemas = {
       }
     }
   },
+  "OrderDeleteRequest": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "expectedVersion",
+      "reason"
+    ],
+    "properties": {
+      "expectedVersion": {
+        "type": "string",
+        "pattern": "^(0|[1-9][0-9]*)$"
+      },
+      "reason": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500
+      }
+    }
+  },
+  "OrderDeletionResponse": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "orderRef",
+      "orderVersion",
+      "result",
+      "deletedAt"
+    ],
+    "properties": {
+      "orderRef": {
+        "type": "string",
+        "pattern": "^ord_[0-9A-HJKMNP-TV-Z]{26}$"
+      },
+      "orderVersion": {
+        "type": "string",
+        "pattern": "^(0|[1-9][0-9]*)$"
+      },
+      "result": {
+        "const": "deleted"
+      },
+      "deletedAt": {
+        "type": "string",
+        "format": "date-time",
+        "pattern": "^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:\\.[0-9]+)?Z$"
+      }
+    }
+  },
+  "ReturnOrderToDraftRequest": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "expectedVersion": {
+        "type": "string",
+        "pattern": "^(0|[1-9][0-9]*)$"
+      },
+      "reason": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500
+      }
+    }
+  },
+  "MarkOrderPaidRequest": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "expectedVersion": {
+        "type": "string",
+        "pattern": "^(0|[1-9][0-9]*)$"
+      },
+      "paymentEvidenceRef": {
+        "type": "string",
+        "minLength": 8,
+        "maxLength": 200
+      }
+    }
+  },
   "OrderCardResponse": {
     "type": "object",
     "additionalProperties": false,
@@ -1529,7 +1606,8 @@ export const clientV1Schemas = {
           "enum": [
             "edit-items",
             "confirm",
-            "request-aroma-reconciliation"
+            "request-aroma-reconciliation",
+            "delete-order"
           ]
         }
       }

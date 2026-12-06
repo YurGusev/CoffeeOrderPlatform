@@ -29,6 +29,10 @@ const runtimeSchemaSelection = {
       "OrderItemPutRequest",
       "OrderConfirmRequest",
       "ReconciliationRequest",
+      "OrderDeleteRequest",
+      "OrderDeletionResponse",
+      "ReturnOrderToDraftRequest",
+      "MarkOrderPaidRequest",
       "OrderCardResponse",
       "OrderListResponse",
       "ReconciliationAcceptedResponse",
@@ -200,6 +204,7 @@ async function writeOrdersAromaMessageSchemas() {
   const files = [
     "order-confirmed.v1",
     "order-reconciliation-requested.v1",
+    "order-deleted.v1",
     "catalog-mapping-changed.v2",
     "aroma-convergence-requested.v1",
     "aroma-observation-changed.v1",

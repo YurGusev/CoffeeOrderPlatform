@@ -171,10 +171,10 @@ const eventEntries = entries.filter(
   (entry) => entry.kind === "event" || entry.kind === "command",
 );
 if (
-  eventEntries.length !== 8 ||
-  new Set(eventEntries.map((entry) => entry.id)).size !== 8
+  eventEntries.length !== 9 ||
+  new Set(eventEntries.map((entry) => entry.id)).size !== 9
 )
-  throw new Error(`${manifestPath}: exactly eight message types required`);
+  throw new Error(`${manifestPath}: exactly nine message types required`);
 for (const entry of eventEntries)
   if (!entry.key)
     throw new Error(`${manifestPath}: ${entry.id} message key required`);

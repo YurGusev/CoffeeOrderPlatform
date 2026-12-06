@@ -18,6 +18,9 @@ const PERMISSION = {
   removeOrderItem: "orders:edit:any",
   confirmOrder: "orders:confirm:any",
   requestAromaReconciliation: "orders:reconcile:any",
+  deleteOrder: "orders:delete:any",
+  returnOrderToDraft: "orders:returntodraft:any",
+  markOrderPaid: "payments:markpaid:any",
 } as const;
 const INTERNAL_OPERATIONS = [
   "getCustomerOrderInput",
