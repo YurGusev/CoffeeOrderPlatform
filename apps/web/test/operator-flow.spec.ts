@@ -6097,6 +6097,8 @@ async function main(): Promise<void> {
     }
     if (["all", "accessibility", "routes"].includes(group))
       await happyPath(context);
+    if (["all", "routes", "registry"].includes(group))
+      await ordersCatalogFiltersAndCardReturn(context);
     if (["all", "routes"].includes(group)) await newOrderComposer(context);
     if (["all", "routes"].includes(group))
       await newOrderCategoryFilters(context);
@@ -6108,7 +6110,6 @@ async function main(): Promise<void> {
     }
     if (["all", "routes"].includes(group)) {
       await orderRouteDialogsResetOnBrowserBack(context);
-      await ordersCatalogFiltersAndCardReturn(context);
       await routeSemantics(context);
       await missingOrderUsesRouteRecovery(context);
       await fatalOrderRefetchHidesCachedCard(context);
