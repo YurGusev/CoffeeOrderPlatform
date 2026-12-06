@@ -560,6 +560,9 @@ export function createAromaPreparationStore(
     if (source.key !== envelope.aggregate.ref)
       permanent("AROMA_PREPARATION_KEY_INVALID");
     await lock(tx, []);
+    // A deleted Draft never had Desired/Observed facts, so the tombstone is a
+    // durable no-op after the Inbox row is acknowledged.
+    if (envelope.messageType === "OrderDeleted.v1") return;
     const payload = envelope.payload as Record<string, string | null>;
     let reason = "Recovery";
     if (envelope.messageType === "CatalogMappingChanged.v2") {
@@ -645,7 +648,9 @@ export function createAromaPreparationStore(
             ? "order_confirmed"
             : type === "OrderReconciliationRequested.v1"
               ? "reconciliation_requested"
-              : "other",
+              : type === "OrderDeleted.v1"
+                ? "order_deleted"
+                : "other",
       );
     } catch (error) {
       telemetry?.result("inbox", "error");

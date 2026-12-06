@@ -219,6 +219,16 @@ Owner delegation и общий бюджет составного Catalog GET о�
 - errors: `404 ORDER_NOT_FOUND`, `409 ORDER_VERSION_CONFLICT`,
   `409 AROMA_RECONCILIATION_NOT_ALLOWED`, `409 IDEMPOTENCY_CONFLICT`.
 
+`GET /api/client-v1/orders/customer-stats?customerRef=…`
+
+- повторяемый `customerRef`, 1..50 уникальных значений; требует
+  `orders:read:any`;
+- `200 CustomerOrderStatsResponse`: `items[{customerRef, orderCount,
+  orderTotals[{currency, totalMinor}], lastOrderAt}]`, `missingRefs[]`;
+  суммы — minor units по каждой валюте за всю историю;
+- errors: `400 VALIDATION_FAILED`, `404 CUSTOMER_NOT_FOUND` (одиночный
+  неизвестный ref), `503 CUSTOMER_UNAVAILABLE`.
+
 `GET /api/client-v1/orders/{orderRef}`
 
 - `200 OrderCardResponse`:
@@ -268,6 +278,9 @@ fanout/backpressure и frontend invalidation заданы в
 - `GET /api/internal-v1/customers/{customerRef}/order-input`; response только
   `customerRef`, `customerVersion`, `displayName`, `state`, audience
   `orders-service`, без contacts/addresses;
+- `GET /api/internal-v1/customer-existence`; batch `customerRef` 1..50,
+  response только `items[{customerRef, exists}]`, audience `orders-service`,
+  без contacts/addresses; используется агрегатами клиента;
 - `POST /api/internal-v1/pricing/quotes:verify`; request содержит `quoteRef`,
   `hash`, `customerRef`, `quoteLineNumber`, ожидаемые `productRef`/`variantRef`/`quantity`;
   response возвращает выбранную authoritative `line` и общие quote proof facts

@@ -174,6 +174,13 @@ Completed хранится 24 часа; Order/history не удаляются cl
 `orders-service`, deadline 1s. Response: `customerRef`, `customerVersion`,
 `displayName`, `state=Active`. Contact/address/PII не возвращаются.
 
+Только для агрегатов клиента (раздел 6b) Orders вызывает
+`GET /api/internal-v1/customer-existence` batch-запросом до 50 refs, audience
+`orders-service`, deadline 1s, чтобы отличить неизвестный `customerRef` от
+клиента без истории. Ответ содержит только `{customerRef, exists}`; PII не
+возвращается. Существование проверяется отдельным owner-read, потому что
+order-input отвечает `CUSTOMER_NOT_ACTIVE` и не является проверкой наличия.
+
 ### Product и цена
 
 До транзакции PUT item Orders вызывает
@@ -207,6 +214,7 @@ decimal strings.
 | `createOrderDraft` | `orders:create` |
 | `getOrderCard` | `orders:read:any` |
 | `listOrders` | `orders:read:any` |
+| `getCustomerOrderStats` | `orders:read:any` |
 | `upsertOrderItem` | `orders:edit:any` |
 | `removeOrderItem` | `orders:edit:any` |
 | `confirmOrder` | `orders:confirm:any` |
@@ -414,6 +422,32 @@ order_ref DESC`, cursor — keyset по этой паре и связан с х�
 включителен, `createdTo` исключителен, `limit` 1..50. Невалидный фильтр или
 cursor возвращает `400`; строка не содержит контактов и внутренних proof
 полей. Индекс `orders_created_order_idx` поддерживает порядок и keyset predicate.
+
+## 6b. Агрегаты клиента
+
+`GET /api/client-v1/orders/customer-stats?customerRef=…` — read-only агрегаты
+для набора `customerRef` (повторяемый параметр, 1..50 уникальных значений за
+запрос; больше — `400 VALIDATION_FAILED`). Требует `orders:read:any`; из
+`customer:read` агрегаты не выдаются. Один owner query читает `orders.orders` и
+суммирует сохранённые `line_total_minor`; чужая БД не читается, окно — вся
+история, пагинации нет.
+
+Ответ `CustomerOrderStatsResponse`:
+
+- `items[]` в порядке запрошенных refs: `{customerRef, orderCount,
+  orderTotals: [{currency, totalMinor}], lastOrderAt}`;
+- `orderCount` — число неудалённых заказов (удаление заказов запрещено
+  `0024_restrict_runtime_order_delete.sql`, поэтому это все строки);
+- суммы — отдельно по каждой сохранённой валюте позиций, canonical decimal
+  minor units; `lastOrderAt` — максимум `created_at` неудалённых заказов или
+  `null`, если истории нет;
+- `missingRefs[]` — запрошенные refs, которых нет у Customer; одиночный
+  неизвестный ref возвращает `404 CUSTOMER_NOT_FOUND`.
+
+Customer existence читается до агрегации; ошибка или недоступность Customer
+даёт `503 CUSTOMER_UNAVAILABLE`, а не нулевые суммы. Индекс
+`orders_customer_created_idx (customer_ref, created_at DESC)` подтверждён
+`EXPLAIN` в live-тесте на PostgreSQL.
 
 ## 7. Ошибки и тесты
 

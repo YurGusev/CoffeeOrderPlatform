@@ -1,12 +1,18 @@
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { readFileSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { createRequire, stripTypeScriptTypes } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { createHash, randomUUID } from "node:crypto";
+import {
+  createHash,
+  createPublicKey as publicKeyFromPem,
+  generateKeyPairSync,
+  randomUUID,
+} from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { monitorEventLoopDelay } from "node:perf_hooks";
 import test from "node:test";
@@ -15,8 +21,38 @@ import pg from "pg";
 import { metrics, trace } from "@opentelemetry/api";
 import { createRuntime } from "../../packages/platform-runtime/src/index.ts";
 import { createDatabase } from "../../packages/platform-database/dist/index.js";
+import { createHttpClient } from "../../packages/platform-http/dist/index.js";
+import {
+  parseServiceTransportMaterial,
+  signActorContext,
+  signServiceDelegation,
+  verifyActorContextWithKeySet,
+  verifyServiceDelegationWithKeySet,
+} from "../../packages/platform-security/dist/index.js";
+import {
+  createCatalogAdapters,
+  registerCatalogRoutes,
+} from "../../apps/catalog-service/dist/http/index.js";
+import { createCatalogCursorSigner } from "../../apps/catalog-service/dist/application/search-catalog.js";
+import {
+  registerPricingRoutes,
+  createPricingAdapters,
+} from "../../apps/pricing-service/dist/http/index.js";
+import { PricingTelemetry } from "../../apps/pricing-service/dist/telemetry/index.js";
+import { createCatalogPricingClient } from "../../apps/pricing-service/dist/infrastructure/catalog-client.js";
 import { registerOrdersRoutes } from "../../apps/orders-service/dist/http/index.js";
 import { OrderStore } from "../../apps/orders-service/dist/infrastructure/database/order-store.js";
+import { createOrdersSecurity } from "../../apps/orders-service/dist/infrastructure/order-security.js";
+import { createPricingQuoteClient } from "../../apps/orders-service/dist/infrastructure/pricing-client.js";
+import { createCustomerOrderInputClient } from "../../apps/orders-service/dist/infrastructure/customer-client.js";
+import {
+  createConfiguredPublicAdapters,
+  registerPublicRoutes,
+} from "../../apps/api-public/dist/index.js";
+import {
+  createConfiguredInternalAdapters,
+  registerInternalRoutes,
+} from "../../apps/api-internal/dist/index.js";
 import { withCatalogPostgres } from "../../scripts/catalog-live-harness.mjs";
 import { captureStdoutLogs } from "../log-capture.mjs";
 
@@ -45,6 +81,7 @@ const migrations = [
   "0021_optimize_observed_format_checks.sql",
   "0022_terminal_cart_item_rejection.sql",
   "0023_ascii_observed_identity.sql",
+  "0026_create_order_deletion.sql",
 ];
 const pool = {
   max: 4,
@@ -115,6 +152,16 @@ function tokenActor(token) {
     return { sub: "live-owner-actor-a", permissions: ["orders:read:any"] };
   if (token === "synthetic-api-public-edit-only")
     return { sub: "live-owner-actor-a", permissions: ["orders:edit:any"] };
+  if (token === "synthetic-api-public-command-actor")
+    return {
+      sub: "live-owner-actor-a",
+      permissions: [
+        "orders:read:any",
+        "orders:delete:any",
+        "orders:returntodraft:any",
+        "payments:markpaid:any",
+      ],
+    };
   return undefined;
 }
 
@@ -1494,7 +1541,7 @@ void test(
                 for (const table of tables)
                   result[table] = (
                     await admin.query(
-                      `SELECT (to_jsonb(t)-'source_grind_key_hash'-'grind_display_name'-'line_id'${table === "outbox_messages" ? "-'order_ref'" : ""})::text AS bytes FROM ${schema}.${table} t ORDER BY 1`,
+                      `SELECT (to_jsonb(t)-'source_grind_key_hash'-'grind_display_name'-'line_id'${table === "outbox_messages" ? "-'order_ref'" : ""}${table === "orders" ? "-'deleted_at'-'deleted_by_actor_ref'-'deletion_reason'" : ""})::text AS bytes FROM ${schema}.${table} t ORDER BY 1`,
                     )
                   ).rows;
                 return result;
@@ -1985,6 +2032,36 @@ void test(
               [hash("b"), "Крупный"],
             ],
           );
+          const duplicateLine = await runtime.app.inject({
+            method: "PUT",
+            url: `${orderPath(orderRef)}/items/itm_${String(2).padStart(26, "0")}`,
+            headers: requestHeaders(actor),
+            payload: payload(2, "4"),
+          });
+          assert.equal(duplicateLine.statusCode, 409, duplicateLine.body);
+          assert.equal(duplicateLine.json().code, "ORDER_QUOTE_SCOPE_MISMATCH");
+          assert.deepEqual(
+            (
+              await admin.query(
+                "SELECT item_ref,source_grind_key_hash FROM orders.order_items WHERE order_ref=$1 ORDER BY item_ref",
+                [orderRef],
+              )
+            ).rows,
+            [
+              {
+                item_ref: `itm_${String(1).padStart(26, "0")}`,
+                source_grind_key_hash: null,
+              },
+              {
+                item_ref: `itm_${String(2).padStart(26, "0")}`,
+                source_grind_key_hash: hash("a"),
+              },
+              {
+                item_ref: `itm_${String(3).padStart(26, "0")}`,
+                source_grind_key_hash: hash("b"),
+              },
+            ],
+          );
           const beforeConfirm = { ...counters };
           const confirmed = await runtime.app.inject({
             method: "POST",
@@ -2045,6 +2122,43 @@ void test(
               quantity_milli: "1500",
             },
           ]);
+          const switchedOrder = await newDraft();
+          const switchedItem = `itm_${String(1).padStart(26, "0")}`;
+          const switchedPath = `${orderPath(switchedOrder)}/items/${switchedItem}`;
+          const grindA = await runtime.app.inject({
+            method: "PUT",
+            url: switchedPath,
+            headers: requestHeaders(actor),
+            payload: payload(1, "1"),
+          });
+          assert.equal(grindA.statusCode, 200, grindA.body);
+          assert.deepEqual(
+            grindA
+              .json()
+              .items.map((line) => [
+                line.itemRef,
+                line.sourceGrindKeyHash,
+                line.grindDisplayName,
+              ]),
+            [[switchedItem, hash("a"), "Средний"]],
+          );
+          const grindB = await runtime.app.inject({
+            method: "PUT",
+            url: switchedPath,
+            headers: requestHeaders(actor),
+            payload: payload(2, "2"),
+          });
+          assert.equal(grindB.statusCode, 200, grindB.body);
+          assert.deepEqual(
+            grindB
+              .json()
+              .items.map((line) => [
+                line.itemRef,
+                line.sourceGrindKeyHash,
+                line.grindDisplayName,
+              ]),
+            [[switchedItem, hash("b"), "Крупный"]],
+          );
           await assert.rejects(
             admin.query(
               "UPDATE pricing.pricing_quote_lines SET source_grind_key_hash=NULL,grind_display_name=NULL WHERE quote_ref=$1 AND line_number=2",
@@ -3098,5 +3212,1296 @@ void test(
     } finally {
       t.mock.restoreAll();
     }
+  },
+);
+
+// ---------------------------------------------------------------------------
+// DEV-001 / #423 slice 1: end-to-end HTTP proof of Catalog point read through
+// the public ingress, with real catalog-service, pricing-service and
+// orders-service runtimes over mutual TLS against disposable PostgreSQL.
+// No Catalog/Pricing/Orders adapter is substituted in this scenario.
+// ---------------------------------------------------------------------------
+
+const e2eRuntimeNames = [
+  "catalog-service",
+  "pricing-service",
+  "orders-service",
+  "customer-service",
+  "api-internal",
+  "api-public",
+  "edge-nginx",
+];
+
+function e2eCertificateAuthority(directory, name, subject) {
+  const keyPath = join(directory, `${name}.key`);
+  const certPath = join(directory, `${name}.crt`);
+  spawnSync(
+    "openssl",
+    [
+      "req",
+      "-x509",
+      "-newkey",
+      "rsa:2048",
+      "-nodes",
+      "-keyout",
+      keyPath,
+      "-out",
+      certPath,
+      "-subj",
+      subject,
+      "-days",
+      "1",
+      "-addext",
+      "basicConstraints=critical,CA:TRUE",
+      "-addext",
+      "keyUsage=critical,keyCertSign,cRLSign",
+    ],
+    { stdio: "ignore" },
+  );
+  return { keyPath, certPath, certPem: readFileSync(certPath, "utf8") };
+}
+
+function e2eSignedCertificate(directory, name, subject, san, authority) {
+  const keyPath = join(directory, `${name}.key`);
+  const csrPath = join(directory, `${name}.csr`);
+  const certPath = join(directory, `${name}.crt`);
+  const extensionPath = join(directory, `${name}.ext`);
+  writeFileSync(
+    extensionPath,
+    [
+      "[extensions]",
+      `subjectAltName=URI:${san},DNS:${name}`,
+      "extendedKeyUsage=serverAuth,clientAuth",
+      "",
+    ].join("\n"),
+    { encoding: "utf8", mode: 0o400 },
+  );
+  spawnSync(
+    "openssl",
+    [
+      "req",
+      "-new",
+      "-newkey",
+      "rsa:2048",
+      "-nodes",
+      "-keyout",
+      keyPath,
+      "-out",
+      csrPath,
+      "-subj",
+      subject,
+    ],
+    { stdio: "ignore" },
+  );
+  spawnSync(
+    "openssl",
+    [
+      "x509",
+      "-req",
+      "-in",
+      csrPath,
+      "-CA",
+      authority.certPath,
+      "-CAkey",
+      authority.keyPath,
+      "-CAcreateserial",
+      "-days",
+      "1",
+      "-sha256",
+      "-extfile",
+      extensionPath,
+      "-extensions",
+      "extensions",
+      "-out",
+      certPath,
+    ],
+    { stdio: "ignore" },
+  );
+  return {
+    keyPem: readFileSync(keyPath, "utf8"),
+    certPem: readFileSync(certPath, "utf8"),
+  };
+}
+
+async function e2ePki() {
+  const directory = await mkdtemp(join(tmpdir(), "catalog-variant-e2e-"));
+  const authority = e2eCertificateAuthority(
+    directory,
+    "ca",
+    "/CN=CoffeeOrderPlatform e2e catalog variant CA",
+  );
+  const leaves = new Map();
+  for (const runtime of e2eRuntimeNames) {
+    leaves.set(
+      runtime,
+      e2eSignedCertificate(
+        directory,
+        runtime,
+        `/CN=${runtime}`,
+        `spiffe://coffee-platform/development/${runtime}`,
+        authority,
+      ),
+    );
+  }
+  const materialSecret = (runtime) => {
+    const leaf = leaves.get(runtime);
+    return JSON.stringify({
+      keyPem: leaf.keyPem,
+      certPem: leaf.certPem,
+      caPem: authority.certPem,
+    });
+  };
+  return {
+    directory,
+    material: (runtime) =>
+      parseServiceTransportMaterial(
+        materialSecret(runtime),
+        "development",
+        runtime,
+      ),
+    clientTls: (clientRuntime, targetRuntime) => ({
+      material: parseServiceTransportMaterial(
+        materialSecret(clientRuntime),
+        "development",
+        clientRuntime,
+      ),
+      targetEnvironment: "development",
+      targetRuntime,
+    }),
+  };
+}
+
+function e2eEd25519() {
+  const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+  return {
+    privateKey,
+    privatePem: privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
+    publicPem: publicKey.export({ type: "spki", format: "pem" }).toString(),
+  };
+}
+
+const e2eEpochSeconds = () =>
+  Math.floor((performance.timeOrigin + performance.now()) / 1_000);
+
+void test(
+  "LIVE: Catalog variant point read and grind A→B are proven through real Catalog/Pricing/Orders HTTP on one active snapshot revision",
+  {
+    timeout: 300_000,
+    skip:
+      process.env.COFFEE_DB_LIVE_PROOF !== "1"
+        ? "disposable PostgreSQL required"
+        : false,
+  },
+  async () => {
+    await withCatalogPostgres(
+      async ({ adminClient: admin, port, databaseName }) => {
+        await admin.query(
+          "CREATE ROLE coffee_orders_service_rw LOGIN PASSWORD 'orders-variant-e2e'; CREATE ROLE coffee_pricing_rw LOGIN PASSWORD 'pricing-variant-e2e'; CREATE ROLE catalog_variant_e2e_reader LOGIN PASSWORD 'catalog-variant-e2e' IN ROLE coffee_catalog_api_ro",
+        );
+        for (const role of [
+          "coffee_orders_prepare_rw",
+          "coffee_orders_observer_rw",
+          "coffee_orders_convergence_rw",
+        ])
+          await admin.query(`CREATE ROLE ${role} NOLOGIN`);
+        for (const id of migrations)
+          await admin.query(
+            await readFile(
+              new URL(`apps/orders-service/migrations/${id}`, root),
+              "utf8",
+            ),
+          );
+        for (const id of [
+          "0001_create_pricing_policy_versions",
+          "0002_create_pricing_quotes",
+          "0003_create_pricing_idempotency",
+          "0004_create_pricing_audit",
+          "0005_quote_grind_selection",
+        ])
+          await admin.query(
+            await readFile(
+              new URL(`apps/pricing-service/migrations/${id}.sql`, root),
+              "utf8",
+            ),
+          );
+
+        const e2eRef = (prefix) => `${prefix}_01ARZ3NDEKTSV4RRFFQ69G5FAV`;
+        const e2eOfferRef = "off_01ARZ3NDEKTSV4RRFFQ69G5FAV";
+        const e2eUnavailableOfferRef = "off_01ARZ3NDEKTSV4RRFFQ69G5FAW";
+        const e2eCustomerRef = e2eRef("cus");
+        const e2eProductRef = e2eRef("prd");
+        const e2eVariantRef = e2eRef("var");
+        const e2eUnavailableVariantRef = "var_01ARZ3NDEKTSV4RRFFQ69G5FAX";
+        const e2eSnapshotOne = "snp_01ARZ3NDEKTSV4RRFFQ69G5FAV";
+        const e2eSupplierRef = "sup_01ARZ3NDEKTSV4RRFFQ69G5FAV";
+        const e2eSnapshotTwo = "snp_01ARZ3NDEKTSV4RRFFQ69G5FAW";
+        const grindA = hash("a");
+        const grindB = hash("b");
+
+        const seedRevision = async ({
+          snapshotRef,
+          revision,
+          mainGrindOptions,
+        }) => {
+          await admin.query(
+            "INSERT INTO catalog.supplier_snapshots (snapshot_ref, supplier_ref, provider_snapshot_ref, state) VALUES ($1, $2, $3, 'Created')",
+            [snapshotRef, e2eSupplierRef, `provider-${snapshotRef}`],
+          );
+          await admin.query(
+            "INSERT INTO catalog.products (snapshot_ref, product_ref, display_name, display_name_sort_key) VALUES ($1, $2, $3, $4)",
+            [snapshotRef, e2eProductRef, "Coffee", "coffee"],
+          );
+          for (const [variant, grindOptions] of [
+            [e2eVariantRef, JSON.stringify(mainGrindOptions)],
+            [e2eUnavailableVariantRef, "[]"],
+          ])
+            await admin.query(
+              "INSERT INTO catalog.variants (snapshot_ref, variant_ref, product_ref, unit, grind_options) VALUES ($1, $2, $3, 'kilogram', $4::jsonb)",
+              [snapshotRef, variant, e2eProductRef, grindOptions],
+            );
+          await admin.query(
+            "INSERT INTO catalog.availability (snapshot_ref, variant_ref, state, checked_at) VALUES ($1, $2, 'Available', clock_timestamp()), ($1, $3, 'Unavailable', clock_timestamp())",
+            [snapshotRef, e2eVariantRef, e2eUnavailableVariantRef],
+          );
+          await admin.query(
+            "INSERT INTO catalog.offer_mappings (snapshot_ref, variant_ref, offer_ref, mapping_revision, mapping_state, supplier_unit_minor, currency, effective_at) VALUES ($1, $2, $3, 7, 'Active', 900, 'RUB', clock_timestamp() - interval '1 hour')",
+            [snapshotRef, e2eVariantRef, e2eOfferRef],
+          );
+          await admin.query(
+            "INSERT INTO catalog.offer_mappings (snapshot_ref, variant_ref, offer_ref, mapping_revision, mapping_state, supplier_unit_minor, currency, effective_at) VALUES ($1, $2, $3, 1, 'Active', 900, 'RUB', clock_timestamp() - interval '1 hour')",
+            [snapshotRef, e2eUnavailableVariantRef, e2eUnavailableOfferRef],
+          );
+          await admin.query(
+            "UPDATE catalog.catalog_state SET active_snapshot_ref = $1, active_snapshot_revision = $2, active_content_hash = $3 WHERE id = true",
+            [snapshotRef, revision, hash(String(revision))],
+          );
+        };
+        await seedRevision({
+          snapshotRef: e2eSnapshotOne,
+          revision: 1,
+          mainGrindOptions: [
+            { sourceGrindKeyHash: grindA, displayName: "Средний" },
+            { sourceGrindKeyHash: grindB, displayName: "Крупный" },
+          ],
+        });
+
+        const pki = await e2ePki();
+        const edgeActor = e2eEd25519();
+        const apiPublicSigning = e2eEd25519();
+        const apiInternalSigning = e2eEd25519();
+        const ordersSigning = e2eEd25519();
+        const pricingSigning = e2eEd25519();
+        const cursorSigning = e2eEd25519();
+        const previousEdge = e2eEd25519();
+        const previousApiPublic = e2eEd25519();
+        const previousOrders = e2eEd25519();
+        const previousPricing = e2eEd25519();
+
+        const databaseFor = (owner, user, password) =>
+          createDatabase({
+            owner,
+            database: databaseName,
+            allowedDatabase: databaseName,
+            host: "127.0.0.1",
+            port,
+            user,
+            password,
+            ssl: false,
+            pool,
+            shutdownGraceMs: 40_000,
+          });
+        const catalogDatabase = databaseFor(
+          "catalog-variant-e2e",
+          "catalog_variant_e2e_reader",
+          "catalog-variant-e2e",
+        );
+        const pricingDatabase = databaseFor(
+          "pricing-variant-e2e",
+          "coffee_pricing_rw",
+          "pricing-variant-e2e",
+        );
+        const ordersDatabase = databaseFor(
+          "orders-variant-e2e",
+          "coffee_orders_service_rw",
+          "orders-variant-e2e",
+        );
+
+        const runtimes = [];
+        const start = async (options, register) => {
+          const app = await createRuntime(options);
+          register(app);
+          await app.runtimeController.start();
+          runtimes.push(app);
+          return {
+            app,
+            origin: `https://127.0.0.1:${app.server.address().port}`,
+          };
+        };
+
+        try {
+          const customerRuntime = await start(
+            {
+              name: "customer-service",
+              host: "127.0.0.1",
+              port: 0,
+              shutdownGraceMs: 500,
+              deadlineProfiles: {
+                defaultMs: 5_000,
+                cartMs: 5_000,
+                mutationMs: 5_000,
+                readMs: 5_000,
+              },
+              transport: {
+                environment: "development",
+                runtime: "customer-service",
+                mode: "mtls",
+                material: pki.material("customer-service"),
+              },
+            },
+            (app) => {
+              app.get(
+                "/api/internal-v1/customers/:customerRef/order-input",
+                async (request, reply) => {
+                  if (
+                    request.runtimeContext?.transportIdentity?.runtime !==
+                    "api-internal"
+                  )
+                    return reply.code(401).send({
+                      code: "SERVICE_AUTHENTICATION_REQUIRED",
+                    });
+                  let claims;
+                  try {
+                    claims = verifyServiceDelegationWithKeySet(
+                      String(request.headers["x-service-delegation"]),
+                      {
+                        publicKeys: [apiInternalSigning.publicPem],
+                        issuer: "api-internal",
+                        audience: "customer-service",
+                        nowEpochSeconds: e2eEpochSeconds(),
+                        clockSkewSeconds: 5,
+                      },
+                    );
+                  } catch {
+                    return reply
+                      .code(403)
+                      .send({ code: "SERVICE_DELEGATION_INVALID" });
+                  }
+                  if (claims.operationId !== "getCustomerOrderInput")
+                    return reply
+                      .code(403)
+                      .send({ code: "SERVICE_DELEGATION_INVALID" });
+                  return reply.code(200).send({
+                    customerRef: request.params.customerRef,
+                    customerVersion: "1",
+                    displayName: "E2E Buyer",
+                    state: "Active",
+                  });
+                },
+              );
+            },
+          );
+
+          const catalogPublicKey = (token, operationId, signal) => {
+            signal.throwIfAborted();
+            const claims = verifyActorContextWithKeySet(token, {
+              publicKeys: [
+                publicKeyFromPem(apiPublicSigning.publicPem),
+                publicKeyFromPem(previousApiPublic.publicPem),
+              ],
+              issuer: "api-public",
+              audience: "catalog-service",
+              nowEpochSeconds: e2eEpochSeconds(),
+              clockSkewSeconds: 5,
+            });
+            if (claims.operationId !== operationId)
+              throw new Error("SERVICE_DELEGATION_INVALID");
+            return claims;
+          };
+          const catalogRuntime = await start(
+            {
+              name: "catalog-service",
+              host: "127.0.0.1",
+              port: 0,
+              shutdownGraceMs: 500,
+              deadlineProfiles: {
+                defaultMs: 5_000,
+                cartMs: 5_000,
+                mutationMs: 5_000,
+                readMs: 5_000,
+              },
+              transport: {
+                environment: "development",
+                runtime: "catalog-service",
+                mode: "mtls",
+                material: pki.material("catalog-service"),
+              },
+            },
+            (app) =>
+              registerCatalogRoutes(
+                app,
+                createCatalogAdapters(
+                  catalogDatabase,
+                  {
+                    verifyTransport: (request, expectedCaller) =>
+                      request.runtimeContext?.transportIdentity?.runtime ===
+                      expectedCaller,
+                    verifyPublicDelegation: catalogPublicKey,
+                    verifyInternalDelegation: (token, operationId, signal) => {
+                      signal.throwIfAborted();
+                      const claims = verifyServiceDelegationWithKeySet(token, {
+                        publicKeys: [apiInternalSigning.publicPem],
+                        issuer: "api-internal",
+                        audience: "catalog-service",
+                        nowEpochSeconds: e2eEpochSeconds(),
+                        clockSkewSeconds: 5,
+                      });
+                      if (claims.operationId !== operationId)
+                        throw new Error("SERVICE_DELEGATION_INVALID");
+                      return claims;
+                    },
+                  },
+                  createCatalogCursorSigner(
+                    cursorSigning.privateKey,
+                    [cursorSigning.privateKey],
+                    {},
+                  ),
+                  300_000,
+                ),
+              ),
+          );
+
+          const internalContext = {
+            config: {},
+            secrets: {
+              security: {
+                apiInternalDelegationSigningPrivateKey:
+                  apiInternalSigning.privatePem,
+                serviceVerificationKeys: {
+                  "orders-service": {
+                    active: ordersSigning.publicPem,
+                    previous: previousOrders.publicPem,
+                  },
+                  "pricing-service": {
+                    active: pricingSigning.publicPem,
+                    previous: previousPricing.publicPem,
+                  },
+                },
+              },
+            },
+          };
+          const internalCustomerClient = createHttpClient({
+            origin: customerRuntime.origin,
+            tls: pki.clientTls("api-internal", "customer-service"),
+          });
+          const internalCatalogClient = createHttpClient({
+            origin: catalogRuntime.origin,
+            tls: pki.clientTls("api-internal", "catalog-service"),
+          });
+          const internalRuntimeForPricing = await start(
+            {
+              name: "api-internal",
+              host: "127.0.0.1",
+              port: 0,
+              shutdownGraceMs: 500,
+              deadlineProfiles: {
+                defaultMs: 5_000,
+                cartMs: 5_000,
+                mutationMs: 5_000,
+                readMs: 5_000,
+              },
+              transport: {
+                environment: "development",
+                runtime: "api-internal",
+                mode: "mtls",
+                material: pki.material("api-internal"),
+              },
+            },
+            (app) =>
+              registerInternalRoutes(
+                app,
+                createConfiguredInternalAdapters(
+                  internalContext,
+                  internalCustomerClient,
+                  internalCustomerClient,
+                  internalCatalogClient,
+                  internalCatalogClient,
+                ),
+              ),
+          );
+
+          const pricingCatalogClient = createCatalogPricingClient(
+            createHttpClient({
+              origin: internalRuntimeForPricing.origin,
+              tls: pki.clientTls("pricing-service", "api-internal"),
+            }),
+          );
+          const pricingRuntime = await start(
+            {
+              name: "pricing-service",
+              host: "127.0.0.1",
+              port: 0,
+              shutdownGraceMs: 500,
+              deadlineProfiles: {
+                defaultMs: 5_000,
+                cartMs: 5_000,
+                mutationMs: 5_000,
+                readMs: 5_000,
+              },
+              transport: {
+                environment: "development",
+                runtime: "pricing-service",
+                mode: "mtls",
+                material: pki.material("pricing-service"),
+              },
+            },
+            (app) =>
+              registerPricingRoutes(
+                app,
+                createPricingAdapters(
+                  pricingDatabase,
+                  {
+                    verifyTransport: (request, expectedCaller) =>
+                      request.runtimeContext?.transportIdentity?.runtime ===
+                      expectedCaller,
+                    verifyPublicDelegation: (token, operationId, signal) => {
+                      signal.throwIfAborted();
+                      const claims = verifyActorContextWithKeySet(token, {
+                        publicKeys: [
+                          publicKeyFromPem(apiPublicSigning.publicPem),
+                          publicKeyFromPem(previousApiPublic.publicPem),
+                        ],
+                        issuer: "api-public",
+                        audience: "pricing-service",
+                        nowEpochSeconds: e2eEpochSeconds(),
+                        clockSkewSeconds: 5,
+                      });
+                      if (claims.operationId !== operationId)
+                        throw new Error("SERVICE_DELEGATION_INVALID");
+                      return claims;
+                    },
+                    verifyInternalDelegation: (token, operationId, signal) => {
+                      signal.throwIfAborted();
+                      const claims = verifyServiceDelegationWithKeySet(token, {
+                        publicKeys: [apiInternalSigning.publicPem],
+                        issuer: "api-internal",
+                        audience: "pricing-service",
+                        nowEpochSeconds: e2eEpochSeconds(),
+                        clockSkewSeconds: 5,
+                      });
+                      if (claims.operationId !== operationId)
+                        throw new Error("SERVICE_DELEGATION_INVALID");
+                      return claims;
+                    },
+                    signCatalogDelegation: ({
+                      correlationId: requestCorrelationId,
+                      traceparent: requestTraceparent,
+                    }) => {
+                      const iat = e2eEpochSeconds();
+                      return signServiceDelegation(
+                        {
+                          iss: "pricing-service",
+                          aud: "api-internal",
+                          originalCaller: "pricing-service",
+                          operationId: "getCatalogPricingInput",
+                          correlationId: requestCorrelationId,
+                          traceparent:
+                            requestTraceparent ??
+                            "00-00000000000000000000000000000000-0000000000000000-00",
+                          iat,
+                          exp: iat + 6,
+                          jti: randomUUID(),
+                          kid: "pricing-service-delegation-v1",
+                        },
+                        pricingSigning.privateKey,
+                      );
+                    },
+                  },
+                  pricingCatalogClient,
+                  new PricingTelemetry(),
+                ),
+              ),
+          );
+
+          const internalPricingClient = createHttpClient({
+            origin: pricingRuntime.origin,
+            tls: pki.clientTls("api-internal", "pricing-service"),
+          });
+          const internalRuntime = await start(
+            {
+              name: "api-internal",
+              host: "127.0.0.1",
+              port: 0,
+              shutdownGraceMs: 500,
+              deadlineProfiles: {
+                defaultMs: 5_000,
+                cartMs: 5_000,
+                mutationMs: 5_000,
+                readMs: 5_000,
+              },
+              transport: {
+                environment: "development",
+                runtime: "api-internal",
+                mode: "mtls",
+                material: pki.material("api-internal"),
+              },
+            },
+            (app) =>
+              registerInternalRoutes(
+                app,
+                createConfiguredInternalAdapters(
+                  internalContext,
+                  internalCustomerClient,
+                  internalCustomerClient,
+                  internalCatalogClient,
+                  internalPricingClient,
+                ),
+              ),
+          );
+
+          const ordersSecurity = createOrdersSecurity({
+            signingPrivateKey: ordersSigning.privatePem,
+            publicVerificationKeys: {
+              active: apiPublicSigning.publicPem,
+              previous: previousApiPublic.publicPem,
+            },
+          });
+          const ordersInternalClient = createHttpClient({
+            origin: internalRuntime.origin,
+            tls: pki.clientTls("orders-service", "api-internal"),
+          });
+          const ordersRuntime = await start(
+            {
+              name: "orders-service",
+              host: "127.0.0.1",
+              port: 0,
+              shutdownGraceMs: 500,
+              deadlineProfiles: {
+                defaultMs: 5_000,
+                cartMs: 5_000,
+                mutationMs: 5_000,
+                readMs: 5_000,
+              },
+              transport: {
+                environment: "development",
+                runtime: "orders-service",
+                mode: "mtls",
+                material: pki.material("orders-service"),
+              },
+            },
+            (app) =>
+              registerOrdersRoutes(app, {
+                verifyTransport: (request, caller) =>
+                  request.runtimeContext?.transportIdentity?.runtime === caller,
+                verifyPublicDelegation: (
+                  token,
+                  operation,
+                  correlationId,
+                  signal,
+                ) => {
+                  signal.throwIfAborted();
+                  return ordersSecurity.verifyPublicDelegation(
+                    token,
+                    operation,
+                    correlationId,
+                  );
+                },
+                signInternalDelegation: ordersSecurity.signInternalDelegation,
+                owner: {
+                  store: new OrderStore(ordersDatabase, {
+                    maxSnapshotAgeMs: 300_000,
+                  }),
+                  customer:
+                    createCustomerOrderInputClient(ordersInternalClient),
+                  pricing: createPricingQuoteClient(ordersInternalClient),
+                },
+              }),
+          );
+
+          const publicContext = {
+            config: {},
+            secrets: {
+              security: {
+                apiPublicDelegationSigningPrivateKey:
+                  apiPublicSigning.privatePem,
+                actorContextEdgeVerificationPublicKeys: {
+                  active: edgeActor.publicPem,
+                  previous: previousEdge.publicPem,
+                },
+              },
+            },
+          };
+          const publicCatalogClient = createHttpClient({
+            origin: catalogRuntime.origin,
+            tls: pki.clientTls("api-public", "catalog-service"),
+          });
+          const publicPricingClient = createHttpClient({
+            origin: pricingRuntime.origin,
+            tls: pki.clientTls("api-public", "pricing-service"),
+          });
+          const publicOrdersClient = createHttpClient({
+            origin: ordersRuntime.origin,
+            tls: pki.clientTls("api-public", "orders-service"),
+          });
+          const publicRuntime = await start(
+            {
+              name: "api-public",
+              host: "127.0.0.1",
+              port: 0,
+              shutdownGraceMs: 500,
+              deadlineProfiles: {
+                defaultMs: 5_000,
+                cartMs: 5_000,
+                mutationMs: 5_000,
+                readMs: 5_000,
+              },
+              transport: {
+                environment: "development",
+                runtime: "api-public",
+                mode: "mtls",
+                material: pki.material("api-public"),
+              },
+            },
+            (app) =>
+              registerPublicRoutes(
+                app,
+                createConfiguredPublicAdapters(
+                  publicContext,
+                  internalCustomerClient,
+                  publicCatalogClient,
+                  publicPricingClient,
+                  publicOrdersClient,
+                ),
+              ),
+          );
+
+          const ingress = createHttpClient({
+            origin: publicRuntime.origin,
+            tls: pki.clientTls("edge-nginx", "api-public"),
+          });
+          const traceparentFor = () =>
+            "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
+          const permissions = [
+            "catalog:read",
+            "pricing:create",
+            "orders:create",
+            "orders:read:any",
+            "orders:edit:any",
+          ];
+          const call = async (
+            method,
+            path,
+            { operation, body, idempotencyKey } = {},
+          ) => {
+            const correlationId = randomUUID();
+            const iat = e2eEpochSeconds();
+            const actor = signActorContext(
+              {
+                iss: "edge-gateway",
+                aud: "api-public",
+                originalIssuer: "edge-gateway",
+                sub: "e2e-actor",
+                permissions,
+                operationId: operation,
+                correlationId,
+                traceparent: traceparentFor(),
+                iat,
+                exp: iat + 30,
+                jti: randomUUID(),
+                kid: "edge-actor-e2e-v1",
+              },
+              edgeActor.privateKey,
+            );
+            const headers = {
+              "x-actor-context": actor,
+              "x-correlation-id": correlationId,
+              traceparent: traceparentFor(),
+              accept: "application/json, application/problem+json",
+            };
+            if (body !== undefined)
+              headers["content-type"] = "application/json";
+            if (idempotencyKey !== undefined)
+              headers["idempotency-key"] = idempotencyKey;
+            const response = await ingress.fetch(path, {
+              method,
+              headers,
+              ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+              signal: AbortSignal.timeout(30_000),
+              redirect: "error",
+            });
+            const text = await response.text();
+            let parsed;
+            try {
+              parsed = text.length === 0 ? undefined : JSON.parse(text);
+            } catch {
+              parsed = text;
+            }
+            return { status: response.status, body: parsed };
+          };
+
+          // 1. Public ingress reads the point pair from the active revision.
+          const pairOne = await call(
+            "GET",
+            `/api/client-v1/catalog/products/${e2eProductRef}/variants/${e2eVariantRef}`,
+            { operation: "getCatalogProductVariant" },
+          );
+          assert.equal(pairOne.status, 200, JSON.stringify(pairOne.body));
+          assert.equal(pairOne.body.snapshotRevision, "1");
+          assert.deepEqual(
+            pairOne.body.grindOptions.map(
+              (option) => option.sourceGrindKeyHash,
+            ),
+            [grindA, grindB],
+          );
+
+          // 2. A real quote for grind A, created through Pricing over HTTP.
+          const quoteA = await call("POST", "/api/client-v1/pricing/quotes", {
+            operation: "createPricingQuote",
+            idempotencyKey: randomUUID(),
+            body: {
+              customerRef: e2eCustomerRef,
+              lines: [
+                {
+                  productRef: e2eProductRef,
+                  variantRef: e2eVariantRef,
+                  quantity: "1",
+                  sourceGrindKeyHash: grindA,
+                },
+              ],
+            },
+          });
+          assert.equal(quoteA.status, 201, JSON.stringify(quoteA.body));
+          assert.equal(quoteA.body.lines[0].sourceGrindKeyHash, grindA);
+          assert.equal(quoteA.body.lines[0].grindDisplayName, "Средний");
+
+          // 3. A real draft (Orders over HTTP → api-internal → customer fixture).
+          const draft = await call("POST", "/api/client-v1/orders/drafts", {
+            operation: "createOrderDraft",
+            idempotencyKey: randomUUID(),
+            body: { customerRef: e2eCustomerRef },
+          });
+          assert.equal(draft.status, 201, JSON.stringify(draft.body));
+          const orderRef = draft.body.orderRef;
+          const itemRef = `itm_${String(1).padStart(26, "0")}`;
+          const itemPath = `/api/client-v1/orders/${orderRef}/items/${itemRef}`;
+          const itemBody = (expectedVersion, quote, grindHash) => ({
+            expectedVersion,
+            productRef: e2eProductRef,
+            variantRef: e2eVariantRef,
+            quantity: "1",
+            quoteRef: quote.body.quoteRef,
+            quoteLineNumber: 1,
+            quoteHash: quote.body.hash,
+            ...(grindHash === undefined
+              ? {}
+              : { sourceGrindKeyHash: grindHash }),
+          });
+
+          const putA = await call("PUT", itemPath, {
+            operation: "upsertOrderItem",
+            idempotencyKey: randomUUID(),
+            body: itemBody(draft.body.version, quoteA, grindA),
+          });
+          assert.equal(putA.status, 200, JSON.stringify(putA.body));
+          assert.equal(putA.body.items[0].itemRef, itemRef);
+          assert.equal(putA.body.items[0].sourceGrindKeyHash, grindA);
+          assert.equal(putA.body.items[0].grindDisplayName, "Средний");
+          const afterA = putA.body.version;
+
+          // 4. Activate a new revision that no longer offers grind A.
+          await seedRevision({
+            snapshotRef: e2eSnapshotTwo,
+            revision: 2,
+            mainGrindOptions: [
+              { sourceGrindKeyHash: grindB, displayName: "Крупный" },
+            ],
+          });
+
+          const pairTwo = await call(
+            "GET",
+            `/api/client-v1/catalog/products/${e2eProductRef}/variants/${e2eVariantRef}`,
+            { operation: "getCatalogProductVariant" },
+          );
+          assert.equal(pairTwo.status, 200, JSON.stringify(pairTwo.body));
+          assert.equal(pairTwo.body.snapshotRevision, "2");
+          assert.deepEqual(
+            pairTwo.body.grindOptions.map(
+              (option) => option.sourceGrindKeyHash,
+            ),
+            [grindB],
+          );
+
+          // 5. A new quote for the retired grind A must be rejected by the
+          //    existing contract (422 PRICING_GRIND_NOT_AVAILABLE).
+          const staleQuote = await call(
+            "POST",
+            "/api/client-v1/pricing/quotes",
+            {
+              operation: "createPricingQuote",
+              idempotencyKey: randomUUID(),
+              body: {
+                customerRef: e2eCustomerRef,
+                lines: [
+                  {
+                    productRef: e2eProductRef,
+                    variantRef: e2eVariantRef,
+                    quantity: "1",
+                    sourceGrindKeyHash: grindA,
+                  },
+                ],
+              },
+            },
+          );
+          assert.equal(staleQuote.status, 422, JSON.stringify(staleQuote.body));
+          assert.equal(staleQuote.body.code, "PRICING_GRIND_NOT_AVAILABLE");
+
+          // 6. A fresh quote for grind B, then PUT B onto the same itemRef.
+          const quoteB = await call("POST", "/api/client-v1/pricing/quotes", {
+            operation: "createPricingQuote",
+            idempotencyKey: randomUUID(),
+            body: {
+              customerRef: e2eCustomerRef,
+              lines: [
+                {
+                  productRef: e2eProductRef,
+                  variantRef: e2eVariantRef,
+                  quantity: "1",
+                  sourceGrindKeyHash: grindB,
+                },
+              ],
+            },
+          });
+          assert.equal(quoteB.status, 201, JSON.stringify(quoteB.body));
+          const putB = await call("PUT", itemPath, {
+            operation: "upsertOrderItem",
+            idempotencyKey: randomUUID(),
+            body: itemBody(afterA, quoteB, grindB),
+          });
+          assert.equal(putB.status, 200, JSON.stringify(putB.body));
+          assert.equal(putB.body.items[0].itemRef, itemRef);
+          assert.equal(putB.body.items[0].sourceGrindKeyHash, grindB);
+          assert.equal(putB.body.items[0].grindDisplayName, "Крупный");
+          const afterB = putB.body.version;
+
+          // 7. The retired grind A sent against quote B must be a scope
+          //    mismatch, with no write and no version bump.
+          const stalePut = await call("PUT", itemPath, {
+            operation: "upsertOrderItem",
+            idempotencyKey: randomUUID(),
+            body: itemBody(afterB, quoteB, grindA),
+          });
+          assert.equal(stalePut.status, 409, JSON.stringify(stalePut.body));
+          assert.equal(stalePut.body.code, "ORDER_QUOTE_SCOPE_MISMATCH");
+          const cardAfterStale = await call(
+            "GET",
+            `/api/client-v1/orders/${orderRef}`,
+            { operation: "getOrderCard" },
+          );
+          assert.equal(cardAfterStale.status, 200);
+          assert.equal(cardAfterStale.body.version, afterB);
+          assert.equal(cardAfterStale.body.items[0].sourceGrindKeyHash, grindB);
+          assert.equal(cardAfterStale.body.items[0].itemRef, itemRef);
+
+          // 8. A quote for the known-unavailable pair is refused by the
+          //    existing 409 CATALOG_PRODUCT_UNAVAILABLE.
+          const unavailableQuote = await call(
+            "POST",
+            "/api/client-v1/pricing/quotes",
+            {
+              operation: "createPricingQuote",
+              idempotencyKey: randomUUID(),
+              body: {
+                customerRef: e2eCustomerRef,
+                lines: [
+                  {
+                    productRef: e2eProductRef,
+                    variantRef: e2eUnavailableVariantRef,
+                    quantity: "1",
+                  },
+                ],
+              },
+            },
+          );
+          assert.equal(
+            unavailableQuote.status,
+            409,
+            JSON.stringify(unavailableQuote.body),
+          );
+          assert.equal(
+            unavailableQuote.body.code,
+            "CATALOG_PRODUCT_UNAVAILABLE",
+          );
+        } finally {
+          for (const app of runtimes.reverse())
+            await app.runtimeController.closeRuntime("SIGTERM");
+          await Promise.all([
+            catalogDatabase.resource.stop(AbortSignal.timeout(5_000)),
+            pricingDatabase.resource.stop(AbortSignal.timeout(5_000)),
+            ordersDatabase.resource.stop(AbortSignal.timeout(5_000)),
+          ]);
+        }
+      },
+    );
+  },
+);
+
+void test(
+  "live owner HTTP delete is idempotent and refusal commands never mutate a Draft or Confirmed order",
+  {
+    timeout: 180_000,
+    skip:
+      process.env.COFFEE_DB_LIVE_PROOF !== "1"
+        ? "set COFFEE_DB_LIVE_PROOF=1 to run isolated PostgreSQL owner proof"
+        : false,
+  },
+  async () => {
+    await withCatalogPostgres(async ({ adminClient, port, databaseName }) => {
+      const password = `orders-live-${randomUUID().replaceAll("-", "")}`;
+      await adminClient.query(
+        `CREATE ROLE coffee_orders_service_rw LOGIN PASSWORD '${password}'`,
+      );
+      for (const role of [
+        "coffee_orders_prepare_rw",
+        "coffee_orders_observer_rw",
+        "coffee_orders_convergence_rw",
+      ])
+        await adminClient.query(`CREATE ROLE ${role} NOLOGIN`);
+      for (const migration of migrations)
+        await adminClient.query(
+          await readFile(
+            new URL(`apps/orders-service/migrations/${migration}`, root),
+            "utf8",
+          ),
+        );
+      const database = createDatabase({
+        owner: "orders-delete-live-proof",
+        database: databaseName,
+        allowedDatabase: databaseName,
+        host: "127.0.0.1",
+        port,
+        user: "coffee_orders_service_rw",
+        password,
+        ssl: false,
+        pool,
+        shutdownGraceMs: 40_000,
+      });
+      await database.resource.start(AbortSignal.timeout(5_000));
+      const counters = { customer: 0, pricing: 0 };
+      let runtime;
+      const headersNoKey = (token) => ({
+        "x-correlation-id": correlationId,
+        traceparent,
+        "x-actor-context": token,
+      });
+      try {
+        runtime = await createOwnerApp(database, counters);
+        const { app } = runtime;
+        const createDraft = async () => {
+          const response = await app.inject({
+            method: "POST",
+            url: "/api/client-v1/orders/drafts",
+            headers: requestHeaders("synthetic-api-public-actor-a"),
+            payload: { customerRef },
+          });
+          assert.equal(response.statusCode, 201);
+          return response.json().orderRef;
+        };
+        const putItem = async (orderRef) => {
+          const itemRef = ref("itm");
+          const response = await app.inject({
+            method: "PUT",
+            url: `${orderPath(orderRef)}/items/${itemRef}`,
+            headers: requestHeaders("synthetic-api-public-actor-a"),
+            payload: {
+              expectedVersion: "1",
+              productRef,
+              variantRef,
+              quantity: selectedLine.quantity,
+              quoteRef,
+              quoteLineNumber: selectedLine.lineNumber,
+              quoteHash: hash("a"),
+            },
+          });
+          assert.equal(response.statusCode, 200);
+          assert.equal(response.json().version, "2");
+        };
+
+        const draftRef = await createDraft();
+        await putItem(draftRef);
+
+        const returnOnDraft = await app.inject({
+          method: "POST",
+          url: `${orderPath(draftRef)}/commands/return-to-draft`,
+          headers: headersNoKey("synthetic-api-public-command-actor"),
+          payload: { expectedVersion: "2" },
+        });
+        assert.equal(returnOnDraft.statusCode, 409);
+        assert.equal(
+          returnOnDraft.json().code,
+          "RETURN_TO_DRAFT_NOT_APPLICABLE",
+        );
+        const markPaidOnDraft = await app.inject({
+          method: "POST",
+          url: `${orderPath(draftRef)}/commands/mark-paid`,
+          headers: headersNoKey("synthetic-api-public-command-actor"),
+          payload: { expectedVersion: "2" },
+        });
+        assert.equal(markPaidOnDraft.statusCode, 409);
+        assert.equal(markPaidOnDraft.json().code, "MARK_PAID_NOT_APPLICABLE");
+        const unauthorizedDelete = await app.inject({
+          method: "POST",
+          url: `${orderPath(draftRef)}/commands/delete`,
+          headers: requestHeaders("synthetic-api-public-edit-only"),
+          payload: { expectedVersion: "2", reason: "unauthorized" },
+        });
+        assert.equal(unauthorizedDelete.statusCode, 403);
+        assert.equal(unauthorizedDelete.json().code, "ACTOR_CONTEXT_INVALID");
+        const untouchedDraft = await adminClient.query(
+          "SELECT status, version::text AS version, deleted_at FROM orders.orders WHERE order_ref=$1",
+          [draftRef],
+        );
+        assert.deepEqual(untouchedDraft.rows[0], {
+          status: "Draft",
+          version: "2",
+          deleted_at: null,
+        });
+
+        const key = randomUUID();
+        const deleteBody = {
+          expectedVersion: "2",
+          reason: "Customer cancelled",
+        };
+        const deleted = await app.inject({
+          method: "POST",
+          url: `${orderPath(draftRef)}/commands/delete`,
+          headers: requestHeaders("synthetic-api-public-command-actor", key),
+          payload: deleteBody,
+        });
+        assert.equal(deleted.statusCode, 200);
+        assert.equal(deleted.json().result, "deleted");
+        assert.equal(deleted.json().orderVersion, "3");
+        assert.equal(deleted.headers["idempotency-replayed"], undefined);
+        const replay = await app.inject({
+          method: "POST",
+          url: `${orderPath(draftRef)}/commands/delete`,
+          headers: requestHeaders("synthetic-api-public-command-actor", key),
+          payload: deleteBody,
+        });
+        assert.equal(replay.statusCode, 200);
+        assert.equal(replay.headers["idempotency-replayed"], "true");
+        assert.equal(replay.json().deletedAt, deleted.json().deletedAt);
+        const tombstone = await app.inject({
+          method: "POST",
+          url: `${orderPath(draftRef)}/commands/delete`,
+          headers: requestHeaders(
+            "synthetic-api-public-command-actor",
+            randomUUID(),
+          ),
+          payload: { expectedVersion: "2", reason: "second attempt" },
+        });
+        assert.equal(tombstone.statusCode, 404);
+        assert.equal(tombstone.json().code, "ORDER_NOT_FOUND");
+        const deletedRead = await app.inject({
+          method: "GET",
+          url: orderPath(draftRef),
+          headers: requestHeaders("synthetic-api-public-actor-a"),
+        });
+        assert.equal(deletedRead.statusCode, 404);
+        const returnOnTombstone = await app.inject({
+          method: "POST",
+          url: `${orderPath(draftRef)}/commands/return-to-draft`,
+          headers: headersNoKey("synthetic-api-public-command-actor"),
+          payload: {},
+        });
+        assert.equal(returnOnTombstone.statusCode, 404);
+        assert.equal(returnOnTombstone.json().code, "ORDER_NOT_FOUND");
+        const effects = await adminClient.query(
+          `SELECT
+             (SELECT count(*)::int FROM orders.order_history WHERE order_ref=$1 AND event_type='OrderDeleted') AS history,
+             (SELECT count(*)::int FROM orders.outbox_messages WHERE aggregate_ref=$1 AND message_type='OrderDeleted.v1') AS outbox`,
+          [draftRef],
+        );
+        assert.deepEqual(effects.rows[0], { history: 1, outbox: 1 });
+
+        const confirmedRef = await createDraft();
+        await putItem(confirmedRef);
+        const confirm = await app.inject({
+          method: "POST",
+          url: confirmPath(confirmedRef),
+          headers: requestHeaders("synthetic-api-public-actor-a"),
+          payload: { expectedVersion: "2" },
+        });
+        assert.equal(confirm.statusCode, 200);
+        assert.equal(confirm.json().status, "Confirmed");
+        const confirmedBefore = await adminClient.query(
+          `SELECT status, version::text AS version, deleted_at,
+             (SELECT count(*)::int FROM orders.order_history WHERE order_ref=$1) AS history,
+             (SELECT count(*)::int FROM orders.outbox_messages WHERE aggregate_ref=$1) AS outbox
+           FROM orders.orders WHERE order_ref=$1`,
+          [confirmedRef],
+        );
+        const refusals = [
+          {
+            url: `${orderPath(confirmedRef)}/commands/return-to-draft`,
+            payload: { expectedVersion: "3" },
+            code: "ORDER_TRANSITION_FORBIDDEN",
+          },
+          {
+            url: `${orderPath(confirmedRef)}/commands/mark-paid`,
+            payload: { expectedVersion: "3" },
+            code: "PAYMENT_EVIDENCE_REQUIRED",
+          },
+          {
+            url: `${orderPath(confirmedRef)}/commands/mark-paid`,
+            payload: { expectedVersion: "3", paymentEvidenceRef: "pev_test_1" },
+            code: "PAYMENTS_INTEGRATION_UNAVAILABLE",
+          },
+        ];
+        for (const refusal of refusals) {
+          const response = await app.inject({
+            method: "POST",
+            url: refusal.url,
+            headers: headersNoKey("synthetic-api-public-command-actor"),
+            payload: refusal.payload,
+          });
+          assert.equal(response.statusCode, 409);
+          assert.equal(response.json().code, refusal.code);
+        }
+        const deleteConfirmed = await app.inject({
+          method: "POST",
+          url: `${orderPath(confirmedRef)}/commands/delete`,
+          headers: requestHeaders(
+            "synthetic-api-public-command-actor",
+            randomUUID(),
+          ),
+          payload: { expectedVersion: "3", reason: "delete confirmed" },
+        });
+        assert.equal(deleteConfirmed.statusCode, 409);
+        assert.equal(deleteConfirmed.json().code, "ORDER_DELETE_FORBIDDEN");
+        assert.deepEqual(
+          deleteConfirmed.json().errors.map((error) => error.code),
+          [
+            "ORDER_NOT_DRAFT",
+            "ORDER_CONFIRMED_DURABLE",
+            "INVOICE_PAYMENT_FREEZE_PROJECTION_ABSENT",
+          ],
+        );
+        const confirmedAfter = await adminClient.query(
+          `SELECT status, version::text AS version, deleted_at,
+             (SELECT count(*)::int FROM orders.order_history WHERE order_ref=$1) AS history,
+             (SELECT count(*)::int FROM orders.outbox_messages WHERE aggregate_ref=$1) AS outbox
+           FROM orders.orders WHERE order_ref=$1`,
+          [confirmedRef],
+        );
+        assert.deepEqual(confirmedAfter.rows[0], confirmedBefore.rows[0]);
+      } finally {
+        if (runtime !== undefined)
+          await runtime.app.runtimeController
+            .closeRuntime("SIGTERM")
+            .catch(() => undefined);
+        await database.resource
+          .stop(AbortSignal.timeout(5_000))
+          .catch(() => database.resource.destroy());
+      }
+    });
   },
 );

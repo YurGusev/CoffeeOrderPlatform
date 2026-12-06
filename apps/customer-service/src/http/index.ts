@@ -9,6 +9,7 @@ import {
   decodeCustomerSearchQuery,
   hasCustomerPermission,
   isCustomerCreateRequest,
+  isCustomerExistenceResponse,
   isCustomerIdempotencyKey,
   isCustomerOrderInput,
   isCustomerProblem,
@@ -19,6 +20,7 @@ import {
 } from "@coffee-platform/contracts-customer-v1";
 import type {
   CustomerCreateRequest,
+  CustomerExistenceResponse,
   CustomerOrderInput,
   CustomerResponse,
   CustomerSearchResponse,
@@ -29,6 +31,7 @@ import type {
   RuntimeRequestContext,
 } from "@coffee-platform/runtime";
 import { createCustomer } from "../application/create-customer.js";
+import { getCustomerExistence } from "../application/get-customer-existence.js";
 import { getCustomerOrderInput } from "../application/get-customer-order-input.js";
 import {
   searchCustomers,
@@ -147,6 +150,12 @@ export type CustomerOwner = Readonly<{
       context: Context;
     }>,
   ) => Promise<OwnerResult>;
+  existence: (
+    input: Readonly<{
+      customerRefs: readonly string[];
+      context: Context;
+    }>,
+  ) => Promise<OwnerResult>;
   replay: (
     input: Readonly<{
       identity: Identity;
@@ -250,7 +259,7 @@ function sendProblem(reply: Reply, body: Problem, noStore = true): Reply {
   return reply.code(body.status).type("application/problem+json").send(body);
 }
 
-type SuccessKind = "create" | "search" | "order";
+type SuccessKind = "create" | "search" | "order" | "existence";
 
 function ownerErrorCode(error: unknown): string | undefined {
   return error !== null &&
@@ -315,7 +324,9 @@ function successValid(kind: SuccessKind, value: unknown): boolean {
     ? isCustomerResponse(value)
     : kind === "search"
       ? isCustomerSearchResponse(value)
-      : isCustomerOrderInput(value);
+      : kind === "order"
+        ? isCustomerOrderInput(value)
+        : isCustomerExistenceResponse(value);
 }
 
 function forwardedOwnerProblem(
@@ -430,6 +441,7 @@ function verifiedPublic(
 function verifiedInternal(
   request: Request,
   adapters: CustomerHttpAdapters,
+  operationId: "getCustomerOrderInput" | "getCustomerExistence",
 ): Promise<InternalDelegationClaims> {
   if (spoofed(request, ["x-service-delegation"]))
     return Promise.reject(new Error("SERVICE_DELEGATION_INVALID"));
@@ -438,17 +450,13 @@ function verifiedInternal(
     return Promise.reject(new Error("SERVICE_AUTHENTICATION_REQUIRED"));
   const context = runtimeContext(request, 1_000);
   return Promise.resolve(
-    adapters.verifyInternalDelegation(
-      token,
-      "getCustomerOrderInput",
-      context.signal,
-    ),
+    adapters.verifyInternalDelegation(token, operationId, context.signal),
   ).then((claims) => {
     if (
       claims.iss !== "api-internal" ||
       claims.aud !== "customer-service" ||
       claims.originalCaller !== "orders-service" ||
-      claims.operationId !== "getCustomerOrderInput"
+      claims.operationId !== operationId
     )
       throw new Error("SERVICE_DELEGATION_INVALID");
     return claims;
@@ -497,6 +505,19 @@ function parseReplay(request: Request): boolean | Problem {
       "replay-only requires true and an empty body",
     );
   return true;
+}
+
+function requestedCustomerRefs(query: unknown): readonly string[] | undefined {
+  if (query === null || typeof query !== "object" || Array.isArray(query))
+    return undefined;
+  const keys = Object.keys(query);
+  if (keys.length !== 1 || keys[0] !== "customerRef") return undefined;
+  const raw = (query as Readonly<Record<string, unknown>>)["customerRef"];
+  const values = Array.isArray(raw) ? raw : [raw];
+  if (values.length < 1 || values.length > 50) return undefined;
+  if (!values.every((value) => isCustomerRef(value))) return undefined;
+  if (new Set(values).size !== values.length) return undefined;
+  return values as readonly string[];
 }
 
 function identity(request: Request, actorRef: string): Identity | Problem {
@@ -748,7 +769,11 @@ export function registerCustomerRoutes(
         );
       let claims: InternalDelegationClaims;
       try {
-        claims = await verifiedInternal(request, adapters);
+        claims = await verifiedInternal(
+          request,
+          adapters,
+          "getCustomerOrderInput",
+        );
       } catch (error) {
         const code =
           error instanceof Error ? error.message : "SERVICE_DELEGATION_INVALID";
@@ -790,6 +815,71 @@ export function registerCustomerRoutes(
       }
     },
   });
+  app.get("/api/internal-v1/customer-existence", {
+    config: { runtimeDeadlineProfile: "defaultMs" },
+    schema: {
+      response: customerResponseSchema(
+        customerContractSchemas.existenceResponse,
+        200,
+        [400, 401, 403, 500, 503],
+      ),
+    },
+    handler: async (request, reply) => {
+      if (!adapters.verifyTransport(request, "api-internal"))
+        return sendProblem(
+          reply,
+          problem(
+            request,
+            401,
+            "SERVICE_AUTHENTICATION_REQUIRED",
+            "service identity is required",
+          ),
+        );
+      let claims: InternalDelegationClaims;
+      try {
+        claims = await verifiedInternal(
+          request,
+          adapters,
+          "getCustomerExistence",
+        );
+      } catch (error) {
+        const code =
+          error instanceof Error ? error.message : "SERVICE_DELEGATION_INVALID";
+        return sendProblem(
+          reply,
+          problem(
+            request,
+            code === "SERVICE_AUTHENTICATION_REQUIRED" ? 401 : 403,
+            code === "SERVICE_AUTHENTICATION_REQUIRED"
+              ? code
+              : "SERVICE_DELEGATION_INVALID",
+            "signed service delegation is invalid",
+          ),
+        );
+      }
+      const customerRefs = requestedCustomerRefs(request.query);
+      if (customerRefs === undefined)
+        return sendProblem(
+          reply,
+          problem(
+            request,
+            400,
+            "VALIDATION_FAILED",
+            "Request validation failed",
+          ),
+        );
+      const context = runtimeContext(request, 1_000);
+      try {
+        const result = await adapters.owner.existence({
+          customerRefs,
+          context: { ...context, actorRef: claims.originalCaller },
+        });
+        return sendOwnerResult(request, reply, result, "existence");
+      } catch (error) {
+        return sendOwnerFailure(request, reply, error);
+      }
+    },
+  });
 }
 
 export function createCustomerOwner(
@@ -825,6 +915,10 @@ export function createCustomerOwner(
     orderInput: async ({ customerRef, context }) => ({
       status: 200,
       body: await getCustomerOrderInput(store, customerRef, context.signal),
+    }),
+    existence: async ({ customerRefs, context }) => ({
+      status: 200,
+      body: await getCustomerExistence(store, customerRefs, context.signal),
     }),
     replay: async ({ identity, context }) =>
       store.replay(identity, context.signal, context.correlationId),
@@ -878,6 +972,9 @@ export function createUnavailableCustomerAdapters(): CustomerHttpAdapters {
     orderInput: async () => {
       throw unavailable("CUSTOMER_HTTP_OWNER_NOT_CONFIGURED");
     },
+    existence: async () => {
+      throw unavailable("CUSTOMER_HTTP_OWNER_NOT_CONFIGURED");
+    },
     replay: async () => {
       throw unavailable("CUSTOMER_HTTP_OWNER_NOT_CONFIGURED");
     },
@@ -896,6 +993,7 @@ export function createUnavailableCustomerAdapters(): CustomerHttpAdapters {
 
 export type {
   CustomerCreateRequest,
+  CustomerExistenceResponse,
   CustomerOrderInput,
   CustomerResponse,
   CustomerSearchResponse,

@@ -23,6 +23,9 @@ export type OrderRow = Readonly<{
   updated_at: Date;
   created_by_actor_ref: string;
   last_modified_by_actor_ref: string;
+  deleted_at: Date | null;
+  deleted_by_actor_ref: string | null;
+  deletion_reason: string | null;
 }>;
 
 export type OrderListRow = Readonly<{
@@ -32,6 +35,18 @@ export type OrderListRow = Readonly<{
   customer_display_name: string;
   created_at: string;
   total_minor: string | null;
+}>;
+
+export type CustomerStatsRow = Readonly<{
+  customer_ref: string;
+  order_count: string;
+  last_order_at: string | null;
+}>;
+
+export type CustomerCurrencyTotalRow = Readonly<{
+  customer_ref: string;
+  currency: "RUB";
+  total_minor: string;
 }>;
 
 export type OrderItemRow = Readonly<{
@@ -120,6 +135,17 @@ const orderRowSchema = {
       type: "string",
       minLength: 1,
       maxLength: 128,
+    },
+    deleted_at: { type: ["object", "null"] },
+    deleted_by_actor_ref: {
+      type: ["string", "null"],
+      minLength: 1,
+      maxLength: 128,
+    },
+    deletion_reason: {
+      type: ["string", "null"],
+      minLength: 1,
+      maxLength: 500,
     },
   },
 } as const;
@@ -260,6 +286,47 @@ const validateOrderRow: ValidateFunction = ajv.compile(orderRowSchema);
 const validateOrderItemRow: ValidateFunction = ajv.compile(orderItemRowSchema);
 const validateOrderListRow: ValidateFunction = ajv.compile(orderListRowSchema);
 
+const customerStatsRowSchema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["customer_ref", "order_count", "last_order_at"],
+  properties: {
+    customer_ref: { type: "string", pattern: REF("cus"), maxLength: 30 },
+    order_count: {
+      type: "string",
+      pattern: INT64_NONNEGATIVE,
+      format: "nonnegative-int64",
+    },
+    last_order_at: {
+      type: ["string", "null"],
+      pattern:
+        "^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{6}Z$",
+    },
+  },
+} as const;
+
+const customerCurrencyTotalRowSchema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["customer_ref", "currency", "total_minor"],
+  properties: {
+    customer_ref: { type: "string", pattern: REF("cus"), maxLength: 30 },
+    currency: { type: "string", enum: ["RUB"] },
+    total_minor: {
+      type: "string",
+      pattern: INT64_NONNEGATIVE,
+      format: "nonnegative-int64",
+    },
+  },
+} as const;
+
+const validateCustomerStatsRow: ValidateFunction = ajv.compile(
+  customerStatsRowSchema,
+);
+const validateCustomerCurrencyTotalRow: ValidateFunction = ajv.compile(
+  customerCurrencyTotalRowSchema,
+);
+
 function isValidDate(value: unknown): value is Date {
   return value instanceof Date && Number.isFinite(value.getTime());
 }
@@ -274,6 +341,12 @@ export function decodeOrderRow(value: unknown): OrderRow {
   if (!isValidDate(row.created_at) || !isValidDate(row.updated_at))
     invalidRow();
   if (row.confirmed_at !== null && !isValidDate(row.confirmed_at)) invalidRow();
+  const deletedAt = row.deleted_at ?? null;
+  const deletedBy = row.deleted_by_actor_ref ?? null;
+  const deletionReason = row.deletion_reason ?? null;
+  if (deletedAt !== null && !isValidDate(deletedAt)) invalidRow();
+  if ((deletedAt === null) !== (deletedBy === null && deletionReason === null))
+    invalidRow();
   if ((row.status === "Draft") !== (row.confirmed_at === null)) invalidRow();
   if (row.status === "Confirmed" && row.currency !== "RUB") invalidRow();
   return row;
@@ -282,6 +355,18 @@ export function decodeOrderRow(value: unknown): OrderRow {
 export function decodeOrderListRow(value: unknown): OrderListRow {
   if (!validateOrderListRow(value)) invalidRow();
   return value as OrderListRow;
+}
+
+export function decodeCustomerStatsRow(value: unknown): CustomerStatsRow {
+  if (!validateCustomerStatsRow(value)) invalidRow();
+  return value as CustomerStatsRow;
+}
+
+export function decodeCustomerCurrencyTotalRow(
+  value: unknown,
+): CustomerCurrencyTotalRow {
+  if (!validateCustomerCurrencyTotalRow(value)) invalidRow();
+  return value as CustomerCurrencyTotalRow;
 }
 
 export function decodeOrderItemRow(value: unknown): OrderItemRow {

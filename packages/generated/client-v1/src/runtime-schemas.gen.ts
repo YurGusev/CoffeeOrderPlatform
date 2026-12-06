@@ -499,6 +499,69 @@ export const clientV1Schemas = {
             }
           }
         }
+      },
+      "grindOptionCount": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 100,
+        "description": "Число валидных вариантов помола в `grindOptions`; возвращается только при `includeCounts=true`."
+      }
+    }
+  },
+  "CatalogProductVariant": {
+    "type": "object",
+    "additionalProperties": false,
+    "description": "Вариант товара и все варианты помола из той же активной ревизии снимка.",
+    "required": [
+      "productRef",
+      "variantRef",
+      "snapshotRevision",
+      "availability",
+      "grindOptions"
+    ],
+    "properties": {
+      "productRef": {
+        "type": "string",
+        "pattern": "^prd_[0-9A-HJKMNP-TV-Z]{26}$"
+      },
+      "variantRef": {
+        "type": "string",
+        "pattern": "^var_[0-9A-HJKMNP-TV-Z]{26}$"
+      },
+      "snapshotRevision": {
+        "type": "string",
+        "pattern": "^(0|[1-9][0-9]*)$"
+      },
+      "availability": {
+        "type": "string",
+        "enum": [
+          "Available",
+          "Unavailable",
+          "Stopped"
+        ]
+      },
+      "grindOptions": {
+        "type": "array",
+        "maxItems": 100,
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "sourceGrindKeyHash",
+            "displayName"
+          ],
+          "properties": {
+            "sourceGrindKeyHash": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "displayName": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
+          }
+        }
       }
     }
   },
@@ -676,6 +739,12 @@ export const clientV1Schemas = {
                   }
                 }
               }
+            },
+            "grindOptionCount": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100,
+              "description": "Число валидных вариантов помола в `grindOptions`; возвращается только при `includeCounts=true`."
             }
           }
         }
@@ -690,6 +759,30 @@ export const clientV1Schemas = {
           "null"
         ],
         "maxLength": 512
+      },
+      "countsByAvailability": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "Available",
+          "Unavailable",
+          "Stopped"
+        ],
+        "description": "Число вариантов полного фильтрованного набора по состояниям доступности до курсора, из того же снимка; возвращается только при `includeCounts=true`.",
+        "properties": {
+          "Available": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "Unavailable": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "Stopped": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
       }
     }
   },
@@ -1238,6 +1331,83 @@ export const clientV1Schemas = {
       }
     }
   },
+  "OrderDeleteRequest": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "expectedVersion",
+      "reason"
+    ],
+    "properties": {
+      "expectedVersion": {
+        "type": "string",
+        "pattern": "^(0|[1-9][0-9]*)$"
+      },
+      "reason": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500
+      }
+    }
+  },
+  "OrderDeletionResponse": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "orderRef",
+      "orderVersion",
+      "result",
+      "deletedAt"
+    ],
+    "properties": {
+      "orderRef": {
+        "type": "string",
+        "pattern": "^ord_[0-9A-HJKMNP-TV-Z]{26}$"
+      },
+      "orderVersion": {
+        "type": "string",
+        "pattern": "^(0|[1-9][0-9]*)$"
+      },
+      "result": {
+        "const": "deleted"
+      },
+      "deletedAt": {
+        "type": "string",
+        "format": "date-time",
+        "pattern": "^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:\\.[0-9]+)?Z$"
+      }
+    }
+  },
+  "ReturnOrderToDraftRequest": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "expectedVersion": {
+        "type": "string",
+        "pattern": "^(0|[1-9][0-9]*)$"
+      },
+      "reason": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500
+      }
+    }
+  },
+  "MarkOrderPaidRequest": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "expectedVersion": {
+        "type": "string",
+        "pattern": "^(0|[1-9][0-9]*)$"
+      },
+      "paymentEvidenceRef": {
+        "type": "string",
+        "minLength": 8,
+        "maxLength": 200
+      }
+    }
+  },
   "OrderCardResponse": {
     "type": "object",
     "additionalProperties": false,
@@ -1529,7 +1699,8 @@ export const clientV1Schemas = {
           "enum": [
             "edit-items",
             "confirm",
-            "request-aroma-reconciliation"
+            "request-aroma-reconciliation",
+            "delete-order"
           ]
         }
       }
@@ -1612,6 +1783,153 @@ export const clientV1Schemas = {
           "null"
         ],
         "maxLength": 512
+      }
+    }
+  },
+  "CustomerOrderStatsResponse": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "items",
+      "missingRefs"
+    ],
+    "properties": {
+      "items": {
+        "type": "array",
+        "maxItems": 50,
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "customerRef",
+            "orderCount",
+            "orderTotals",
+            "lastOrderAt"
+          ],
+          "properties": {
+            "customerRef": {
+              "type": "string",
+              "pattern": "^cus_[0-9A-HJKMNP-TV-Z]{26}$"
+            },
+            "orderCount": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "orderTotals": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "currency",
+                  "totalMinor"
+                ],
+                "properties": {
+                  "currency": {
+                    "type": "string",
+                    "const": "RUB"
+                  },
+                  "totalMinor": {
+                    "type": "string",
+                    "pattern": "^-?(0|[1-9][0-9]*)$"
+                  }
+                }
+              }
+            },
+            "lastOrderAt": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:\\.[0-9]+)?Z$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "missingRefs": {
+        "type": "array",
+        "maxItems": 50,
+        "uniqueItems": true,
+        "items": {
+          "type": "string",
+          "pattern": "^cus_[0-9A-HJKMNP-TV-Z]{26}$"
+        }
+      }
+    }
+  },
+  "OrderCurrencyTotal": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "currency",
+      "totalMinor"
+    ],
+    "properties": {
+      "currency": {
+        "type": "string",
+        "const": "RUB"
+      },
+      "totalMinor": {
+        "type": "string",
+        "pattern": "^-?(0|[1-9][0-9]*)$"
+      }
+    }
+  },
+  "CustomerOrderStatsItem": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "customerRef",
+      "orderCount",
+      "orderTotals",
+      "lastOrderAt"
+    ],
+    "properties": {
+      "customerRef": {
+        "type": "string",
+        "pattern": "^cus_[0-9A-HJKMNP-TV-Z]{26}$"
+      },
+      "orderCount": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "orderTotals": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "currency",
+            "totalMinor"
+          ],
+          "properties": {
+            "currency": {
+              "type": "string",
+              "const": "RUB"
+            },
+            "totalMinor": {
+              "type": "string",
+              "pattern": "^-?(0|[1-9][0-9]*)$"
+            }
+          }
+        }
+      },
+      "lastOrderAt": {
+        "oneOf": [
+          {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:\\.[0-9]+)?Z$"
+          },
+          {
+            "type": "null"
+          }
+        ]
       }
     }
   },
@@ -2247,5 +2565,15 @@ export const clientV1ParameterSchemas = {
   "IfMatchVersion": {
     "type": "string",
     "pattern": "^(0|[1-9][0-9]*)$"
+  },
+  "CustomerStatsRefs": {
+    "type": "array",
+    "minItems": 1,
+    "maxItems": 50,
+    "uniqueItems": true,
+    "items": {
+      "type": "string",
+      "pattern": "^cus_[0-9A-HJKMNP-TV-Z]{26}$"
+    }
   }
 } as const;

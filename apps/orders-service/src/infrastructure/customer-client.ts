@@ -1,4 +1,5 @@
 import {
+  isCustomerExistenceResponse,
   isCustomerOrderInput,
   isCustomerProblem,
   isCustomerRef,
@@ -8,6 +9,13 @@ import { observe } from "../telemetry/index.js";
 
 type HttpClient = Readonly<{
   fetch: (path: string, options?: RequestInit) => Promise<Response>;
+}>;
+export type CustomerExistenceRequest = Readonly<{
+  customerRefs: readonly string[];
+  delegation: string;
+  correlationId: string;
+  traceparent?: string;
+  signal: AbortSignal;
 }>;
 type CustomerOrderInputRequest = Readonly<{
   customerRef: string;
@@ -91,16 +99,23 @@ async function readJson(
 
 function unavailableUnlessCallerCancelled(
   error: unknown,
-  request: CustomerOrderInputRequest,
+  request: Readonly<{ signal: AbortSignal }>,
 ): never {
   if (request.signal.aborted) throw request.signal.reason ?? error;
   throw new CustomerOrderInputClientError("CUSTOMER_UNAVAILABLE");
 }
 
+export type CustomerExistenceClient = Readonly<{
+  getExistence: (
+    request: CustomerExistenceRequest,
+  ) => Promise<ReadonlySet<string>>;
+}>;
+
 export function createCustomerOrderInputClient(client: HttpClient): Readonly<{
   getOrderInput: (
     request: CustomerOrderInputRequest,
   ) => Promise<CustomerOrderInput>;
+  getExistence: CustomerExistenceClient["getExistence"];
 }> {
   return {
     getOrderInput(request) {
@@ -192,6 +207,101 @@ export function createCustomerOrderInputClient(client: HttpClient): Readonly<{
           if (response.status === 404)
             throw new CustomerOrderInputClientError("CUSTOMER_NOT_FOUND");
           throw new CustomerOrderInputClientError("CUSTOMER_UNAVAILABLE");
+        },
+        request.signal,
+      );
+    },
+    getExistence(request) {
+      return observe(
+        "orders.customer.existence",
+        async () => {
+          const refs = request.customerRefs;
+          if (
+            refs.length < 1 ||
+            refs.length > 50 ||
+            !refs.every((customerRef) => isCustomerRef(customerRef)) ||
+            new Set(refs).size !== refs.length
+          )
+            throw new CustomerOrderInputClientError("CUSTOMER_UNAVAILABLE");
+          request.signal.throwIfAborted();
+          const signal = AbortSignal.any([
+            request.signal,
+            AbortSignal.timeout(DEADLINE_MS),
+          ]);
+          const query = refs
+            .map(
+              (customerRef) => `customerRef=${encodeURIComponent(customerRef)}`,
+            )
+            .join("&");
+          let response: Response;
+          try {
+            response = await client.fetch(
+              `/api/internal-v1/customer-existence?${query}`,
+              {
+                method: "GET",
+                headers: {
+                  accept: "application/json, application/problem+json",
+                  "x-service-delegation": request.delegation,
+                  "x-correlation-id": request.correlationId,
+                  ...(request.traceparent === undefined
+                    ? {}
+                    : { traceparent: request.traceparent }),
+                },
+                signal,
+                redirect: "error",
+              },
+            );
+          } catch (error) {
+            return unavailableUnlessCallerCancelled(error, request);
+          }
+          if (request.signal.aborted) throw request.signal.reason;
+          if (signal.aborted)
+            throw new CustomerOrderInputClientError("CUSTOMER_UNAVAILABLE");
+
+          if (response.status !== 200) {
+            if (mediaType(response) !== "application/problem+json") {
+              cancelBody(response);
+              throw new CustomerOrderInputClientError("CUSTOMER_UNAVAILABLE");
+            }
+            let problemBody: unknown;
+            try {
+              problemBody = await readJson(response, signal);
+            } catch (error) {
+              return unavailableUnlessCallerCancelled(error, request);
+            }
+            if (
+              !isCustomerProblem(problemBody) ||
+              problemBody.status !== response.status
+            )
+              throw new CustomerOrderInputClientError("CUSTOMER_UNAVAILABLE");
+            throw new CustomerOrderInputClientError("CUSTOMER_UNAVAILABLE");
+          }
+          if (mediaType(response) !== "application/json") {
+            cancelBody(response);
+            throw new CustomerOrderInputClientError("CUSTOMER_UNAVAILABLE");
+          }
+          let body: unknown;
+          try {
+            body = await readJson(response, signal);
+          } catch (error) {
+            return unavailableUnlessCallerCancelled(error, request);
+          }
+          if (
+            !isCustomerExistenceResponse(body) ||
+            body.items.length !== refs.length
+          )
+            throw new CustomerOrderInputClientError("CUSTOMER_UNAVAILABLE");
+          const answered = new Set(body.items.map((item) => item.customerRef));
+          if (
+            answered.size !== refs.length ||
+            !refs.every((customerRef) => answered.has(customerRef))
+          )
+            throw new CustomerOrderInputClientError("CUSTOMER_UNAVAILABLE");
+          return new Set(
+            body.items
+              .filter((item) => item.exists)
+              .map((item) => item.customerRef),
+          );
         },
         request.signal,
       );
