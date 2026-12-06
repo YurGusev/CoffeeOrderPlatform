@@ -87,6 +87,25 @@
   },
   {
     "document": "client-v1",
+    "operationId": "getCatalogProductVariant",
+    "status": 200,
+    "mediaType": "application/json",
+    "schema": "CatalogProductVariant",
+    "body": {
+      "productRef": "prd_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+      "variantRef": "var_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+      "snapshotRevision": "11",
+      "availability": "Available",
+      "grindOptions": [
+        {
+          "sourceGrindKeyHash": "4444444444444444444444444444444444444444444444444444444444444444",
+          "displayName": "Средний помол"
+        }
+      ]
+    }
+  },
+  {
+    "document": "client-v1",
     "operationId": "createPricingQuote",
     "status": 201,
     "mediaType": "application/json",

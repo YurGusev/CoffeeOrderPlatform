@@ -1,11 +1,15 @@
 import { Ajv2020 } from "ajv/dist/2020.js";
 import type { AnySchema, ValidateFunction } from "ajv";
-import type { CatalogSearchResponse } from "@coffee-platform/generated-client-v1";
+import type {
+  CatalogProductVariant,
+  CatalogSearchResponse,
+} from "@coffee-platform/generated-client-v1";
 import { clientV1Schemas } from "@coffee-platform/generated-client-v1/runtime-schemas.gen.js";
 import type { CatalogPricingInput } from "@coffee-platform/generated-internal-v1";
 
 export type {
   CatalogProductSummary,
+  CatalogProductVariant,
   CatalogSearchResponse,
 } from "@coffee-platform/generated-client-v1";
 export type { CatalogPricingInput } from "@coffee-platform/generated-internal-v1";
@@ -13,6 +17,7 @@ export type { CatalogPricingInput } from "@coffee-platform/generated-internal-v1
 type RuntimeSchema = AnySchema;
 type CatalogRuntimeSchemas = Readonly<{
   searchResponse: RuntimeSchema;
+  variant: RuntimeSchema;
   pricingInput: RuntimeSchema;
   problem: RuntimeSchema;
   query: RuntimeSchema;
@@ -146,6 +151,7 @@ const catalogProductSummarySchema = {
     mappingAvailable: { type: "boolean" },
     imageUrl: { type: "string", format: "uri", maxLength: 2048 },
     grindOptions: grindOptionsSchema,
+    grindOptionCount: { type: "integer", minimum: 0, maximum: 100 },
   },
 } as const;
 const searchResponseSchema = {
@@ -159,6 +165,16 @@ const searchResponseSchema = {
     policyVersionRef: {
       type: "string",
       pattern: "^pvr_[0-9A-HJKMNP-TV-Z]{26}$",
+    },
+    countsByAvailability: {
+      type: "object",
+      additionalProperties: false,
+      required: ["Available", "Unavailable", "Stopped"],
+      properties: {
+        Available: { type: "integer", minimum: 0 },
+        Unavailable: { type: "integer", minimum: 0 },
+        Stopped: { type: "integer", minimum: 0 },
+      },
     },
   },
 } as const;
@@ -211,6 +227,7 @@ const querySchema = {
       enum: ["Available", "Unavailable", "Stopped"],
     },
     mappedOnly: { type: "string", const: "true" },
+    includeCounts: { type: "string", const: "true" },
     supplierDiscountBasisPoints: { type: "integer", enum: [1000, 3500] },
     limit: { type: "integer", minimum: 1, maximum: 50, default: 20 },
     cursor: { type: "string", maxLength: 512, pattern: "^[A-Za-z0-9_-]*$" },
@@ -219,6 +236,7 @@ const querySchema = {
 
 export const catalogContractSchemas: CatalogRuntimeSchemas = Object.freeze({
   searchResponse: searchResponseSchema,
+  variant: clientV1Schemas.CatalogProductVariant,
   pricingInput: pricingInputSchema,
   problem: clientV1Schemas.ProblemDetails,
   query: querySchema,
@@ -231,6 +249,9 @@ const validateSearchResponse: ValidateFunction = ajv.compile(
 );
 const validatePricingInput: ValidateFunction = ajv.compile(
   catalogContractSchemas.pricingInput,
+);
+const validateVariant: ValidateFunction = ajv.compile(
+  catalogContractSchemas.variant,
 );
 const validateProblem: ValidateFunction = ajv.compile(
   catalogContractSchemas.problem,
@@ -257,6 +278,12 @@ export function isCatalogPricingInput(
   return validatePricingInput(value) as boolean;
 }
 
+export function isCatalogProductVariant(
+  value: unknown,
+): value is CatalogProductVariant {
+  return validateVariant(value) as boolean;
+}
+
 export function isCatalogProblem(
   value: unknown,
 ): value is Readonly<{ status: number; code: string; detail: string }> {
@@ -276,6 +303,7 @@ export type CatalogSearchQuery = Readonly<{
   categoryCode?: string;
   family?: "coffee" | "tea";
   mappedOnly?: true;
+  includeCounts?: true;
   availability?: "Available" | "Unavailable" | "Stopped";
   supplierDiscountBasisPoints?: 1000 | 3500;
   limit?: number;
@@ -303,6 +331,7 @@ export function decodeCatalogSearchQuery(
           "categoryCode",
           "family",
           "mappedOnly",
+          "includeCounts",
           "availability",
           "supplierDiscountBasisPoints",
           "limit",
@@ -322,6 +351,8 @@ export function decodeCatalogSearchQuery(
     return undefined;
   const mappedOnly = raw["mappedOnly"];
   if (mappedOnly !== undefined && mappedOnly !== "true") return undefined;
+  const includeCounts = raw["includeCounts"];
+  if (includeCounts !== undefined && includeCounts !== "true") return undefined;
   const discountValue = raw["supplierDiscountBasisPoints"];
   if (
     discountValue !== undefined &&
@@ -364,12 +395,14 @@ export function decodeCatalogSearchQuery(
     !validateQuery({
       ...decoded,
       ...(mappedOnly === undefined ? {} : { mappedOnly }),
+      ...(includeCounts === undefined ? {} : { includeCounts }),
     })
   )
     return undefined;
   return {
-    ...(decoded as Omit<CatalogSearchQuery, "mappedOnly">),
+    ...(decoded as Omit<CatalogSearchQuery, "mappedOnly" | "includeCounts">),
     ...(mappedOnly === undefined ? {} : { mappedOnly: true }),
+    ...(includeCounts === undefined ? {} : { includeCounts: true }),
   };
 }
 
@@ -394,6 +427,13 @@ const operationErrors = {
     403: ["ACTOR_CONTEXT_INVALID"],
     503: ["CATALOG_SNAPSHOT_INCOMPLETE", "CATALOG_UNAVAILABLE"],
   },
+  variant: {
+    400: ["VALIDATION_FAILED"],
+    401: ["AUTHENTICATION_REQUIRED"],
+    403: ["ACTOR_CONTEXT_INVALID"],
+    404: ["CATALOG_PRODUCT_NOT_FOUND"],
+    503: ["CATALOG_SNAPSHOT_INCOMPLETE", "CATALOG_UNAVAILABLE"],
+  },
   pricing: {
     400: ["VALIDATION_FAILED"],
     401: ["SERVICE_AUTHENTICATION_REQUIRED"],
@@ -405,7 +445,7 @@ const operationErrors = {
 
 export function isCatalogOperationProblem(
   value: unknown,
-  operation: "search" | "pricing",
+  operation: "search" | "pricing" | "variant",
   status: number,
 ): value is Readonly<{ status: number; code: string; detail: string }> {
   if (!isCatalogProblem(value) || value.status !== status) return false;

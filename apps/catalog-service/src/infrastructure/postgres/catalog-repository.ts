@@ -5,6 +5,7 @@ import {
 import type { Database, Transaction } from "@coffee-platform/database";
 import type {
   CatalogAvailability,
+  CatalogAvailabilityCounts,
   CatalogCursorPosition,
   CatalogPricingInputRow,
   CatalogSearchRow,
@@ -28,10 +29,14 @@ type SearchParameters = readonly [
   string | null,
 ];
 type PricingParameters = readonly [string, string, number | null];
-type SearchDbRow = CatalogSearchRow & Readonly<{ cursorValid: boolean }>;
+type SearchDbRow = CatalogSearchRow &
+  Readonly<{
+    cursorValid: boolean;
+    countsByAvailability?: CatalogAvailabilityCounts | null;
+  }>;
 type PricingDbRow = CatalogPricingRow;
 
-const SEARCH_SQL = `WITH metadata AS (
+const SEARCH_METADATA = `metadata AS (
   SELECT snapshot_ref, snapshot_revision FROM catalog.active_snapshot_metadata
 ), position AS (
   SELECT product.display_name_sort_key AS sort_key,
@@ -39,9 +44,9 @@ const SEARCH_SQL = `WITH metadata AS (
     FROM metadata
     JOIN catalog.active_products AS product ON product.snapshot_ref = metadata.snapshot_ref AND product.product_ref = $4
     JOIN catalog.active_variants AS variant ON variant.snapshot_ref = product.snapshot_ref AND variant.product_ref = product.product_ref AND variant.variant_ref = $5
-), candidates AS (
-  SELECT metadata.snapshot_revision AS "snapshotRevision", product.product_ref AS "productRef",
-         variant.variant_ref AS "variantRef", product.display_name AS "displayName", product.category_name AS "categoryName",
+), filtered AS (
+  SELECT product.product_ref AS "productRef", variant.variant_ref AS "variantRef",
+         product.display_name AS "displayName", product.category_name AS "categoryName",
          product.category_code AS "categoryCode",
          product.display_name_sort_key AS "displayNameSortKey", variant.unit AS "unit",
          availability.state AS "availability",
@@ -62,20 +67,37 @@ const SEARCH_SQL = `WITH metadata AS (
        OR (product.category_source_key IS NULL AND product.category_code IN ('kofe', 'chay')
            AND product.category_code = ANY($10::text[])))
      AND ($7::integer IS NULL OR variant.supplier_promotions @> jsonb_build_array(jsonb_build_object('discountBasisPoints', $7::integer)))
-     AND ($3::text IS NULL OR EXISTS (
-       SELECT 1 FROM position WHERE position.sort_key_hash = $3
-         AND (product.display_name_sort_key, product.product_ref, variant.variant_ref) > (position.sort_key, $4, $5)
-     ))
-   ORDER BY product.display_name_sort_key, product.product_ref, variant.variant_ref
+), candidates AS (
+  SELECT * FROM filtered
+   WHERE $3::text IS NULL OR EXISTS (
+     SELECT 1 FROM position WHERE position.sort_key_hash = $3
+       AND (filtered."displayNameSortKey", filtered."productRef", filtered."variantRef") > (position.sort_key, $4, $5)
+   )
+   ORDER BY "displayNameSortKey", "productRef", "variantRef"
    LIMIT $6
-)
-SELECT metadata.snapshot_revision AS "snapshotRevision",
+)`;
+const SEARCH_SELECT_PAGE = `SELECT metadata.snapshot_revision AS "snapshotRevision",
        ($3::text IS NULL OR EXISTS (SELECT 1 FROM position WHERE position.sort_key_hash = $3)) AS "cursorValid",
        candidates."productRef", candidates."variantRef",
        candidates."displayName", candidates."categoryName", candidates."categoryCode", candidates."displayNameSortKey", candidates."unit", candidates."availability",
        candidates."mappingAvailable", candidates."imageUrl", candidates."offerRef", candidates."supplierUnitMinor",
-       candidates."currency", candidates."mappingRevision", candidates."grindOptions", candidates."supplierPromotions"
+       candidates."currency", candidates."mappingRevision", candidates."grindOptions", candidates."supplierPromotions"`;
+const SEARCH_SQL = `WITH ${SEARCH_METADATA}
+${SEARCH_SELECT_PAGE}
   FROM metadata LEFT JOIN candidates ON true
+ ORDER BY candidates."displayNameSortKey" NULLS LAST, candidates."productRef" NULLS LAST, candidates."variantRef" NULLS LAST`;
+
+// counts считается по filtered (до курсора) в той же инструкции, поэтому любая
+// страница одного фильтра получает один агрегат из одного снимка.
+const SEARCH_WITH_COUNTS_SQL = `WITH ${SEARCH_METADATA}, counts AS (
+  SELECT count(*) FILTER (WHERE filtered."availability" = 'Available')::integer AS "Available",
+         count(*) FILTER (WHERE filtered."availability" = 'Unavailable')::integer AS "Unavailable",
+         count(*) FILTER (WHERE filtered."availability" = 'Stopped')::integer AS "Stopped"
+    FROM filtered
+)
+${SEARCH_SELECT_PAGE},
+       jsonb_build_object('Available', counts."Available", 'Unavailable', counts."Unavailable", 'Stopped', counts."Stopped") AS "countsByAvailability"
+  FROM metadata LEFT JOIN candidates ON true CROSS JOIN counts
  ORDER BY candidates."displayNameSortKey" NULLS LAST, candidates."productRef" NULLS LAST, candidates."variantRef" NULLS LAST`;
 
 const PRICING_SQL = `WITH metadata AS (
@@ -100,11 +122,16 @@ SELECT metadata.snapshot_revision AS "snapshotRevision", product.product_ref AS 
 
 export class CatalogRepository {
   readonly #search: OwnerStatement<SearchDbRow, SearchParameters>;
+  readonly #searchWithCounts: OwnerStatement<SearchDbRow, SearchParameters>;
   readonly #pricing: OwnerStatement<PricingDbRow, PricingParameters>;
   public constructor(database: Database) {
     this.#search = defineStatement<SearchDbRow, SearchParameters>(
       database,
       SEARCH_SQL,
+    );
+    this.#searchWithCounts = defineStatement<SearchDbRow, SearchParameters>(
+      database,
+      SEARCH_WITH_COUNTS_SQL,
     );
     this.#pricing = defineStatement<PricingDbRow, PricingParameters>(
       database,
@@ -118,6 +145,7 @@ export class CatalogRepository {
       categoryCode: string | null;
       family?: CatalogFamily;
       mappedOnly?: true;
+      includeCounts?: true;
       availability: CatalogAvailability | null;
       supplierDiscountBasisPoints: 1000 | 3500 | null;
       after: CatalogCursorPosition | null;
@@ -125,7 +153,9 @@ export class CatalogRepository {
     }>,
   ): Promise<readonly SearchDbRow[]> {
     const after = input.after;
-    const result = await this.#search(transaction, [
+    const statement =
+      input.includeCounts === true ? this.#searchWithCounts : this.#search;
+    const result = await statement(transaction, [
       input.query,
       input.availability,
       after?.sortKeyHash ?? null,
