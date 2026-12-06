@@ -6768,7 +6768,6 @@ async function main(): Promise<void> {
         aromaBlockedAndUnknownOutcomeUseOwnerActions(context),
       );
       await scenario("malformedResponse", () => malformedResponse(context));
-
     }
     if (["all", "idempotency"].includes(group)) {
       await scenario("ambiguousRecovery", () => ambiguousRecovery(context));

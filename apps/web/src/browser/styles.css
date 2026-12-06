@@ -2179,7 +2179,6 @@
 
   .operator-shell .catalog-registry tr.catalog-row[aria-expanded="true"] td {
     background: #a9d8ff0d;
-
   }
 
   .operator-shell .catalog-registry td.catalog-detail-cell {
