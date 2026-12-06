@@ -8,6 +8,7 @@ import {
   chromium,
   type Browser,
   type BrowserContext,
+  type Locator,
   type Page,
   type Route,
 } from "playwright";
@@ -298,6 +299,10 @@ async function installCommonMocks(
     orderUnavailable?: boolean;
     orderListNextCursor?: boolean;
     forbiddenOrders?: boolean;
+    registryNoInvoice?: boolean;
+    registryLagging?: boolean;
+    registryEmpty?: boolean;
+    registryFailureCount?: number;
     orderFailureOnRefetch?: 403 | 404 | 503;
     orderFailureSequence?: readonly (403 | 404 | 503 | "divergent-200")[];
     orderRefetchUnavailableAfterConflict?: boolean;
@@ -314,6 +319,7 @@ async function installCommonMocks(
   let draftAttempt = 0;
   let firstPutAborted = false;
   let firstPutHeld = false;
+  let registryFailuresRemaining = options.registryFailureCount ?? 0;
   let releaseFirstPut = (): void => undefined;
   const firstPutGate = options.holdFirstPut
     ? new Promise<void>((resolve) => {
@@ -621,6 +627,52 @@ async function installCommonMocks(
           },
           403,
         );
+      if (registryFailuresRemaining > 0) {
+        registryFailuresRemaining -= 1;
+        return fulfillJson(
+          route,
+          {
+            type: "about:blank",
+            title: "Service Unavailable",
+            status: 503,
+            code: "ORDER_PROJECTION_UNAVAILABLE",
+            detail: "Invoice projection is not available",
+            instance: url.pathname,
+            correlationId: "00000000-0000-4000-8000-000000000018",
+            errors: [],
+          },
+          503,
+        );
+      }
+      if (options.registryEmpty) {
+        const emptyEnvelope = {
+          nextCursor: null,
+          summary: {
+            ordersTotal: 0,
+            draftCount: 0,
+            confirmedCount: 0,
+            aromaReviewCount: 0,
+            totalMinor: "0",
+            currency: "RUB",
+          },
+          page: {
+            positionCount: 0,
+            unitCount: 0,
+            totalMinor: "0",
+            currency: "RUB",
+          },
+          projection: {
+            state: options.registryLagging ? "lagging" : "ready",
+            watermark: "2026-09-28T12:00:00.000000Z",
+          },
+        };
+        return fulfillJson(
+          route,
+          url.pathname.endsWith("/invoices")
+            ? { ...emptyEnvelope, groups: [] }
+            : { ...emptyEnvelope, items: [] },
+        );
+      }
       const status = url.searchParams.get("status");
       const exactOrderRef = url.searchParams.get("orderRef");
       const createdFrom = url.searchParams.get("createdFrom");
@@ -650,6 +702,21 @@ async function installCommonMocks(
           payment: { state: "paid", paidAt: "2026-09-27T12:05:00.000000Z" },
           allowedActions: [],
         }),
+        ...(options.registryNoInvoice
+          ? [
+              registryRow({
+                orderRefValue: "ord_01ARZ3NDEKTSV4RRFFQ69G5FAX",
+                createdAt: "2026-09-26T12:00:00.000000Z",
+                status: "Draft",
+                invoiceRefs: [],
+                linePositionCount: 1,
+                unitCount: 3,
+                firstItemName: "Эспрессо",
+                totalMinor: null,
+                allowedActions: ["open-card"],
+              }),
+            ]
+          : []),
       ]
         .filter((row) => status === null || row.status === status)
         .filter(
@@ -695,7 +762,7 @@ async function installCommonMocks(
           currency: "RUB",
         },
         projection: {
-          state: "ready",
+          state: options.registryLagging ? "lagging" : "ready",
           watermark: "2026-09-28T12:00:00.000000Z",
         },
       };
@@ -4130,6 +4197,86 @@ async function ordersCatalogFiltersAndCardReturn(
   assert.equal(cardRequests[0]?.pathname, `/api/client-v1/orders/${orderRef}`);
   assert.equal(cardRequests[0]?.search, "");
 
+  // a4/P1-2: геометрия эталона 4.7 проверяется computed-стилями, а не текстом.
+  const style = (locator: Locator, property: string): Promise<string> =>
+    locator.evaluate(
+      (node, name) => getComputedStyle(node).getPropertyValue(name),
+      property,
+    );
+  const orderRow = page.locator("tr.registry-row").first();
+  const groupRow = page.locator("tr.registry-group").first();
+  const orderCells = orderRow.locator("td");
+  const groupCell = groupRow.locator("td").first();
+  const nestedNumber = page
+    .locator("tr.registry-row-nested td.orderno")
+    .first();
+  const composition = page.locator("tr.registry-row td.composition").first();
+  const detailCell = page.locator("td.detail-cell").first();
+  // Эталон 4.7 измерен в Chromium 1440×900: группа 32.015625px, строка 46.75px,
+  // плотные — 28.015625px и 39.453125px.
+  const height = async (locator: Locator): Promise<number> =>
+    Number.parseFloat(await style(locator, "height"));
+  const assertHeight = async (
+    locator: Locator,
+    expected: number,
+    label: string,
+  ): Promise<void> => {
+    const actual = await height(locator);
+    assert.ok(
+      Math.abs(actual - expected) <= 0.6,
+      `${label}: ${actual}px, эталон 4.7 ${expected}px`,
+    );
+  };
+  await assertHeight(groupCell, 32.015625, "стандартная группа");
+  await assertHeight(orderCells.first(), 46.75, "стандартная строка");
+  assert.equal(
+    await style(nestedNumber, "padding-left"),
+    "23px",
+    "вложенная строка с отступом 23px",
+  );
+  assert.equal(
+    await style(composition, "white-space"),
+    "normal",
+    "состав переносится",
+  );
+  assert.equal(
+    await style(composition, "max-width"),
+    "260px",
+    "состав шириной 260px",
+  );
+  for (const side of [
+    "padding-top",
+    "padding-right",
+    "padding-bottom",
+    "padding-left",
+  ] as const)
+    assert.equal(
+      await style(detailCell, side),
+      "0px",
+      `ячейка раскрытия ${side}=0`,
+    );
+  assert.equal(
+    await style(detailCell, "white-space"),
+    "normal",
+    "ячейка раскрытия переносит",
+  );
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await capture(page, "orders-registry-expanded-invoices-1440.png");
+  await page.getByRole("button", { name: "Плотная", exact: true }).click();
+  await page.waitForTimeout(150);
+  await assertHeight(orderCells.first(), 39.453125, "плотная строка");
+  await assertHeight(groupCell, 28.015625, "плотная группа");
+  await capture(page, "orders-registry-expanded-tight-1440.png");
+  await page.getByRole("button", { name: "Обычная", exact: true }).click();
+  await page.waitForTimeout(150);
+  await assertHeight(
+    orderCells.first(),
+    46.75,
+    "строка после возврата плотности",
+  );
+  await page.setViewportSize({ width: 800, height: 900 });
+  await capture(page, "orders-registry-expanded-invoices-800.png");
+  await page.setViewportSize({ width: 1280, height: 900 });
   // a2/a3: закрытая строка не делает повторный GET карточки.
   await page.getByText(`№ ${orderRef}`).click();
   await expect.poll(() => page.locator(".registry-detail").count()).toBe(0);
@@ -4143,6 +4290,8 @@ async function ordersCatalogFiltersAndCardReturn(
   await page.getByText(`№ ${orderRef}`).click();
   await page.getByText("Состав заказа").first().waitFor();
   assert.equal(new URL(page.url()).pathname, "/app/orders");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await capture(page, "orders-registry-expanded-list-1440.png");
   await page.setViewportSize({ width: 800, height: 900 });
   assert.equal(
     await page.evaluate(
@@ -4209,6 +4358,67 @@ async function ordersCatalogFiltersAndCardReturn(
   await forbidden.getByText("Недостаточно прав", { exact: true }).waitFor();
   assert.equal(await forbidden.getByText(`№ ${orderRef}`).count(), 0);
   await forbidden.close();
+}
+
+async function ordersRegistryStates(context: BrowserContext): Promise<void> {
+  const groupNames = async (page: Page): Promise<string[]> =>
+    page
+      .locator("tr.registry-group .groupname")
+      .evaluateAll((nodes) =>
+        nodes.map((node) =>
+          (node.textContent ?? "").replace(/^[›⌄]\s*/u, "").trim(),
+        ),
+      );
+
+  // a1/D3: «Без счёта» — последняя группа; в «Списке» счёт не теряется.
+  const noInvoice = await context.newPage();
+  await installCommonMocks(noInvoice, { registryNoInvoice: true });
+  await noInvoice.goto(`${origin}/app/orders`, { waitUntil: "networkidle" });
+  await noInvoice.getByText("Счёт № inv_0001").waitFor();
+  assert.deepEqual(await groupNames(noInvoice), [
+    "Счёт № inv_0001",
+    "Без счёта",
+  ]);
+  await noInvoice.getByRole("button", { name: "Список", exact: true }).click();
+  await noInvoice.getByText("Без счёта", { exact: true }).first().waitFor();
+  assert.equal(await noInvoice.getByText("Счёт № inv_0001").count(), 0);
+  await noInvoice.close();
+
+  // D6: при отставании проекции группа «Без счёта» скрыта, счётная остаётся.
+  const lagging = await context.newPage();
+  await installCommonMocks(lagging, {
+    registryNoInvoice: true,
+    registryLagging: true,
+  });
+  await lagging.goto(`${origin}/app/orders`, { waitUntil: "networkidle" });
+  await lagging.getByText("Счёт № inv_0001").waitFor();
+  assert.equal(
+    await lagging.getByText("Без счёта", { exact: true }).count(),
+    0,
+  );
+  await lagging.close();
+
+  // D9: пусто без фильтров и после поиска — разные тексты эталона.
+  const empty = await context.newPage();
+  await installCommonMocks(empty, { registryEmpty: true });
+  await empty.goto(`${origin}/app/orders`, { waitUntil: "networkidle" });
+  await empty.getByText("Заказов пока нет", { exact: true }).waitFor();
+  await empty.getByRole("textbox", { name: "Номер заказа" }).fill(orderRef);
+  await empty.getByRole("button", { name: "Найти", exact: true }).click();
+  await empty.getByText("Заказы не найдены", { exact: true }).waitFor();
+  await empty.close();
+
+  // D9: ошибка загрузки — строка в области таблицы с «Повторить», затем восстановление.
+  const failing = await context.newPage();
+  await installCommonMocks(failing, { registryFailureCount: 2 });
+  await failing.goto(`${origin}/app/orders`, { waitUntil: "networkidle" });
+  await failing.getByText("Реестр заказов недоступен").waitFor();
+  assert.equal(await failing.locator(".registry-status").count(), 1);
+  assert.equal(await failing.locator("table.registry").count(), 0);
+  await failing.getByRole("button", { name: "Повторить" }).click();
+  await failing.getByText("Счёт № inv_0001").waitFor();
+  assert.equal(await failing.locator("table.registry").count(), 1);
+  await failing.close();
 }
 
 async function routeSemantics(context: BrowserContext): Promise<void> {
@@ -6099,6 +6309,8 @@ async function main(): Promise<void> {
       await happyPath(context);
     if (["all", "routes", "registry"].includes(group))
       await ordersCatalogFiltersAndCardReturn(context);
+    if (["all", "routes", "registry"].includes(group))
+      await ordersRegistryStates(context);
     if (["all", "routes"].includes(group)) await newOrderComposer(context);
     if (["all", "routes"].includes(group))
       await newOrderCategoryFilters(context);

@@ -1,5 +1,4 @@
 import type { ReactElement } from "react";
-import { Badge } from "@coffee-platform/ui";
 import { formatMoney } from "../../api/format.js";
 import {
   invoiceGroupSummary,
@@ -33,7 +32,7 @@ export function InvoiceGroupRow({
     >
       <td colSpan={2}>
         <span className="groupname">
-          <span aria-hidden="true" className="chevron">
+          <span aria-hidden="true" className="registry-chevron">
             {expanded ? "⌄" : "›"}
           </span>{" "}
           {label}
@@ -49,7 +48,11 @@ export function InvoiceGroupRow({
       <td className="right">—</td>
       <td>—</td>
       <td>
-        <Badge tone={summary.tone}>{summary.label}</Badge>
+        <span
+          className={`registry-state${summary.tone === "success" ? " registry-state-ok" : summary.tone === "warning" ? " registry-state-warn" : ""}`}
+        >
+          {summary.label}
+        </span>
       </td>
       <td className="pay">—</td>
       <td className="right money">

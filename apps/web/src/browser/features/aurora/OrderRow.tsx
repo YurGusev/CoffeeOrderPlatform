@@ -1,5 +1,4 @@
 import type { ReactElement } from "react";
-import { Badge } from "@coffee-platform/ui";
 import { formatMoney, formatOrderCreatedAt } from "../../api/format.js";
 import {
   aromaLabel,
@@ -13,10 +12,11 @@ const statusLabels = {
   Draft: "Черновик",
 } as const;
 
-const statusTones = {
-  Confirmed: "success",
-  Draft: "info",
-} as const;
+function stateToneClass(tone: "neutral" | "success" | "warning"): string {
+  if (tone === "success") return " registry-state-ok";
+  if (tone === "warning") return " registry-state-warn";
+  return "";
+}
 
 export function OrderRow({
   flat,
@@ -76,12 +76,18 @@ export function OrderRow({
       </td>
       <td className="right">{row.weightLabel ?? "—"}</td>
       <td>
-        <Badge tone={statusTones[row.status]}>{statusLabels[row.status]}</Badge>
+        <span
+          className={`registry-state${row.status === "Confirmed" ? " registry-state-ok" : ""}`}
+        >
+          {statusLabels[row.status]}
+        </span>
       </td>
       <td>
-        <Badge tone={aromaTone(row.aroma.state)}>
+        <span
+          className={`registry-state${stateToneClass(aromaTone(row.aroma.state))}`}
+        >
           {aromaLabel(row.aroma.state)}
-        </Badge>
+        </span>
       </td>
       <td className="pay">—</td>
       <td className="right money">

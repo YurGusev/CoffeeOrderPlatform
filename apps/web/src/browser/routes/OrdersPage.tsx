@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactElement } from "react";
-import { Alert, Button, Field, Loading } from "@coffee-platform/ui";
+import { Button, Field, Loading } from "@coffee-platform/ui";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { ApiError } from "../api/client.js";
 import { formatMoney } from "../api/format.js";
@@ -36,7 +36,7 @@ export function OrdersPage(): ReactElement {
   const session = useSession();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
-  const status = params.get("status");
+  const status = params.get("status") ?? undefined;
   const createdFrom = params.get("createdFrom") ?? undefined;
   const createdTo = params.get("createdTo") ?? undefined;
   const orderRef = params.get("orderRef") ?? undefined;
@@ -321,25 +321,29 @@ export function OrdersPage(): ReactElement {
         {registry.isPending ? (
           <Loading label="Загружаем реестр заказов" />
         ) : null}
-        {registry.isError ? (
-          accessDenied ? (
-            <Alert title="Недостаточно прав" tone="danger">
-              <p>У текущего оператора нет доступа к разделу «Заказы».</p>
-            </Alert>
-          ) : (
-            <Alert title="Реестр заказов недоступен" tone="danger">
-              <p>
-                Серверная проекция счетов не получена. Заказы не подменяются
-                локальной группировкой.
-              </p>
+        {accessDenied ? (
+          <div className="registry-status" role="alert">
+            <span className="registry-status-title">Недостаточно прав</span>
+            <p>У текущего оператора нет доступа к разделу «Заказы».</p>
+          </div>
+        ) : registry.isError ? (
+          <div className="registry-status" role="alert">
+            <span className="registry-status-title">
+              Реестр заказов недоступен
+            </span>
+            <p>
+              Серверная проекция счетов не получена. Заказы не подменяются
+              локальной группировкой.
+            </p>
+            <div className="registry-status-actions">
               <Button
                 onPress={() => void registry.refetch()}
                 variant="secondary"
               >
                 Повторить
               </Button>
-            </Alert>
-          )
+            </div>
+          </div>
         ) : null}
         {accessDenied || data === undefined ? null : (
           <OrdersRegistry
