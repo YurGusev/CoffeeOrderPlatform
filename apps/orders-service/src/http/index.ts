@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { isSpanContextValid, trace } from "@opentelemetry/api";
 import type { IdempotencyKey } from "@coffee-platform/idempotency";
 import {
+  isCustomerOrderStatsResponse,
   isOrderCardResponse,
   isOrderDeletionResponse,
   isOrderListResponse,
@@ -36,6 +37,8 @@ import { deleteItem } from "../application/delete-item.js";
 import { confirmOrder } from "../application/confirm-order.js";
 import { getOrderCard } from "../application/get-order-card.js";
 import { listOrders } from "../application/list-orders.js";
+import { getCustomerOrderStats } from "../application/get-customer-order-stats.js";
+import { parseCustomerStatsQuery } from "../domain/order-customer-stats.js";
 import { requestAromaReconciliation } from "../application/request-aroma-reconciliation.js";
 import { deleteOrder } from "../application/delete-order.js";
 import { returnOrderToDraft } from "../application/return-order-to-draft.js";
@@ -68,6 +71,7 @@ type Operation =
   | "createOrderDraft"
   | "getOrderCard"
   | "listOrders"
+  | "getCustomerOrderStats"
   | "upsertOrderItem"
   | "removeOrderItem"
   | "confirmOrder"
@@ -101,7 +105,8 @@ type Security = Readonly<{
   ) => Claims | Promise<Claims>;
   signInternalDelegation: (
     request: Readonly<{
-      operationId: "getCustomerOrderInput" | "verifyPricingQuote";
+      operationId:
+        "getCustomerOrderInput" | "getCustomerExistence" | "verifyPricingQuote";
       correlationId: string;
       traceparent?: string;
       deadlineUtc: string | null;
@@ -119,6 +124,7 @@ type Store = Pick<
   | "orderState"
   | "getCard"
   | "listOrders"
+  | "customerStats"
   | "precheck"
   | "preflightPut"
   | "replay"
@@ -135,6 +141,15 @@ type Customer = Readonly<{
   ) => Promise<
     import("@coffee-platform/contracts-customer-v1").CustomerOrderInput
   >;
+  getExistence: (
+    request: Readonly<{
+      customerRefs: readonly string[];
+      delegation: string;
+      correlationId: string;
+      traceparent?: string;
+      signal: AbortSignal;
+    }>,
+  ) => Promise<ReadonlySet<string>>;
 }>;
 type Pricing = Readonly<{
   verify: (
@@ -165,6 +180,7 @@ const permissions: Readonly<Record<Operation, string>> = {
   createOrderDraft: "orders:create",
   getOrderCard: "orders:read:any",
   listOrders: "orders:read:any",
+  getCustomerOrderStats: "orders:read:any",
   upsertOrderItem: "orders:edit:any",
   removeOrderItem: "orders:edit:any",
   confirmOrder: "orders:confirm:any",
@@ -176,6 +192,7 @@ const permissions: Readonly<Record<Operation, string>> = {
 const paths = {
   create: `${BASE}/drafts`,
   list: BASE,
+  stats: `${BASE}/customer-stats`,
   get: `${BASE}/:orderRef`,
   put: `${BASE}/:orderRef/items/:itemRef`,
   remove: `${BASE}/:orderRef/items/:itemRef`,
@@ -726,6 +743,53 @@ export function registerOrdersRoutes(app: App, a: OrdersHttpAdapters): void {
         return problem(r, p, codeOf(e));
       }
     }),
+  });
+  app.get(paths.stats, {
+    ...common,
+    handler: traced(
+      "orders.http.customer_stats",
+      async (r: Request, p: Reply) => {
+        const c = ctx(r),
+          claims = await authorize(r, p, a, "getCustomerOrderStats", c);
+        if (!claims) return p;
+        if (
+          r.body !== undefined ||
+          present(r, "idempotency-key") ||
+          present(r, "idempotency-replay-only") ||
+          present(r, "if-match-version")
+        )
+          return problem(r, p, "VALIDATION_FAILED");
+        let customerRefs: readonly string[];
+        try {
+          customerRefs = parseCustomerStatsQuery(r.query);
+        } catch (e) {
+          return problem(r, p, codeOf(e));
+        }
+        try {
+          const page = await getCustomerOrderStats(
+            {
+              store: a.owner.store,
+              customer: a.owner.customer,
+              signInternalDelegation: a.signInternalDelegation,
+            },
+            {
+              customerRefs,
+              correlationId: c.correlationId,
+              ...(c.traceparent === undefined
+                ? {}
+                : { traceparent: c.traceparent }),
+              deadlineUtc: c.deadlineUtc,
+              signal: c.signal,
+            },
+          );
+          if (!isCustomerOrderStatsResponse(page))
+            return problem(r, p, "INTERNAL_ERROR");
+          return p.header("cache-control", "no-store").code(200).send(page);
+        } catch (e) {
+          return problem(r, p, codeOf(e));
+        }
+      },
+    ),
   });
   app.get(paths.get, {
     ...common,

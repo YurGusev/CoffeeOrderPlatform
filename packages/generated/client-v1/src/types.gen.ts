@@ -324,6 +324,23 @@ export type OrderListResponse = {
   nextCursor: string | null;
 };
 
+export type OrderCurrencyTotal = {
+  currency: MoneyVersionTimeV1SchemaCurrency;
+  totalMinor: MoneyVersionTimeV1SchemaMoneyMinor;
+};
+
+export type CustomerOrderStatsItem = {
+  customerRef: IdentifiersV1SchemaCustomerRef;
+  orderCount: number;
+  orderTotals: Array<OrderCurrencyTotal>;
+  lastOrderAt: MoneyVersionTimeV1SchemaTimestamp | null;
+};
+
+export type CustomerOrderStatsResponse = {
+  items: Array<CustomerOrderStatsItem>;
+  missingRefs: Array<IdentifiersV1SchemaCustomerRef>;
+};
+
 export type OrderCardResponse = {
   orderRef: IdentifiersV1SchemaOrderRef;
   version: IdentifiersV1SchemaVersion;
@@ -697,6 +714,11 @@ export type OrderListOrderRef = IdentifiersV1SchemaOrderRef;
  * Exact Customer reference filter.
  */
 export type OrderListCustomerRef = IdentifiersV1SchemaCustomerRef;
+
+/**
+ * Customer reference to aggregate; repeat for a bounded batch. Duplicates are rejected.
+ */
+export type CustomerStatsRefs = Array<IdentifiersV1SchemaCustomerRef>;
 
 export type OrderListCursor = string;
 
@@ -1113,6 +1135,60 @@ export type ListOrdersResponses = {
 };
 
 export type ListOrdersResponse = ListOrdersResponses[keyof ListOrdersResponses];
+
+export type GetCustomerOrderStatsData = {
+  body?: never;
+  headers?: {
+    'X-Correlation-ID'?: Uuid2;
+    traceparent?: MoneyVersionTimeV1SchemaTraceparent;
+  };
+  path?: never;
+  query: {
+    /**
+     * Customer reference to aggregate; repeat for a bounded batch. Duplicates are rejected.
+     */
+    customerRef: Array<IdentifiersV1SchemaCustomerRef>;
+  };
+  url: '/api/client-v1/orders/customer-stats';
+};
+
+export type GetCustomerOrderStatsErrors = {
+  /**
+   * Invalid or unbounded customer reference list.
+   */
+  400: ErrorValidationFailed;
+  /**
+   * No valid authenticated actor context was supplied.
+   */
+  401: ErrorAuthenticationRequired;
+  /**
+   * The trusted actor assertion is invalid or expired.
+   */
+  403: ErrorActorContextInvalid;
+  /**
+   * Customer does not exist.
+   */
+  404: ErrorCustomerNotFound;
+  /**
+   * Safe unexpected error.
+   */
+  500: ErrorInternalError;
+  /**
+   * Customer owner is unavailable for existence verification.
+   */
+  503: ErrorCustomerUnavailable;
+};
+
+export type GetCustomerOrderStatsError = GetCustomerOrderStatsErrors[keyof GetCustomerOrderStatsErrors];
+
+export type GetCustomerOrderStatsResponses = {
+  /**
+   * One aggregate per requested known customer, in request order.
+   */
+  200: CustomerOrderStatsResponse;
+};
+
+export type GetCustomerOrderStatsResponse = GetCustomerOrderStatsResponses[keyof GetCustomerOrderStatsResponses];
 
 export type CreateOrderDraftData = {
   body?: OrderDraftCreateRequest;

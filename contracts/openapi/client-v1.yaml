@@ -515,6 +515,54 @@ paths:
           $ref: "#/components/responses/ActorContextInvalid"
         "500":
           $ref: "#/components/responses/InternalError"
+  /api/client-v1/orders/customer-stats:
+    get:
+      tags: [orders]
+      operationId: getCustomerOrderStats
+      x-permission: orders:read:any
+      summary: Aggregate order count, currency totals and last order per customer
+      x-owner: orders-service
+      x-audience: api-public
+      x-caller: edge-gateway
+      x-exposure: public
+      x-deadline: 2s
+      x-side-effects: none
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/CustomerStatsRefs"
+        - $ref: "#/components/parameters/CorrelationId"
+        - $ref: "#/components/parameters/Traceparent"
+      responses:
+        "200":
+          description: One aggregate per requested known customer, in request order.
+          headers:
+            X-Correlation-ID:
+              $ref: "#/components/headers/CorrelationResponse"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CustomerOrderStatsResponse"
+        "400":
+          description: Invalid or unbounded customer reference list.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorValidationFailed"
+        "401":
+          $ref: "#/components/responses/AuthenticationRequired"
+        "403":
+          $ref: "#/components/responses/ActorContextInvalid"
+        "404":
+          $ref: "#/components/responses/CustomerNotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          description: Customer owner is unavailable for existence verification.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorCustomerUnavailable"
   /api/client-v1/orders/drafts:
     post:
       tags: [orders]
@@ -1378,6 +1426,20 @@ components:
       description: Exact Customer reference filter.
       schema:
         $ref: "#/components/schemas/CustomerRef"
+    CustomerStatsRefs:
+      name: customerRef
+      in: query
+      required: true
+      description: Customer reference to aggregate; repeat for a bounded batch. Duplicates are rejected.
+      style: form
+      explode: true
+      schema:
+        type: array
+        minItems: 1
+        maxItems: 50
+        uniqueItems: true
+        items:
+          $ref: "#/components/schemas/CustomerRef"
     OrderListCursor:
       name: cursor
       in: query
@@ -2308,6 +2370,49 @@ components:
         nextCursor:
           type: [string, "null"]
           maxLength: 512
+    OrderCurrencyTotal:
+      type: object
+      additionalProperties: false
+      required: [currency, totalMinor]
+      properties:
+        currency:
+          $ref: "#/components/schemas/Currency"
+        totalMinor:
+          $ref: "#/components/schemas/MoneyMinor"
+    CustomerOrderStatsItem:
+      type: object
+      additionalProperties: false
+      required: [customerRef, orderCount, orderTotals, lastOrderAt]
+      properties:
+        customerRef:
+          $ref: "#/components/schemas/CustomerRef"
+        orderCount:
+          type: integer
+          minimum: 0
+        orderTotals:
+          type: array
+          items:
+            $ref: "#/components/schemas/OrderCurrencyTotal"
+        lastOrderAt:
+          oneOf:
+            - $ref: "#/components/schemas/Timestamp"
+            - type: "null"
+    CustomerOrderStatsResponse:
+      type: object
+      additionalProperties: false
+      required: [items, missingRefs]
+      properties:
+        items:
+          type: array
+          maxItems: 50
+          items:
+            $ref: "#/components/schemas/CustomerOrderStatsItem"
+        missingRefs:
+          type: array
+          maxItems: 50
+          uniqueItems: true
+          items:
+            $ref: "#/components/schemas/CustomerRef"
     OrderCardResponse:
       type: object
       additionalProperties: false

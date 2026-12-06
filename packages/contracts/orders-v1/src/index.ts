@@ -2,6 +2,7 @@ import { Ajv2020 } from "ajv/dist/2020.js";
 import type { AnySchema } from "ajv";
 import type {
   MarkOrderPaidRequest,
+  CustomerOrderStatsResponse,
   OrderCardResponse,
   OrderConfirmRequest,
   OrderDeleteRequest,
@@ -21,6 +22,7 @@ import {
 
 export type {
   MarkOrderPaidRequest,
+  CustomerOrderStatsResponse,
   OrderCardResponse,
   OrderConfirmRequest,
   OrderDeleteRequest,
@@ -46,6 +48,7 @@ type OrdersRuntimeSchemas = Readonly<
     | "markPaidRequest"
     | "cardResponse"
     | "listResponse"
+    | "customerStatsResponse"
     | "reconciliationAcceptedResponse"
     | "problem"
     | "orderRef"
@@ -96,6 +99,7 @@ export const ordersContractSchemas: OrdersRuntimeSchemas = Object.freeze({
   markPaidRequest: clientV1Schemas.MarkOrderPaidRequest,
   cardResponse: clientV1Schemas.OrderCardResponse,
   listResponse: clientV1Schemas.OrderListResponse,
+  customerStatsResponse: clientV1Schemas.CustomerOrderStatsResponse,
   reconciliationAcceptedResponse:
     clientV1Schemas.ReconciliationAcceptedResponse,
   problem: clientV1Schemas.ProblemDetails,
@@ -123,6 +127,9 @@ const validators = {
   markPaidRequest: ajv.compile(ordersContractSchemas.markPaidRequest),
   cardResponse: ajv.compile(ordersContractSchemas.cardResponse),
   listResponse: ajv.compile(ordersContractSchemas.listResponse),
+  customerStatsResponse: ajv.compile(
+    ordersContractSchemas.customerStatsResponse,
+  ),
   reconciliationAcceptedResponse: ajv.compile(
     ordersContractSchemas.reconciliationAcceptedResponse,
   ),
@@ -187,6 +194,11 @@ export function isOrderListResponse(
   value: unknown,
 ): value is OrderListResponse {
   return validators.listResponse(value) as boolean;
+}
+export function isCustomerOrderStatsResponse(
+  value: unknown,
+): value is CustomerOrderStatsResponse {
+  return validators.customerStatsResponse(value) as boolean;
 }
 export function isCustomerRef(value: unknown): value is string {
   return validators.customerRef(value) as boolean;

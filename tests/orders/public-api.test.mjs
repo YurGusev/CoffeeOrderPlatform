@@ -50,6 +50,18 @@ const orderPage = {
   ],
   nextCursor: null,
 };
+const customerStatsPage = {
+  items: [
+    {
+      customerRef,
+      orderCount: 3,
+      orderTotals: [{ currency: "RUB", totalMinor: "1700" }],
+      lastOrderAt: "2026-09-03T23:59:59.999999Z",
+    },
+  ],
+  missingRefs: [],
+};
+const secondCustomerRef = "cus_01ARZ3NDEKTSV4RRFFQ69G5FAW";
 const reconciliation = {
   orderRef,
   orderVersion: "1",
@@ -106,6 +118,7 @@ function fakeAdapters(calls, override = {}) {
           deleteOrder: ["orders:delete:any"],
           returnOrderToDraft: ["orders:returntodraft:any"],
           markOrderPaid: ["payments:markpaid:any"],
+          getCustomerOrderStats: ["orders:read:any"],
         }[operationId] ?? [],
       operationId,
       correlationId,
@@ -143,7 +156,9 @@ function fakeAdapters(calls, override = {}) {
               ? reconciliation
               : args[0] === "listOrders"
                 ? orderPage
-                : card,
+                : args[0] === "getCustomerOrderStats"
+                  ? customerStatsPage
+                  : card,
         };
       },
     },
@@ -279,6 +294,58 @@ void test("orders list rejects command headers before calling the owner", async 
   assert.equal(calls.length, 0);
 });
 
+void test("orders customer stats forwards repeated customerRef values and the owner response", async (t) => {
+  const calls = [];
+  const app = await runtime(t, fakeAdapters(calls));
+  const response = await app.inject({
+    method: "GET",
+    url: `/api/client-v1/orders/customer-stats?customerRef=${customerRef}&customerRef=${secondCustomerRef}`,
+    headers: { "x-actor-context": "edge-signed" },
+  });
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.headers["cache-control"], "no-store");
+  assert.deepEqual(response.json(), customerStatsPage);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][0], "getCustomerOrderStats");
+  assert.equal(calls[0][1], "GET");
+  assert.equal(
+    calls[0][2],
+    `/api/client-v1/orders/customer-stats?customerRef=${customerRef}&customerRef=${secondCustomerRef}`,
+  );
+  assert.equal(calls[0][3], undefined);
+});
+
+void test("orders customer stats rejects command headers and unusable ref lists before the owner call", async (t) => {
+  const calls = [];
+  const app = await runtime(t, fakeAdapters(calls));
+  const url = `/api/client-v1/orders/customer-stats?customerRef=${customerRef}`;
+  const command = await app.inject({
+    method: "GET",
+    url,
+    headers: {
+      "x-actor-context": "edge-signed",
+      "idempotency-key": randomUUID(),
+    },
+  });
+  assert.equal(command.statusCode, 400);
+  assert.equal(command.json().code, "VALIDATION_FAILED");
+  for (const query of [
+    "",
+    `?customerRef=${customerRef}&customerRef=${customerRef}`,
+    `?customerRef=${customerRef}&limit=20`,
+    `?customerRef=not-a-customer`,
+  ]) {
+    const denied = await app.inject({
+      method: "GET",
+      url: `/api/client-v1/orders/customer-stats${query}`,
+      headers: { "x-actor-context": "edge-signed" },
+    });
+    assert.equal(denied.statusCode, 400, query);
+    assert.equal(denied.json().code, "VALIDATION_FAILED", query);
+  }
+  assert.equal(calls.length, 0);
+});
+
 void test("Orders operations require their exact permission before owner calls, including replay-only", async (t) => {
   const cases = [
     {
@@ -296,6 +363,11 @@ void test("Orders operations require their exact permission before owner calls, 
       method: "GET",
       url: "/api/client-v1/orders?status=Draft",
       operation: "listOrders",
+    },
+    {
+      method: "GET",
+      url: `/api/client-v1/orders/customer-stats?customerRef=${customerRef}`,
+      operation: "getCustomerOrderStats",
     },
     {
       method: "PUT",

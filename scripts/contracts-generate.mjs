@@ -36,6 +36,9 @@ const runtimeSchemaSelection = {
       "MarkOrderPaidRequest",
       "OrderCardResponse",
       "OrderListResponse",
+      "CustomerOrderStatsResponse",
+      "OrderCurrencyTotal",
+      "CustomerOrderStatsItem",
       "ReconciliationAcceptedResponse",
       "OrderRef",
       "ItemRef",
@@ -58,11 +61,14 @@ const runtimeSchemaSelection = {
       "IdempotencyKey",
       "ReplayOnly",
       "IfMatchVersion",
+      "CustomerStatsRefs",
     ],
   },
   internal: {
     components: [
       "CustomerOrderInput",
+      "CustomerExistenceResponse",
+      "CustomerExistenceItem",
       "CustomerRef",
       "ProblemDetails",
       "AromaCatalogExportRequest",
@@ -77,7 +83,7 @@ const runtimeSchemaSelection = {
       "PricingQuoteVerifyRequest",
       "PricingQuoteVerificationResponse",
     ],
-    parameters: ["CustomerRef"],
+    parameters: ["CustomerRef", "CustomerExistenceRefs"],
   },
   "edge-auth": {
     components: ["BrowserSession", "ProblemDetails"],

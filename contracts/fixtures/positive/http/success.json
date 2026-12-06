@@ -516,5 +516,47 @@
       "result": "deleted",
       "deletedAt": "2026-09-05T10:06:00Z"
     }
+  },
+  {
+    "document": "client-v1",
+    "operationId": "getCustomerOrderStats",
+    "status": 200,
+    "mediaType": "application/json",
+    "schema": "CustomerOrderStatsResponse",
+    "body": {
+      "items": [
+        {
+          "customerRef": "cus_01ARZ3NDEKTSV4RRFFQ69G5FAY",
+          "orderCount": 2,
+          "orderTotals": [
+            {
+              "currency": "RUB",
+              "totalMinor": "12500"
+            }
+          ],
+          "lastOrderAt": "2026-09-05T10:05:00.000000Z"
+        }
+      ],
+      "missingRefs": ["cus_01ARZ3NDEKTSV4RRFFQ69G5FAW"]
+    }
+  },
+  {
+    "document": "internal-v1",
+    "operationId": "getCustomerExistence",
+    "status": 200,
+    "mediaType": "application/json",
+    "schema": "CustomerExistenceResponse",
+    "body": {
+      "items": [
+        {
+          "customerRef": "cus_01ARZ3NDEKTSV4RRFFQ69G5FAY",
+          "exists": true
+        },
+        {
+          "customerRef": "cus_01ARZ3NDEKTSV4RRFFQ69G5FAW",
+          "exists": false
+        }
+      ]
+    }
   }
 ]

@@ -16,10 +16,12 @@ import {
   type JsonValue,
 } from "@coffee-platform/idempotency";
 import {
+  isCustomerOrderStatsResponse,
   isOrderCardResponse,
   isOrderDeletionResponse,
   isOrderListResponse,
   isReconciliationAcceptedResponse,
+  type CustomerOrderStatsResponse,
   type OrderCardResponse,
   type OrderDeletionResponse,
   type OrderListResponse,
@@ -41,6 +43,8 @@ import {
   type OrderListFilter,
 } from "../../domain/order-list.js";
 import {
+  decodeCustomerCurrencyTotalRow,
+  decodeCustomerStatsRow,
   decodeOrderItemRow,
   decodeOrderListRow,
   decodeOrderRow,
@@ -430,6 +434,8 @@ export class OrderStore {
   private readonly deleteOrderRow;
   private readonly selectItems;
   private readonly selectOrderList;
+  private readonly selectCustomerStats;
+  private readonly selectCustomerCurrencyTotals;
   private readonly insertOrder;
   private readonly updateOrder;
   private readonly advanceCardProjection;
@@ -517,6 +523,27 @@ export class OrderStore {
          AND ($6::text IS NULL OR (o.created_at,o.order_ref) < ($6::timestamptz,$7::text))
        ORDER BY o.created_at DESC,o.order_ref DESC
        LIMIT $8`,
+    );
+    this.selectCustomerStats = defineStatement<Row, readonly SqlScalar[]>(
+      database,
+      `SELECT o.customer_ref,
+         count(*)::text AS order_count,
+         to_char(max(o.created_at) AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS last_order_at
+       FROM orders.orders AS o
+       WHERE o.customer_ref = ANY($1::text[])
+       GROUP BY o.customer_ref`,
+    );
+    this.selectCustomerCurrencyTotals = defineStatement<
+      Row,
+      readonly SqlScalar[]
+    >(
+      database,
+      `SELECT o.customer_ref,i.currency,sum(i.line_total_minor)::text AS total_minor
+       FROM orders.orders AS o
+       JOIN orders.order_items AS i ON i.order_ref=o.order_ref
+       WHERE o.customer_ref = ANY($1::text[])
+       GROUP BY o.customer_ref,i.currency
+       ORDER BY o.customer_ref,i.currency`,
     );
     this.insertOrder = defineStatement<Row, readonly SqlScalar[]>(
       database,
@@ -1560,6 +1587,58 @@ export class OrderStore {
               nextCursor,
             };
             if (!isOrderListResponse(result))
+              return fail("ORDER_DATABASE_DECODE_ERROR");
+            return result;
+          },
+        ),
+      options.signal,
+    );
+  }
+  public async customerStats(
+    customerRefs: readonly string[],
+    options: Readonly<{ correlationId: string; signal?: AbortSignal }>,
+  ): Promise<CustomerOrderStatsResponse> {
+    return observe(
+      "orders.transaction.customer_stats",
+      () =>
+        withTransaction(
+          this.database,
+          {
+            mode: "interactive",
+            correlationId: options.correlationId,
+            ...(options.signal === undefined ? {} : { signal: options.signal }),
+          },
+          async (tx) => {
+            const refs = `{${customerRefs.join(",")}}`;
+            const stats = new Map(
+              (await this.selectCustomerStats(tx, [refs])).rows
+                .map(decodeCustomerStatsRow)
+                .map((row) => [row.customer_ref, row] as const),
+            );
+            const totals = new Map<
+              string,
+              { currency: "RUB"; totalMinor: string }[]
+            >();
+            for (const row of (
+              await this.selectCustomerCurrencyTotals(tx, [refs])
+            ).rows.map(decodeCustomerCurrencyTotalRow)) {
+              const list = totals.get(row.customer_ref) ?? [];
+              list.push({
+                currency: row.currency,
+                totalMinor: row.total_minor,
+              });
+              totals.set(row.customer_ref, list);
+            }
+            const result: CustomerOrderStatsResponse = {
+              items: customerRefs.map((customerRef) => ({
+                customerRef,
+                orderCount: Number(stats.get(customerRef)?.order_count ?? "0"),
+                orderTotals: totals.get(customerRef) ?? [],
+                lastOrderAt: stats.get(customerRef)?.last_order_at ?? null,
+              })),
+              missingRefs: [],
+            };
+            if (!isCustomerOrderStatsResponse(result))
               return fail("ORDER_DATABASE_DECODE_ERROR");
             return result;
           },
