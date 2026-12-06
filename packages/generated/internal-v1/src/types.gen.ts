@@ -356,9 +356,15 @@ export type ErrorInternalError = ProblemDetailsV1SchemaProblemDetails & {
 
 export type IdentifiersV1SchemaCustomerRef = string;
 
+export type ItemRef = string;
+
+export type MessageId = string;
+
 export type IdentifiersV1SchemaOfferRef = string;
 
 export type IdentifiersV1SchemaOperationRef = string;
+
+export type OrderRef = string;
 
 export type PolicyVersionRef = string;
 
@@ -375,6 +381,39 @@ export type Uuid2 = string;
 export type IdentifiersV1SchemaVariantRef = string;
 
 export type IdentifiersV1SchemaVersion = string;
+
+export type AllocationManifestSchemaVersion = '1';
+
+export type AllocationRef = string;
+
+export type AllocationStatus = 'Pending' | 'Review' | 'Applied';
+
+export type ArtifactRef = string;
+
+export type InvoiceRef = string;
+
+export type ProfileName = string;
+
+export type WholesaleOrderRef = string;
+
+export type Aggregate = {
+  type: string;
+  ref: string;
+  version: IdentifiersV1SchemaVersion;
+};
+
+export type MessageEnvelope = {
+  envelopeVersion: '1';
+  messageId: MessageId;
+  messageType: string;
+  occurredAt: MoneyVersionTimeV1SchemaTimestamp;
+  producer: string;
+  correlationId: Uuid2;
+  causationId: MessageId | null;
+  traceparent: MoneyVersionTimeV1SchemaTraceparent;
+  aggregate: Aggregate;
+  payload: unknown;
+};
 
 export type MoneyVersionTimeV1SchemaCurrency = 'RUB';
 
@@ -407,6 +446,63 @@ export type ProblemError = {
   code: string;
   message: string;
   field?: string;
+};
+
+/**
+ * InvoiceMaterializationRequested.v1
+ */
+export type InvoiceMaterializationRequestedV1Schema = MessageEnvelope & {
+  messageType: 'InvoiceMaterializationRequested.v1';
+  producer: 'orders-checkout-worker';
+  aggregate: Aggregate & {
+    type?: 'CheckoutSnapshot';
+    ref?: IdentifiersV1SchemaSnapshotRef;
+  };
+  payload: {
+    invoiceOperationRef: IdentifiersV1SchemaOperationRef;
+    checkoutSnapshotRef: IdentifiersV1SchemaSnapshotRef;
+    wholesaleSnapshotRef: IdentifiersV1SchemaSnapshotRef;
+    profileName: ProfileName;
+    checkoutVersion: IdentifiersV1SchemaVersion;
+    convergenceProofHash: HashSha256;
+    currency: MoneyVersionTimeV1SchemaCurrency;
+    allocationManifest: {
+      artifactRef: ArtifactRef;
+      sha256: HashSha256;
+      byteSize: number;
+      schemaVersion: AllocationManifestSchemaVersion;
+    };
+    wholesaleOrderSnapshot: {
+      wholesaleOrderRef: WholesaleOrderRef;
+      wholesaleOrderNumber?: string;
+      observedAtUtc: MoneyVersionTimeV1SchemaTimestamp;
+    };
+  };
+};
+
+/**
+ * InvoiceOrderAllocationsChanged.v1
+ */
+export type InvoiceOrderAllocationsChangedV1Schema = MessageEnvelope & {
+  messageType: 'InvoiceOrderAllocationsChanged.v1';
+  producer: 'invoices-command-handler';
+  aggregate: Aggregate & {
+    type?: 'Invoice';
+    ref?: InvoiceRef;
+  };
+  payload: {
+    invoiceRef: InvoiceRef;
+    sequence: IdentifiersV1SchemaVersion;
+    allocations: Array<unknown & {
+      orderRef: OrderRef;
+      orderItemRef: ItemRef;
+      allocationRef: AllocationRef;
+      quantity: MoneyVersionTimeV1SchemaQuantityDecimal;
+      allocatedMinor: MoneyVersionTimeV1SchemaMoneyMinor | null;
+      currency: MoneyVersionTimeV1SchemaCurrency;
+      allocationStatus: AllocationStatus;
+    }>;
+  };
 };
 
 export type CustomerRef2 = IdentifiersV1SchemaCustomerRef;

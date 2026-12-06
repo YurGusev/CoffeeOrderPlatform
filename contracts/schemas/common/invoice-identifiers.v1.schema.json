@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://coffeeorderplatform.local/contracts/schemas/common/invoice-identifiers.v1.schema.json",
+  "title": "CoffeeOrderPlatform invoice identifiers v1",
+  "$defs": {
+    "InvoiceRef": {
+      "type": "string",
+      "pattern": "^inv_[0-9A-HJKMNP-TV-Z]{26}$"
+    },
+    "AllocationRef": {
+      "type": "string",
+      "pattern": "^alc_[0-9A-HJKMNP-TV-Z]{26}$"
+    },
+    "ArtifactRef": {
+      "type": "string",
+      "pattern": "^art_[0-9A-HJKMNP-TV-Z]{26}$"
+    },
+    "WholesaleOrderRef": {
+      "type": "string",
+      "pattern": "^who_[0-9A-HJKMNP-TV-Z]{26}$"
+    },
+    "WholesaleLineRef": {
+      "type": "string",
+      "pattern": "^whl_[0-9A-HJKMNP-TV-Z]{26}$"
+    },
+    "ProfileName": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,63}$" },
+    "AllocationStatus": {
+      "type": "string",
+      "enum": ["Pending", "Review", "Applied"]
+    },
+    "AllocationManifestSchemaVersion": { "type": "string", "const": "1" }
+  }
+}

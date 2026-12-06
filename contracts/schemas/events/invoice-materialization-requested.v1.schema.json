@@ -1,0 +1,112 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://coffeeorderplatform.local/contracts/schemas/events/invoice-materialization-requested.v1.schema.json",
+  "title": "InvoiceMaterializationRequested.v1",
+  "allOf": [
+    {
+      "$ref": "../common/message-envelope.v1.schema.json#/$defs/MessageEnvelope"
+    },
+    {
+      "type": "object",
+      "required": ["messageType", "producer", "aggregate", "payload"],
+      "properties": {
+        "messageType": { "const": "InvoiceMaterializationRequested.v1" },
+        "producer": { "const": "orders-checkout-worker" },
+        "aggregate": {
+          "allOf": [
+            {
+              "$ref": "../common/message-envelope.v1.schema.json#/$defs/Aggregate"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "type": { "const": "CheckoutSnapshot" },
+                "ref": {
+                  "$ref": "../common/identifiers.v1.schema.json#/$defs/SnapshotRef"
+                }
+              }
+            }
+          ]
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "invoiceOperationRef",
+            "checkoutSnapshotRef",
+            "wholesaleSnapshotRef",
+            "profileName",
+            "checkoutVersion",
+            "convergenceProofHash",
+            "currency",
+            "allocationManifest",
+            "wholesaleOrderSnapshot"
+          ],
+          "properties": {
+            "invoiceOperationRef": {
+              "$ref": "../common/identifiers.v1.schema.json#/$defs/OperationRef"
+            },
+            "checkoutSnapshotRef": {
+              "$ref": "../common/identifiers.v1.schema.json#/$defs/SnapshotRef"
+            },
+            "wholesaleSnapshotRef": {
+              "$ref": "../common/identifiers.v1.schema.json#/$defs/SnapshotRef"
+            },
+            "profileName": {
+              "$ref": "../common/invoice-identifiers.v1.schema.json#/$defs/ProfileName"
+            },
+            "checkoutVersion": {
+              "$ref": "../common/identifiers.v1.schema.json#/$defs/Version"
+            },
+            "convergenceProofHash": {
+              "$ref": "../common/money-version-time.v1.schema.json#/$defs/Hash"
+            },
+            "currency": {
+              "$ref": "../common/money-version-time.v1.schema.json#/$defs/Currency"
+            },
+            "allocationManifest": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "artifactRef",
+                "sha256",
+                "byteSize",
+                "schemaVersion"
+              ],
+              "properties": {
+                "artifactRef": {
+                  "$ref": "../common/invoice-identifiers.v1.schema.json#/$defs/ArtifactRef"
+                },
+                "sha256": {
+                  "$ref": "../common/money-version-time.v1.schema.json#/$defs/Hash"
+                },
+                "byteSize": { "type": "integer", "minimum": 1 },
+                "schemaVersion": {
+                  "$ref": "../common/invoice-identifiers.v1.schema.json#/$defs/AllocationManifestSchemaVersion"
+                }
+              }
+            },
+            "wholesaleOrderSnapshot": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["wholesaleOrderRef", "observedAtUtc"],
+              "properties": {
+                "wholesaleOrderRef": {
+                  "$ref": "../common/invoice-identifiers.v1.schema.json#/$defs/WholesaleOrderRef"
+                },
+                "wholesaleOrderNumber": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                },
+                "observedAtUtc": {
+                  "$ref": "../common/money-version-time.v1.schema.json#/$defs/Timestamp"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

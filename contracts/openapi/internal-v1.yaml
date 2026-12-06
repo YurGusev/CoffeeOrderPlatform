@@ -11,6 +11,33 @@ tags:
   - name: catalog
   - name: pricing
   - name: aroma
+x-kafka-operations:
+  - messageType: InvoiceMaterializationRequested.v1
+    topic: coffee.invoices.commands.v1
+    kind: command
+    key: checkoutSnapshotRef
+    owner: invoices-service
+    producers: [orders-checkout-worker]
+    consumers: [invoices-command-handler]
+    idempotency: checkoutSnapshotRef
+    replayPolicy: command-idempotent-controlled
+    delivery: at-least-once-with-inbox
+    manifestSchema: checkout-allocation-manifest.v1
+    schema:
+      $ref: ../schemas/events/invoice-materialization-requested.v1.schema.json
+  - messageType: InvoiceOrderAllocationsChanged.v1
+    topic: coffee.invoices.events.v1
+    kind: event
+    key: invoiceRef
+    owner: invoices-service
+    producers: [invoices-command-handler]
+    consumers: [orders-invoice-events]
+    idempotency: invoiceRef+sequence
+    replayPolicy: consumer-specific
+    delivery: outbox
+    projection: full-snapshot-per-invoice-sequence
+    schema:
+      $ref: ../schemas/events/invoice-order-allocations-changed.v1.schema.json
 paths:
   /api/internal-v1/customers/{customerRef}/order-input:
     parameters:

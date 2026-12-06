@@ -384,6 +384,7 @@ contracts:
       pii: none,
       secrets: forbidden,
       compatibility: versioned,
+      replayPolicy: projection-safe,
     }
   - {
       id: CatalogMappingChanged.v2,
@@ -398,6 +399,7 @@ contracts:
       pii: none,
       secrets: forbidden,
       compatibility: versioned,
+      replayPolicy: projection-safe,
     }
   - {
       id: OrderConfirmed.v1,
@@ -412,6 +414,7 @@ contracts:
       pii: none,
       secrets: forbidden,
       compatibility: versioned,
+      replayPolicy: consumer-specific,
     }
   - {
       id: OrderReconciliationRequested.v1,
@@ -426,6 +429,7 @@ contracts:
       pii: none,
       secrets: forbidden,
       compatibility: versioned,
+      replayPolicy: consumer-specific,
     }
   - {
       id: AromaConvergenceRequested.v1,
@@ -440,6 +444,7 @@ contracts:
       pii: none,
       secrets: forbidden,
       compatibility: versioned,
+      replayPolicy: external-side-effect-controlled,
     }
   - {
       id: AromaObservationChanged.v1,
@@ -454,6 +459,7 @@ contracts:
       pii: none,
       secrets: forbidden,
       compatibility: versioned,
+      replayPolicy: consumer-specific,
     }
   - {
       id: AromaConvergenceChanged.v1,
@@ -468,6 +474,7 @@ contracts:
       pii: none,
       secrets: forbidden,
       compatibility: versioned,
+      replayPolicy: consumer-specific,
     }
   - {
       id: RealtimeInvalidated.v1,
@@ -479,6 +486,37 @@ contracts:
       audience: kafka,
       producers: [orders-service, orders-aroma-preparation],
       consumers: [realtime-gateway],
+      pii: none,
+      secrets: forbidden,
+      compatibility: versioned,
+      replayPolicy: no-history-required,
+    }
+  - {
+      id: InvoiceMaterializationRequested.v1,
+      kind: command,
+      owner: invoices,
+      operation: coffee.invoices.commands.v1,
+      key: checkoutSnapshotRef,
+      statuses: [],
+      audience: kafka,
+      producers: [orders-checkout-worker],
+      consumers: [invoices-command-handler],
+      replayPolicy: command-idempotent-controlled,
+      pii: none,
+      secrets: forbidden,
+      compatibility: versioned,
+    }
+  - {
+      id: InvoiceOrderAllocationsChanged.v1,
+      kind: event,
+      owner: invoices,
+      operation: coffee.invoices.events.v1,
+      key: invoiceRef,
+      statuses: [],
+      audience: kafka,
+      producers: [invoices-command-handler],
+      consumers: [orders-invoice-events],
+      replayPolicy: consumer-specific,
       pii: none,
       secrets: forbidden,
       compatibility: versioned,
