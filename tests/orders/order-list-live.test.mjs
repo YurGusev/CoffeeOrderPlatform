@@ -37,6 +37,7 @@ const migrations = [
   "0023_ascii_observed_identity.sql",
   "0024_restrict_runtime_order_delete.sql",
   "0025_orders_list_created_idx.sql",
+  "0026_create_order_deletion.sql",
 ];
 const pool = {
   max: 4,
@@ -113,19 +114,17 @@ function poolFactory(databaseName, port, password) {
 
 async function insertOrder(adminClient, order, lineTotalMinor) {
   await adminClient.query(
-    `INSERT INTO orders.orders(order_ref,status,version,projection_version,customer_ref,customer_version,customer_display_name,customer_state,customer_state_proof_hash,currency,confirmed_at,created_at,created_by_actor_ref,last_modified_by_actor_ref) VALUES($1,$2,1,1,$3,1,$4,'Active',$5,$6,$7,$8::timestamptz,'actor-a','actor-a')`,
-    [
-      order.ref,
-      order.status,
-      order.customerRef,
-      order.displayName,
-      hash,
-      order.status === "Confirmed" ? "RUB" : null,
-      order.status === "Confirmed" ? order.createdAt : null,
-      order.createdAt,
-    ],
+    `INSERT INTO orders.orders(order_ref,status,version,projection_version,customer_ref,customer_version,customer_display_name,customer_state,customer_state_proof_hash,currency,confirmed_at,created_at,created_by_actor_ref,last_modified_by_actor_ref) VALUES($1,'Draft',1,1,$2,1,$3,'Active',$4,NULL,NULL,$5::timestamptz,'actor-a','actor-a')`,
+    [order.ref, order.customerRef, order.displayName, hash, order.createdAt],
   );
-  if (lineTotalMinor === null) return;
+  if (lineTotalMinor === null) {
+    if (order.status === "Confirmed")
+      await adminClient.query(
+        `UPDATE orders.orders SET status='Confirmed',version=version+1,currency='RUB',confirmed_at=$2::timestamptz WHERE order_ref=$1`,
+        [order.ref, order.createdAt],
+      );
+    return;
+  }
   const suffix = order.ref.slice(-2);
   const lines =
     lineTotalMinor === "350"
@@ -166,6 +165,11 @@ async function insertOrder(adminClient, order, lineTotalMinor) {
       ],
     );
   }
+  if (order.status === "Confirmed")
+    await adminClient.query(
+      `UPDATE orders.orders SET status='Confirmed',version=version+1,currency='RUB',confirmed_at=$2::timestamptz WHERE order_ref=$1`,
+      [order.ref, order.createdAt],
+    );
 }
 
 const live = {

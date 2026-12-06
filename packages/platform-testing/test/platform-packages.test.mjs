@@ -7368,7 +7368,11 @@ void test("OrderStore SQL boundary creates a draft, reads its card, and replays 
     }
     if (sql.startsWith("INSERT INTO orders.order_history"))
       return { rows: [], rowCount: 1, command: "INSERT" };
-    if (sql.includes("FROM orders.orders WHERE order_ref=$1 FOR SHARE")) {
+    if (
+      sql.includes("FROM orders.orders WHERE order_ref=$1") &&
+      sql.includes("deleted_at IS NULL") &&
+      sql.includes("FOR SHARE")
+    ) {
       assert.equal(values[0], order?.order_ref);
       return {
         rows:
@@ -7725,8 +7729,9 @@ void test("OrderStore item and confirm commands persist versioned facts once and
         command: "SELECT",
       };
     if (
-      sql.includes("orders.orders WHERE order_ref=$1 FOR UPDATE") ||
-      sql.includes("orders.orders WHERE order_ref=$1 FOR SHARE")
+      sql.includes("orders.orders WHERE order_ref=$1") &&
+      sql.includes("deleted_at IS NULL") &&
+      (sql.includes("FOR UPDATE") || sql.includes("FOR SHARE"))
     ) {
       assert.equal(values[0], orderRef);
       return { rows: [{ ...order }], rowCount: 1, command: "SELECT" };

@@ -35,6 +35,12 @@ void test("client-v1 browser operation inventory is contract-derived and permiss
         permission: "pricing:create",
       },
       {
+        method: "POST",
+        path: "/api/client-v1/orders/{orderRef}/commands/delete",
+        operationId: "deleteOrder",
+        permission: "orders:delete:any",
+      },
+      {
         method: "GET",
         path: "/api/client-v1/catalog/products/{productRef}/variants/{variantRef}",
         operationId: "getCatalogProductVariant",
@@ -60,6 +66,12 @@ void test("client-v1 browser operation inventory is contract-derived and permiss
       },
       {
         method: "POST",
+        path: "/api/client-v1/orders/{orderRef}/commands/mark-paid",
+        operationId: "markOrderPaid",
+        permission: "payments:markpaid:any",
+      },
+      {
+        method: "POST",
         path: "/api/client-v1/pricing/catalog-preview",
         operationId: "previewCatalogPrices",
         permission: "catalog:read",
@@ -75,6 +87,12 @@ void test("client-v1 browser operation inventory is contract-derived and permiss
         path: "/api/client-v1/orders/{orderRef}/commands/request-aroma-reconciliation",
         operationId: "requestAromaReconciliation",
         permission: "orders:reconcile:any",
+      },
+      {
+        method: "POST",
+        path: "/api/client-v1/orders/{orderRef}/commands/return-to-draft",
+        operationId: "returnOrderToDraft",
+        permission: "orders:returntodraft:any",
       },
       {
         method: "GET",
@@ -113,19 +131,22 @@ void test("client-v1 browser operation inventory is contract-derived and permiss
     confirmOrder: "orders:confirm:any",
     createOrderDraft: "orders:create",
     createPricingQuote: "pricing:create",
+    deleteOrder: "orders:delete:any",
     getCatalogProductVariant: "catalog:read",
     getCustomerOrderStats: "orders:read:any",
     getOrderCard: "orders:read:any",
     listOrders: "orders:read:any",
+    markOrderPaid: "payments:markpaid:any",
     previewCatalogPrices: "catalog:read",
     removeOrderItem: "orders:edit:any",
     requestAromaReconciliation: "orders:reconcile:any",
+    returnOrderToDraft: "orders:returntodraft:any",
     searchCatalogProducts: "catalog:read",
     searchCustomers: "customer:read",
     streamOrderInvalidations: "orders:read:any",
     upsertOrderItem: "orders:edit:any",
   });
-  assert.equal(clientV1BrowserOperations.length, 15);
+  assert.equal(clientV1BrowserOperations.length, 18);
   assert.equal(
     clientV1BrowserOperations.filter(
       (operation) => operation.permission === undefined,

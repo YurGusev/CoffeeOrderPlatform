@@ -244,6 +244,21 @@ export type ReconciliationRequest = {
   reason: string;
 };
 
+export type OrderDeleteRequest = {
+  expectedVersion: IdentifiersV1SchemaVersion;
+  reason: string;
+};
+
+export type ReturnOrderToDraftRequest = {
+  expectedVersion?: IdentifiersV1SchemaVersion;
+  reason?: string;
+};
+
+export type MarkOrderPaidRequest = {
+  expectedVersion?: IdentifiersV1SchemaVersion;
+  paymentEvidenceRef?: string;
+};
+
 export type OrderCustomerSnapshot = {
   customerRef: IdentifiersV1SchemaCustomerRef;
   displayName: string;
@@ -335,7 +350,7 @@ export type OrderCardResponse = {
   items: Array<OrderItem>;
   pricing: OrderPricing | null;
   aroma: AromaCard;
-  allowedActions: Array<'edit-items' | 'confirm' | 'request-aroma-reconciliation'>;
+  allowedActions: Array<'edit-items' | 'confirm' | 'request-aroma-reconciliation' | 'delete-order'>;
 };
 
 export type ReconciliationAcceptedResponse = {
@@ -343,6 +358,13 @@ export type ReconciliationAcceptedResponse = {
   orderVersion: IdentifiersV1SchemaVersion;
   requestedAt: MoneyVersionTimeV1SchemaTimestamp;
   aromaState: 'PendingObservation' | 'OutOfSync' | 'Converging' | 'Blocked' | 'UnknownOutcome';
+};
+
+export type OrderDeletionResponse = {
+  orderRef: IdentifiersV1SchemaOrderRef;
+  orderVersion: IdentifiersV1SchemaVersion;
+  result: 'deleted';
+  deletedAt: MoneyVersionTimeV1SchemaTimestamp;
 };
 
 export type SseResourceInvalidated = {
@@ -525,6 +547,36 @@ export type ErrorIdempotencyResultInvalid = ProblemDetailsV1SchemaProblemDetails
 export type ErrorRealtimeCapacityExceeded = ProblemDetailsV1SchemaProblemDetails & {
   status?: 503;
   code?: 'REALTIME_CAPACITY_EXCEEDED';
+};
+
+export type ErrorOrderDeleteForbidden = ProblemDetailsV1SchemaProblemDetails & {
+  status?: 409;
+  code?: 'ORDER_DELETE_FORBIDDEN';
+};
+
+export type ErrorOrderTransitionForbidden = ProblemDetailsV1SchemaProblemDetails & {
+  status?: 409;
+  code?: 'ORDER_TRANSITION_FORBIDDEN';
+};
+
+export type ErrorReturnToDraftNotApplicable = ProblemDetailsV1SchemaProblemDetails & {
+  status?: 409;
+  code?: 'RETURN_TO_DRAFT_NOT_APPLICABLE';
+};
+
+export type ErrorMarkPaidNotApplicable = ProblemDetailsV1SchemaProblemDetails & {
+  status?: 409;
+  code?: 'MARK_PAID_NOT_APPLICABLE';
+};
+
+export type ErrorPaymentEvidenceRequired = ProblemDetailsV1SchemaProblemDetails & {
+  status?: 409;
+  code?: 'PAYMENT_EVIDENCE_REQUIRED';
+};
+
+export type ErrorPaymentsIntegrationUnavailable = ProblemDetailsV1SchemaProblemDetails & {
+  status?: 409;
+  code?: 'PAYMENTS_INTEGRATION_UNAVAILABLE';
 };
 
 export type ErrorInternalError = ProblemDetailsV1SchemaProblemDetails & {
@@ -1465,6 +1517,162 @@ export type RequestAromaReconciliationResponses = {
 };
 
 export type RequestAromaReconciliationResponse = RequestAromaReconciliationResponses[keyof RequestAromaReconciliationResponses];
+
+export type DeleteOrderData = {
+  body: OrderDeleteRequest;
+  headers: {
+    'Idempotency-Key': Uuid2;
+    'X-Correlation-ID'?: Uuid2;
+    traceparent?: MoneyVersionTimeV1SchemaTraceparent;
+    /**
+     * Exactly true selects owner read-only lookup; any other value is invalid.
+     */
+    'Idempotency-Replay-Only'?: true;
+  };
+  path: {
+    orderRef: IdentifiersV1SchemaOrderRef;
+  };
+  query?: never;
+  url: '/api/client-v1/orders/{orderRef}/commands/delete';
+};
+
+export type DeleteOrderErrors = {
+  /**
+   * Request, query, or header validation failed.
+   */
+  400: ErrorValidationFailed;
+  /**
+   * No valid authenticated actor context was supplied.
+   */
+  401: ErrorAuthenticationRequired;
+  /**
+   * The trusted actor assertion is invalid or expired.
+   */
+  403: ErrorActorContextInvalid;
+  /**
+   * Order does not exist or is already a tombstone.
+   */
+  404: ErrorOrderNotFound;
+  /**
+   * Version, state, or idempotency conflict.
+   */
+  409: ErrorOrderDeleteForbidden | ErrorOrderVersionConflict | ErrorIdempotencyConflict | ErrorIdempotencyRequestInProgress;
+  /**
+   * The completed response is outside retention; no new command was run.
+   */
+  410: ErrorIdempotencyResultNotRetained;
+  /**
+   * Safe unexpected error or invalid stored terminal response.
+   */
+  500: ErrorInternalError | ErrorIdempotencyResultInvalid;
+  /**
+   * Durable idempotency lookup is unavailable or ambiguous.
+   */
+  503: ErrorIdempotencyLookupUnavailable;
+};
+
+export type DeleteOrderError = DeleteOrderErrors[keyof DeleteOrderErrors];
+
+export type DeleteOrderResponses = {
+  /**
+   * Tombstone created, or a completed terminal response replay.
+   */
+  200: OrderDeletionResponse;
+};
+
+export type DeleteOrderResponse = DeleteOrderResponses[keyof DeleteOrderResponses];
+
+export type ReturnOrderToDraftData = {
+  body?: ReturnOrderToDraftRequest;
+  headers?: {
+    'X-Correlation-ID'?: Uuid2;
+    traceparent?: MoneyVersionTimeV1SchemaTraceparent;
+  };
+  path: {
+    orderRef: IdentifiersV1SchemaOrderRef;
+  };
+  query?: never;
+  url: '/api/client-v1/orders/{orderRef}/commands/return-to-draft';
+};
+
+export type ReturnOrderToDraftErrors = {
+  /**
+   * Request, query, or header validation failed.
+   */
+  400: ErrorValidationFailed;
+  /**
+   * No valid authenticated actor context was supplied.
+   */
+  401: ErrorAuthenticationRequired;
+  /**
+   * The trusted actor assertion is invalid or expired.
+   */
+  403: ErrorActorContextInvalid;
+  /**
+   * Order does not exist or is a tombstone.
+   */
+  404: ErrorOrderNotFound;
+  /**
+   * Refusal; the intent is never allowed in this wave.
+   */
+  409: ErrorOrderTransitionForbidden | ErrorReturnToDraftNotApplicable;
+  /**
+   * Safe unexpected error.
+   */
+  500: ErrorInternalError;
+  /**
+   * The public orders transport is unavailable; api-public returns ORDERS_UNAVAILABLE without executing the refusal in the owner.
+   */
+  503: unknown;
+};
+
+export type ReturnOrderToDraftError = ReturnOrderToDraftErrors[keyof ReturnOrderToDraftErrors];
+
+export type MarkOrderPaidData = {
+  body?: MarkOrderPaidRequest;
+  headers?: {
+    'X-Correlation-ID'?: Uuid2;
+    traceparent?: MoneyVersionTimeV1SchemaTraceparent;
+  };
+  path: {
+    orderRef: IdentifiersV1SchemaOrderRef;
+  };
+  query?: never;
+  url: '/api/client-v1/orders/{orderRef}/commands/mark-paid';
+};
+
+export type MarkOrderPaidErrors = {
+  /**
+   * Request, query, or header validation failed.
+   */
+  400: ErrorValidationFailed;
+  /**
+   * No valid authenticated actor context was supplied.
+   */
+  401: ErrorAuthenticationRequired;
+  /**
+   * The trusted actor assertion is invalid or expired.
+   */
+  403: ErrorActorContextInvalid;
+  /**
+   * Order does not exist or is a tombstone.
+   */
+  404: ErrorOrderNotFound;
+  /**
+   * Refusal; the paid success path is not enabled in this wave.
+   */
+  409: ErrorMarkPaidNotApplicable | ErrorPaymentEvidenceRequired | ErrorPaymentsIntegrationUnavailable;
+  /**
+   * Safe unexpected error.
+   */
+  500: ErrorInternalError;
+  /**
+   * The public orders transport is unavailable; api-public returns ORDERS_UNAVAILABLE without executing the refusal in the owner.
+   */
+  503: unknown;
+};
+
+export type MarkOrderPaidError = MarkOrderPaidErrors[keyof MarkOrderPaidErrors];
 
 export type GetOrderCardData = {
   body?: never;

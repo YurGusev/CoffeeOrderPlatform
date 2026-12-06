@@ -1,15 +1,19 @@
 import { Ajv2020 } from "ajv/dist/2020.js";
 import type { AnySchema } from "ajv";
 import type {
+  MarkOrderPaidRequest,
   CustomerOrderStatsResponse,
   OrderCardResponse,
   OrderConfirmRequest,
+  OrderDeleteRequest,
+  OrderDeletionResponse,
   OrderDraftCreateRequest,
   OrderItemPutRequest,
   OrderListResponse,
   ProblemDetails,
   ReconciliationAcceptedResponse,
   ReconciliationRequest,
+  ReturnOrderToDraftRequest,
 } from "@coffee-platform/generated-client-v1";
 import {
   clientV1ParameterSchemas,
@@ -17,14 +21,18 @@ import {
 } from "@coffee-platform/generated-client-v1/runtime-schemas.gen.js";
 
 export type {
+  MarkOrderPaidRequest,
   CustomerOrderStatsResponse,
   OrderCardResponse,
   OrderConfirmRequest,
+  OrderDeleteRequest,
+  OrderDeletionResponse,
   OrderDraftCreateRequest,
   OrderItemPutRequest,
   OrderListResponse,
   ReconciliationAcceptedResponse,
   ReconciliationRequest,
+  ReturnOrderToDraftRequest,
 } from "@coffee-platform/generated-client-v1";
 export type { ProblemDetails } from "@coffee-platform/generated-client-v1";
 
@@ -34,6 +42,10 @@ type OrdersRuntimeSchemas = Readonly<
     | "itemPutRequest"
     | "confirmRequest"
     | "reconciliationRequest"
+    | "deleteRequest"
+    | "deletionResponse"
+    | "returnToDraftRequest"
+    | "markPaidRequest"
     | "cardResponse"
     | "listResponse"
     | "customerStatsResponse"
@@ -81,6 +93,10 @@ export const ordersContractSchemas: OrdersRuntimeSchemas = Object.freeze({
   itemPutRequest: clientV1Schemas.OrderItemPutRequest,
   confirmRequest: clientV1Schemas.OrderConfirmRequest,
   reconciliationRequest: clientV1Schemas.ReconciliationRequest,
+  deleteRequest: clientV1Schemas.OrderDeleteRequest,
+  deletionResponse: clientV1Schemas.OrderDeletionResponse,
+  returnToDraftRequest: clientV1Schemas.ReturnOrderToDraftRequest,
+  markPaidRequest: clientV1Schemas.MarkOrderPaidRequest,
   cardResponse: clientV1Schemas.OrderCardResponse,
   listResponse: clientV1Schemas.OrderListResponse,
   customerStatsResponse: clientV1Schemas.CustomerOrderStatsResponse,
@@ -105,6 +121,10 @@ const validators = {
   reconciliationRequest: ajv.compile(
     ordersContractSchemas.reconciliationRequest,
   ),
+  deleteRequest: ajv.compile(ordersContractSchemas.deleteRequest),
+  deletionResponse: ajv.compile(ordersContractSchemas.deletionResponse),
+  returnToDraftRequest: ajv.compile(ordersContractSchemas.returnToDraftRequest),
+  markPaidRequest: ajv.compile(ordersContractSchemas.markPaidRequest),
   cardResponse: ajv.compile(ordersContractSchemas.cardResponse),
   listResponse: ajv.compile(ordersContractSchemas.listResponse),
   customerStatsResponse: ajv.compile(
@@ -144,6 +164,26 @@ export function isReconciliationRequest(
   value: unknown,
 ): value is ReconciliationRequest {
   return validators.reconciliationRequest(value) as boolean;
+}
+export function isOrderDeleteRequest(
+  value: unknown,
+): value is OrderDeleteRequest {
+  return validators.deleteRequest(value) as boolean;
+}
+export function isOrderDeletionResponse(
+  value: unknown,
+): value is OrderDeletionResponse {
+  return validators.deletionResponse(value) as boolean;
+}
+export function isReturnOrderToDraftRequest(
+  value: unknown,
+): value is ReturnOrderToDraftRequest {
+  return validators.returnToDraftRequest(value) as boolean;
+}
+export function isMarkOrderPaidRequest(
+  value: unknown,
+): value is MarkOrderPaidRequest {
+  return validators.markPaidRequest(value) as boolean;
 }
 export function isOrderCardResponse(
   value: unknown,

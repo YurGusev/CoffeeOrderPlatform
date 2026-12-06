@@ -57,6 +57,9 @@ const SCOPED_COLUMN_UPDATES = Object.freeze({
       "confirmed_at",
       "updated_at",
       "last_modified_by_actor_ref",
+      "deleted_at",
+      "deleted_by_actor_ref",
+      "deletion_reason",
     ]),
   }),
   coffee_orders_convergence_rw: Object.freeze({
