@@ -1,26 +1,27 @@
 import { useEffect, useState, type ReactElement } from "react";
-import { Badge, Button, Empty, Field, Loading } from "@coffee-platform/ui";
-import type { OrderListResponse } from "@coffee-platform/generated-client-v1";
-import { Link, useSearchParams } from "react-router-dom";
-import { ApiError, type OrderListQuery } from "../api/client.js";
-import { formatMoney, formatOrderCreatedAt } from "../api/format.js";
-import { ProblemAlert } from "../api/problem.js";
+import { Button, Field, Loading } from "@coffee-platform/ui";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import { ApiError } from "../api/client.js";
+import type { OrderListQuery } from "../api/client.js";
 import { useOrderList } from "../api/remote.js";
 import { PageHeader } from "../app/PageHeader.js";
 import { useSession } from "../app/session.js";
+import { OrdersRegistry } from "../features/aurora/OrdersRegistry.js";
+import {
+  registryRowsFromOrderList,
+  type RegistrySort,
+} from "../features/aurora/registry-model.js";
 
 import { nextUtcCalendarDay } from "../../shared/time.js";
 
-type OrderSummary = OrderListResponse["items"][number];
+const statusFilters = [
+  { label: "Все", value: undefined },
+  { label: "Черновики", value: "Draft" },
+  { label: "Подтверждены", value: "Confirmed" },
+] as const;
 
-const statusLabels: Readonly<Record<OrderSummary["status"], string>> = {
-  Confirmed: "Подтверждён",
-  Draft: "Черновик",
-};
-const statusTones = {
-  Confirmed: "success",
-  Draft: "info",
-} as const;
+const invoiceProjectionPending =
+  "Серверная проекция счетов появится вместе с W2";
 
 function dayStart(value: string | undefined): string | undefined {
   if (value === undefined || !/^\d{4}-\d{2}-\d{2}$/u.test(value))
@@ -33,33 +34,9 @@ function dayAfter(value: string | undefined): string | undefined {
   return next === undefined ? undefined : `${next}T00:00:00.000000Z`;
 }
 
-function OrderRow({ order }: Readonly<{ order: OrderSummary }>): ReactElement {
-  const status = statusLabels[order.status];
-  return (
-    <article className="result-card">
-      <div>
-        <h2>
-          <Link className="order-link" to={`/app/orders/${order.orderRef}`}>
-            {order.orderRef}
-          </Link>
-        </h2>
-        <p>{order.customer.displayName}</p>
-        <small>
-          {formatOrderCreatedAt(order.createdAt)} · {status}
-        </small>
-      </div>
-      <div className="orders-row-side">
-        <Badge tone={statusTones[order.status]}>{status}</Badge>
-        <strong>
-          {order.totalMinor === null ? "—" : formatMoney(order.totalMinor)}
-        </strong>
-      </div>
-    </article>
-  );
-}
-
 export function OrdersPage(): ReactElement {
   const session = useSession();
+  const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const status = params.get("status") ?? undefined;
   const createdFrom = params.get("createdFrom") ?? undefined;
@@ -68,9 +45,18 @@ export function OrdersPage(): ReactElement {
   const customerRef = params.get("customerRef") ?? undefined;
   const cursor = params.get("cursor") ?? undefined;
   const [draftOrderRef, setDraftOrderRef] = useState(orderRef ?? "");
+  const [sort, setSort] = useState<RegistrySort>("createdAt:desc");
+  const [expandedOrder, setExpandedOrder] = useState<string | null>(null);
+  const [invoiceNotice, setInvoiceNotice] = useState(false);
+
   useEffect(() => {
     setDraftOrderRef(orderRef ?? "");
   }, [orderRef]);
+
+  useEffect(() => {
+    setExpandedOrder(null);
+  }, [params, sort]);
+
   const createdFromInstant = dayStart(createdFrom);
   const createdToInstant = dayAfter(createdTo);
   const query: OrderListQuery = {
@@ -83,10 +69,20 @@ export function OrdersPage(): ReactElement {
     ...(customerRef === undefined ? {} : { customerRef }),
     ...(cursor === undefined ? {} : { cursor }),
   };
-  const orders = useOrderList(session.actorRef, query);
-  const items = orders.data?.items ?? [];
+  const list = useOrderList(session.actorRef, query);
+  const pageRows = list.data
+    ? registryRowsFromOrderList(list.data.items)
+    : undefined;
+  // Контракт списка не поддерживает направление сортировки: переворачиваем
+  // только уже полученную страницу, не меняя набор и не запрашивая данные.
+  const rows =
+    pageRows === undefined
+      ? undefined
+      : sort === "createdAt:desc"
+        ? pageRows
+        : [...pageRows].reverse();
   const accessDenied =
-    orders.error instanceof ApiError && orders.error.problem.status === 403;
+    list.error instanceof ApiError && list.error.problem.status === 403;
   const hasFilters =
     status !== undefined ||
     createdFrom !== undefined ||
@@ -110,25 +106,129 @@ export function OrdersPage(): ReactElement {
     update({ orderRef: draftOrderRef.trim() || undefined });
   };
 
+  const toggleSort = (): void => {
+    setSort((current) =>
+      current === "createdAt:desc" ? "createdAt:asc" : "createdAt:desc",
+    );
+  };
+
+  const toggleOrder = (orderRef_: string): void => {
+    setExpandedOrder((current) => (current === orderRef_ ? null : orderRef_));
+  };
+
   return (
     <>
       <PageHeader
-        description="Заказы оператора: черновики и подтверждённые заказы в одном списке."
+        description="Счёт → заказ клиента → товары"
         eyebrow="РАБОТА С ЗАКАЗАМИ"
+        summary={
+          <>
+            <div className="page-summary-metric">
+              <strong>—</strong>
+              <span>Всего заказов</span>
+            </div>
+            <div className="page-summary-metric">
+              <strong>—</strong>
+              <span>Черновики</span>
+            </div>
+            <div className="page-summary-metric">
+              <strong>—</strong>
+              <span>Подтверждены</span>
+            </div>
+            <div className="page-summary-metric">
+              <strong>—</strong>
+              <span>AROMA: проверка</span>
+            </div>
+            <div className="page-summary-metric">
+              <strong>—</strong>
+              <span>Сумма заказов</span>
+            </div>
+          </>
+        }
       >
         Заказы
       </PageHeader>
-      <section className="surface search-surface">
-        <div className="orders-filters">
-          <Field
-            aria-label="Номер заказа"
-            data-registry-search="true"
-            label="Номер заказа"
-            maxLength={30}
-            onChange={setDraftOrderRef}
-            value={draftOrderRef}
-          />
-          <Button onPress={submitOrderRef}>Найти</Button>
+      <section
+        aria-busy={list.isFetching}
+        className="surface search-surface registry-surface"
+      >
+        <div className="registry-toolbar">
+          <div className="search-row">
+            <Field
+              aria-label="Номер заказа"
+              data-registry-search="true"
+              label="Номер заказа"
+              maxLength={64}
+              onChange={setDraftOrderRef}
+              placeholder="№, клиент, телефон, счёт, товар"
+              value={draftOrderRef}
+            />
+            <Button onPress={submitOrderRef}>Найти</Button>
+          </div>
+          <div
+            aria-label="Фильтр по статусу"
+            className="registry-chips"
+            role="group"
+          >
+            {statusFilters.map((filter) => {
+              const active = (status ?? undefined) === filter.value;
+              return (
+                <button
+                  aria-pressed={active}
+                  className={`registry-chip${active ? " is-active" : ""}`}
+                  key={filter.label}
+                  onClick={() => update({ status: filter.value })}
+                  type="button"
+                >
+                  {filter.label}
+                </button>
+              );
+            })}
+            <button
+              className="registry-chip"
+              disabled
+              title="Фильтр появится вместе с серверной семантикой #423"
+              type="button"
+            >
+              В корзине
+            </button>
+            <button
+              className="registry-chip"
+              disabled
+              title="Фильтр появится вместе с серверной семантикой #423"
+              type="button"
+            >
+              Проверка
+            </button>
+          </div>
+          <div
+            aria-label="Группировка заказов"
+            className="registry-modes"
+            role="group"
+          >
+            <button
+              aria-disabled="true"
+              aria-pressed={false}
+              className="registry-mode"
+              onClick={() => setInvoiceNotice(true)}
+              title={invoiceProjectionPending}
+              type="button"
+            >
+              По счетам
+            </button>
+            <button
+              aria-pressed
+              className="registry-mode is-active"
+              type="button"
+            >
+              Список
+            </button>
+          </div>
+          <Button onPress={() => navigate("/app/orders/new")} variant="primary">
+            Новый заказ
+          </Button>
+        </div>
+        <div className="registry-filters">
           <label className="select-field">
             <span>Статус</span>
             <select
@@ -159,7 +259,7 @@ export function OrdersPage(): ReactElement {
           />
           {customerRef === undefined ? null : (
             <div className="orders-active-filter">
-              <Badge tone="neutral">Клиент: {customerRef}</Badge>
+              <span>Клиент: {customerRef}</span>
               <Button
                 onPress={() => update({ customerRef: undefined })}
                 size="compact"
@@ -169,43 +269,73 @@ export function OrdersPage(): ReactElement {
               </Button>
             </div>
           )}
+          {hasFilters ? (
+            <Button
+              onPress={() => setParams({})}
+              size="compact"
+              variant="quiet"
+            >
+              Сбросить фильтры
+            </Button>
+          ) : null}
         </div>
-        {hasFilters ? (
-          <Button onPress={() => setParams({})} size="compact" variant="quiet">
-            Сбросить фильтры
-          </Button>
+        <div className="reglegend">
+          <span>
+            Нажмите счёт — откроются заказы. Нажмите заказ — откроются товары.
+          </span>
+          <span>Поз. / шт. — разные позиции / количество упаковок</span>
+          <span>
+            Счета, даты, фасовка, суммы и отметки оплаты — демо · оплата: нет
+            API
+          </span>
+        </div>
+        {invoiceNotice ? (
+          <p className="registry-invoice-note" role="status">
+            {invoiceProjectionPending}
+          </p>
         ) : null}
-        {orders.isPending ? <Loading label="Загружаем заказы" /> : null}
-        {orders.isError ? (
-          <ProblemAlert
-            error={orders.error}
-            {...(accessDenied
-              ? {}
-              : { onRefresh: () => void orders.refetch() })}
-          />
-        ) : null}
-        {orders.isSuccess && items.length === 0 ? (
-          <Empty
-            description={
-              hasFilters
-                ? "Измените фильтры или найдите другой номер заказа."
-                : "Создайте первый заказ из раздела «Новый заказ»."
-            }
-            title={hasFilters ? "Заказы не найдены" : "Заказов пока нет"}
-          />
-        ) : null}
-        {!accessDenied ? (
-          <div className="result-list">
-            {items.map((order) => (
-              <OrderRow key={order.orderRef} order={order} />
-            ))}
+        {list.isPending ? <Loading label="Загружаем реестр заказов" /> : null}
+        {accessDenied ? (
+          <div className="registry-status" role="alert">
+            <span className="registry-status-title">Недостаточно прав</span>
+            <p>У текущего оператора нет доступа к разделу «Заказы».</p>
+          </div>
+        ) : list.isError ? (
+          <div className="registry-status" role="alert">
+            <span className="registry-status-title">
+              Реестр заказов недоступен
+            </span>
+            <p>Сервер не вернул список заказов. Повторите запрос.</p>
+            <div className="registry-status-actions">
+              <Button onPress={() => void list.refetch()} variant="secondary">
+                Повторить
+              </Button>
+            </div>
           </div>
         ) : null}
-        {!accessDenied && orders.data?.nextCursor ? (
+        {accessDenied || rows === undefined ? null : (
+          <OrdersRegistry
+            actorRef={session.actorRef}
+            emptyTitle={hasFilters ? "Заказы не найдены" : "Заказов пока нет"}
+            expandedOrder={expandedOrder}
+            items={rows}
+            onSort={toggleSort}
+            onToggleOrder={toggleOrder}
+            sort={sort}
+          />
+        )}
+        {accessDenied || rows === undefined ? null : (
+          <div className="reg-bottom">
+            <span>
+              — поз. · — уп. · <strong>—</strong>
+            </span>
+          </div>
+        )}
+        {accessDenied ? null : list.data?.nextCursor ? (
           <Button
             onPress={() => {
               const next = new URLSearchParams(params);
-              next.set("cursor", orders.data?.nextCursor ?? "");
+              next.set("cursor", list.data?.nextCursor ?? "");
               setParams(next);
             }}
             variant="quiet"

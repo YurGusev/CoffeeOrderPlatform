@@ -188,11 +188,18 @@ function orderCardQueryOptions(
   };
 }
 
-export function useOrderCard(actorRef: string, orderRef: string) {
+export function useOrderCard(
+  actorRef: string,
+  orderRef: string,
+  options: Readonly<{ staleTime?: number }> = {},
+) {
   const queryClient = useQueryClient();
   return useQuery({
     ...orderCardQueryOptions(queryClient, actorRef, orderRef),
     enabled: /^ord_[0-9A-HJKMNP-TV-Z]{26}$/u.test(orderRef),
+    ...(options.staleTime === undefined
+      ? {}
+      : { staleTime: options.staleTime }),
   });
 }
 

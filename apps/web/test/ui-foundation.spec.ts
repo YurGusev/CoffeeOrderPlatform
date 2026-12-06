@@ -442,7 +442,7 @@ async function testProductionShell(context: BrowserContext): Promise<void> {
   await page.getByRole("heading", { name: "Заказы", exact: true }).waitFor();
   await page.setViewportSize({ width: 800, height: 900 });
   const orderFilterBounds = await page
-    .locator(".orders-filters")
+    .locator(".registry-filters")
     .evaluate((element) => {
       const viewport = document.documentElement.clientWidth;
       const rightEdges = [...element.children].map(

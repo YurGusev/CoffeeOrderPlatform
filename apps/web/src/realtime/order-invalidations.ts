@@ -158,20 +158,42 @@ async function invalidateDetails(
   );
 }
 
+export async function invalidateOrderList(
+  client: QueryClient,
+  isCurrent: () => boolean,
+): Promise<void> {
+  if (!isCurrent()) return;
+  await client.invalidateQueries({
+    queryKey: ["orders", "list"],
+    refetchType: "active",
+  });
+}
+
 export async function invalidateOrderHint(
   client: QueryClient,
   hint: SseResourceInvalidated,
   isCurrent: () => boolean,
 ): Promise<void> {
   if (!isCurrent()) return;
+  // Список инвалидируется до поиска detail-кэша: при закрытых строках
+  // наблюдателя карточки нет, и early-return ниже оставил бы список устаревшим.
+  const listInvalidation = invalidateOrderList(client, isCurrent);
   const query = client
     .getQueryCache()
     .find({ queryKey: ["orders", "detail", hint.subjectRef], exact: true });
-  if (!query) return;
-  const card = query.state.data as OrderCardResponse | undefined;
-  if (card && BigInt(card.projectionVersion) >= BigInt(hint.ownerVersion))
+  if (!query) {
+    await listInvalidation;
     return;
-  await invalidateDetails(client, [query], isCurrent, hint.correlationId);
+  }
+  const card = query.state.data as OrderCardResponse | undefined;
+  if (card && BigInt(card.projectionVersion) >= BigInt(hint.ownerVersion)) {
+    await listInvalidation;
+    return;
+  }
+  await Promise.all([
+    listInvalidation,
+    invalidateDetails(client, [query], isCurrent, hint.correlationId),
+  ]);
 }
 
 export async function invalidateExistingOrderDetails(
@@ -179,9 +201,13 @@ export async function invalidateExistingOrderDetails(
   isCurrent: () => boolean,
 ): Promise<void> {
   if (!isCurrent()) return;
-  await invalidateDetails(
-    client,
-    client.getQueryCache().findAll({ predicate: isOrderDetailQuery }),
-    isCurrent,
-  );
+  const listInvalidation = invalidateOrderList(client, isCurrent);
+  await Promise.all([
+    listInvalidation,
+    invalidateDetails(
+      client,
+      client.getQueryCache().findAll({ predicate: isOrderDetailQuery }),
+      isCurrent,
+    ),
+  ]);
 }
