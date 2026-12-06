@@ -225,6 +225,7 @@ async function installCommonMocks(
     composerExcludesProduct?: string;
     composerCustomerPages?: boolean;
     composerGrindOptions?: boolean;
+    catalogManyGrinds?: boolean;
     catalogRefetchFailure?: Readonly<{ query: string; status: 403 | 503 }>;
     catalogRefetchFailureSequence?: Readonly<{
       query: string;
@@ -798,9 +799,12 @@ async function installCommonMocks(
           catalogFailureStatus,
         );
       }
-      let grindOptions = [
-        { sourceGrindKeyHash: grindHash, displayName: "Мелкий помол" },
-      ];
+      let grindOptions = options.catalogManyGrinds
+        ? Array.from({ length: 10 }, (_, index) => ({
+            sourceGrindKeyHash: `${"d".repeat(62)}${String(index + 1).padStart(2, "0")}`,
+            displayName: `Помол ${index + 1}`,
+          }))
+        : [{ sourceGrindKeyHash: grindHash, displayName: "Мелкий помол" }];
       if (options.composerGrindOptions) {
         grindOptions.push({
           sourceGrindKeyHash: replacementGrindHash,
@@ -1629,10 +1633,12 @@ async function directProductLinkWithoutReadShowsExplicitState(
 async function newOrderComposer(context: BrowserContext): Promise<void> {
   const page = await context.newPage();
   const mappedOnlyQueries: Array<string | null> = [];
+  const catalogQueries: Array<URLSearchParams> = [];
   page.on("request", (request) => {
     const url = new URL(request.url());
     if (url.pathname === "/api/client-v1/catalog/products") {
       mappedOnlyQueries.push(url.searchParams.get("mappedOnly"));
+      catalogQueries.push(url.searchParams);
     }
   });
   const telemetry = await installCommonMocks(page, {
@@ -1640,12 +1646,20 @@ async function newOrderComposer(context: BrowserContext): Promise<void> {
     composerExcludesProduct: "Пуэр",
   });
   await page.goto(`${origin}/app/catalog`, { waitUntil: "networkidle" });
-  await page.getByRole("heading", { name: "Поиск товаров" }).waitFor();
+  await page.getByRole("heading", { name: "Товары" }).waitFor();
+  const registryRequest = catalogQueries[0];
+  assert.ok(registryRequest);
+  assert.equal(registryRequest.get("includeCounts"), "true");
+  assert.equal(registryRequest.get("limit"), "50");
+  assert.equal(registryRequest.has("availability"), false);
+  assert.equal(registryRequest.has("supplierDiscountBasisPoints"), false);
+  assert.equal(registryRequest.has("mappedOnly"), false);
   await page
-    .getByRole("article")
+    .getByRole("table", { name: "Товары" })
+    .getByRole("row")
     .filter({ hasText: "Пуэр" })
-    .getByRole("button", { name: "Добавить Пуэр в новый заказ" })
     .click();
+  await page.getByRole("button", { name: "Добавить в новый заказ" }).click();
   await page.getByRole("heading", { name: "Новый заказ" }).waitFor();
   await page
     .getByRole("combobox", { name: "Клиент" })
@@ -3962,7 +3976,6 @@ async function ordersCatalogFiltersAndCardReturn(
 async function routeSemantics(context: BrowserContext): Promise<void> {
   const page = await context.newPage();
   const telemetry = await installCommonMocks(page, {
-    catalogNextCursor: true,
     customerNextCursor: true,
   });
   const requests: Array<{ method: string; url: URL }> = [];
@@ -4033,15 +4046,19 @@ async function routeSemantics(context: BrowserContext): Promise<void> {
 
   const browseStart = requests.length;
   await page.goto(`${origin}/app/catalog`, { waitUntil: "networkidle" });
-  await page.getByRole("heading", { name: "Капучино" }).waitFor();
+  const registryTable = page.getByRole("table", { name: "Товары" });
+  await registryTable.getByText("Капучино").first().waitFor();
   const browse = requests.slice(browseStart);
-  const firstPage = browse.find(
+  const registryPages = browse.filter(
     (request) => request.url.pathname === "/api/client-v1/catalog/products",
   );
-  assert.ok(firstPage);
+  const firstPage = registryPages[0];
+  assert.ok(firstPage, "реестр обязан запросить каталог");
+  assert.equal(firstPage.url.searchParams.get("includeCounts"), "true");
+  assert.equal(firstPage.url.searchParams.get("limit"), "50");
   assert.equal(firstPage.url.searchParams.has("query"), false);
-  assert.equal(firstPage.url.searchParams.get("availability"), "Available");
-  assert.equal(firstPage.url.searchParams.get("limit"), "20");
+  assert.equal(firstPage.url.searchParams.has("availability"), false);
+  assert.equal(firstPage.url.searchParams.has("mappedOnly"), false);
   assert.equal(
     browse.some((request) =>
       request.url.pathname.startsWith("/api/client-v1/orders"),
@@ -4052,125 +4069,48 @@ async function routeSemantics(context: BrowserContext): Promise<void> {
     browse.some((request) => request.method !== "GET"),
     false,
   );
+  const registryHeaders = (
+    await registryTable.getByRole("columnheader").allTextContents()
+  ).map((text) => text.trim());
+  assert.deepEqual(registryHeaders, [
+    "Товар",
+    "Доступность",
+    "Фасовка",
+    "Закупка",
+    "Продажа",
+    "Варианты помола",
+    "Связь AROMA / скидка",
+    "",
+  ]);
+  for (const legacyControl of [
+    "Доступные",
+    "Следующая страница",
+    "Добавить",
+    "Найти",
+  ]) {
+    assert.equal(
+      await page
+        .getByRole("button", { name: legacyControl, exact: true })
+        .count(),
+      0,
+      `реестр не должен показывать legacy-контрол ${legacyControl}`,
+    );
+  }
+  assert.equal(await page.getByLabel("Скидка поставщика").count(), 0);
+  assert.equal(await page.getByLabel("Доступность").count(), 0);
   assert.equal(await page.getByLabel("Количество для Капучино").count(), 0);
   assert.equal(await page.getByLabel("Помол для Капучино").count(), 0);
   assert.equal(
-    await page.getByRole("button", { name: "Добавить", exact: true }).count(),
+    await page
+      .getByRole("link", { name: "Выбрать клиента и создать заказ" })
+      .count(),
     0,
   );
-  await page
-    .getByRole("link", { name: "Выбрать клиента и создать заказ" })
-    .waitFor();
-  await page.getByRole("button", { name: "Следующая страница" }).click();
-  await expect(page).toHaveURL(
-    (url) => url.searchParams.get("cursor") === "catalog-next-page",
-  );
-  await expect
-    .poll(() =>
-      requests.some(
-        (request) =>
-          request.url.pathname === "/api/client-v1/catalog/products" &&
-          request.url.searchParams.get("cursor") === "catalog-next-page" &&
-          !request.url.searchParams.has("query"),
-      ),
-    )
-    .toBe(true);
-  const discountFilter = page.getByLabel("Скидка поставщика");
-  await discountFilter.selectOption("3500");
-  await page.getByRole("button", { name: "Найти" }).click();
-  await expect(page).toHaveURL(
-    (url) =>
-      url.searchParams.get("supplierDiscountBasisPoints") === "3500" &&
-      !url.searchParams.has("cursor"),
-  );
-  await expect
-    .poll(() =>
-      requests.some(
-        (request) =>
-          request.url.pathname === "/api/client-v1/catalog/products" &&
-          request.url.searchParams.get("supplierDiscountBasisPoints") ===
-            "3500" &&
-          !request.url.searchParams.has("cursor"),
-      ),
-    )
-    .toBe(true);
-  await page.getByRole("heading", { name: "Товар 3500" }).waitFor();
-  await page.getByRole("button", { name: "Следующая страница" }).click();
-  await expect(page).toHaveURL(
-    (url) =>
-      url.searchParams.get("supplierDiscountBasisPoints") === "3500" &&
-      url.searchParams.get("cursor") === "catalog-next-page",
-  );
-  await expect
-    .poll(() =>
-      requests.some(
-        (request) =>
-          request.url.pathname === "/api/client-v1/catalog/products" &&
-          request.url.searchParams.get("supplierDiscountBasisPoints") ===
-            "3500" &&
-          request.url.searchParams.get("cursor") === "catalog-next-page",
-      ),
-    )
-    .toBe(true);
-  await page.getByRole("heading", { name: "Товар 3500 страница 2" }).waitFor();
-  await discountFilter.selectOption("1000");
-  await page.getByRole("button", { name: "Найти" }).click();
-  await expect(page).toHaveURL(
-    (url) =>
-      url.searchParams.get("supplierDiscountBasisPoints") === "1000" &&
-      !url.searchParams.has("cursor"),
-  );
-  await expect
-    .poll(() =>
-      requests.some(
-        (request) =>
-          request.url.pathname === "/api/client-v1/catalog/products" &&
-          request.url.searchParams.get("supplierDiscountBasisPoints") ===
-            "1000" &&
-          !request.url.searchParams.has("cursor"),
-      ),
-    )
-    .toBe(true);
-  await page.getByRole("heading", { name: "Товар 1000" }).waitFor();
-  await page.goBack({ waitUntil: "networkidle" });
-  await expect(discountFilter).toHaveValue("3500");
-  await page.getByRole("heading", { name: "Товар 3500 страница 2" }).waitFor();
-  await expect(page).toHaveURL(
-    (url) => url.searchParams.get("cursor") === "catalog-next-page",
-  );
-  await page.goForward({ waitUntil: "networkidle" });
-  await expect(discountFilter).toHaveValue("1000");
-  await page.getByRole("heading", { name: "Товар 1000" }).waitFor();
-  await page.getByRole("textbox", { name: "Название товара" }).fill("кофе");
-  await expect(page).toHaveURL(
-    (url) =>
-      url.searchParams.get("q") === "кофе" &&
-      url.searchParams.get("supplierDiscountBasisPoints") === "1000" &&
-      !url.searchParams.has("cursor"),
-  );
-  await expect
-    .poll(() =>
-      requests.some(
-        (request) =>
-          request.url.pathname === "/api/client-v1/catalog/products" &&
-          request.url.searchParams.get("query") === "кофе" &&
-          request.url.searchParams.get("supplierDiscountBasisPoints") ===
-            "1000",
-      ),
-    )
-    .toBe(true);
-  await page.getByRole("textbox", { name: "Название товара" }).fill("");
-  await expect(page).toHaveURL((url) => !url.searchParams.has("q"));
-  await discountFilter.selectOption("");
-  await page.getByRole("button", { name: "Найти" }).click();
-  await expect(page).toHaveURL(
-    (url) => !url.searchParams.has("supplierDiscountBasisPoints"),
-  );
-  await page.getByRole("button", { name: "Следующая страница" }).click();
-  await expect(page).toHaveURL(
-    (url) => url.searchParams.get("cursor") === "catalog-next-page",
-  );
-  await page.getByRole("textbox", { name: "Название товара" }).fill("кофе");
+
+  const registrySearch = page.getByRole("textbox", {
+    name: "Название или категория",
+  });
+  await registrySearch.fill("кофе");
   await expect(page).toHaveURL((url) => url.searchParams.get("q") === "кофе");
   await expect
     .poll(() =>
@@ -4178,45 +4118,66 @@ async function routeSemantics(context: BrowserContext): Promise<void> {
         (request) =>
           request.url.pathname === "/api/client-v1/catalog/products" &&
           request.url.searchParams.get("query") === "кофе" &&
-          !request.url.searchParams.has("cursor"),
+          request.url.searchParams.get("includeCounts") === "true" &&
+          request.url.searchParams.get("limit") === "50",
       ),
     )
     .toBe(true);
-  assert.equal(new URL(page.url()).searchParams.has("cursor"), false);
-  assert.equal(new URL(page.url()).searchParams.has("orderRef"), false);
-  await page.getByRole("textbox", { name: "Название товара" }).fill("");
-  await page.evaluate(
-    () =>
-      new Promise<void>((resolve) => {
-        window.addEventListener("popstate", () => resolve(), { once: true });
-        window.history.pushState(window.history.state, "", "/app/catalog");
-        window.history.back();
-      }),
+
+  const singleCharacterStart = requests.length;
+  await registrySearch.fill("к");
+  await page.getByText("Введите не менее двух символов.").waitFor();
+  await page.waitForTimeout(500);
+  assert.equal(
+    requests
+      .slice(singleCharacterStart)
+      .filter(
+        (request) => request.url.pathname === "/api/client-v1/catalog/products",
+      ).length,
+    0,
+    "один символ не должен запускать запрос",
   );
-  await expect(page).toHaveURL((url) => url.searchParams.get("q") === "кофе");
-  await expect(
-    page.getByRole("textbox", { name: "Название товара" }),
-  ).toHaveValue("кофе");
-  await page.getByRole("textbox", { name: "Название товара" }).fill("");
+
+  await registrySearch.fill("");
   await expect(page).toHaveURL((url) => !url.searchParams.has("q"));
-  await page.goBack({ waitUntil: "networkidle" });
-  await expect(page).toHaveURL((url) => url.searchParams.get("q") === "кофе");
-  await expect(
-    page.getByRole("textbox", { name: "Название товара" }),
-  ).toHaveValue("кофе");
-  await page.goForward({ waitUntil: "networkidle" });
-  await expect(page).toHaveURL((url) => !url.searchParams.has("q"));
-  await expect(
-    page.getByRole("textbox", { name: "Название товара" }),
-  ).toHaveValue("");
-  await page.getByRole("button", { name: "Следующая страница" }).click();
-  await page.getByLabel("Доступность").selectOption("Stopped");
-  await page.getByRole("button", { name: "Найти" }).click();
+  await page.getByRole("button", { name: "Кофе", exact: true }).click();
   await expect(page).toHaveURL(
-    (url) =>
-      url.searchParams.get("availability") === "Stopped" &&
-      !url.searchParams.has("cursor"),
+    (url) => url.searchParams.get("family") === "coffee",
   );
+  await expect
+    .poll(() =>
+      requests.some(
+        (request) =>
+          request.url.pathname === "/api/client-v1/catalog/products" &&
+          request.url.searchParams.get("family") === "coffee",
+      ),
+    )
+    .toBe(true);
+  assert.equal(
+    await page
+      .getByRole("button", { name: "Кофе", exact: true })
+      .getAttribute("aria-pressed"),
+    "true",
+  );
+  await page.getByRole("button", { name: "Все", exact: true }).click();
+  await expect(page).toHaveURL((url) => !url.searchParams.has("family"));
+
+  // изменения q не плодят записи истории: реестр заменяет запись, а не пушит
+  const historyLength = await page.evaluate(() => window.history.length);
+  await registrySearch.fill("кофе");
+  await expect(page).toHaveURL((url) => url.searchParams.get("q") === "кофе");
+  assert.equal(
+    await page.evaluate(() => window.history.length),
+    historyLength,
+    "поиск не должен добавлять записи истории",
+  );
+  await page.goBack({ waitUntil: "networkidle" });
+  await expect(page).toHaveURL((url) => url.pathname === "/app/orders/new");
+  await page.goForward({ waitUntil: "networkidle" });
+  await expect(page).toHaveURL((url) => url.searchParams.get("q") === "кофе");
+  await expect(registrySearch).toHaveValue("кофе");
+  await registrySearch.fill("");
+  await expect(page).toHaveURL((url) => !url.searchParams.has("q"));
   assert.equal(telemetry.quoteRequests.length, 0);
   assert.equal(telemetry.putRequests.length, 0);
 
@@ -4323,6 +4284,182 @@ async function routeSemantics(context: BrowserContext): Promise<void> {
 
   await page.goto(`${origin}/app/unknown`, { waitUntil: "networkidle" });
   await page.getByRole("heading", { name: "Маршрут не найден" }).waitFor();
+  await page.close();
+}
+
+async function catalogRegistryAndProductCard(
+  context: BrowserContext,
+): Promise<void> {
+  const page = await context.newPage();
+  await installCommonMocks(page, {
+    catalogManyGrinds: true,
+    multipleCatalogProducts: true,
+  });
+  const registryRequests: Array<URLSearchParams> = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.pathname === "/api/client-v1/catalog/products")
+      registryRequests.push(url.searchParams);
+  });
+  await page.goto(`${origin}/app/catalog`, { waitUntil: "networkidle" });
+  await page.getByRole("heading", { name: "Товары", exact: true }).waitFor();
+  const table = page.getByRole("table", { name: "Товары" });
+  const coffeeRow = table
+    .getByRole("row")
+    .filter({ hasText: "Капучино" })
+    .first();
+  await coffeeRow.waitFor();
+
+  // a1: счётчик вариантов и первые два названия с +N
+  await expect(
+    coffeeRow.getByText("10 вариантов", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    coffeeRow.getByText("Помол 1 · Помол 2 · +8", { exact: true }),
+  ).toBeVisible();
+  // a2: доступность, фасовка, закупка/продажа и скидки — из серверного ответа
+  await expect(coffeeRow.getByText("Доступен", { exact: true })).toBeVisible();
+  await expect(coffeeRow.getByText("180,15 ₽", { exact: true })).toBeVisible();
+  await expect(coffeeRow.getByText("235,90 ₽", { exact: true })).toBeVisible();
+  await expect(
+    coffeeRow.getByText("Есть привязка", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    coffeeRow.getByText("Скидка 35% / 12,34% · есть условия", { exact: true }),
+  ).toBeVisible();
+  assert.equal(
+    await page.getByRole("combobox", { name: /Помол/u }).count(),
+    0,
+    "реестр не показывает выпадающий список помола",
+  );
+
+  // плотность — общий контрол оболочки, строки реестра сжимаются
+  const standardBox = await coffeeRow.boundingBox();
+  assert.ok(standardBox);
+  await page
+    .getByRole("group", { name: "Плотность реестров" })
+    .getByRole("button", { name: "Плотная", exact: true })
+    .click();
+  const tightBox = await coffeeRow.boundingBox();
+  assert.ok(tightBox);
+  assert.ok(
+    tightBox.height < standardBox.height,
+    `плотная строка должна быть ниже: ${tightBox.height} < ${standardBox.height}`,
+  );
+  await page
+    .getByRole("group", { name: "Плотность реестров" })
+    .getByRole("button", { name: "Обычная", exact: true })
+    .click();
+
+  // a2: поиск и чипы меняют серверный запрос
+  await page
+    .getByRole("textbox", { name: "Название или категория" })
+    .fill("кап");
+  await expect
+    .poll(() =>
+      registryRequests.some(
+        (params) =>
+          params.get("query") === "кап" &&
+          params.get("includeCounts") === "true" &&
+          params.get("limit") === "50",
+      ),
+    )
+    .toBe(true);
+  await page.getByRole("button", { name: "Кофе", exact: true }).click();
+  await expect
+    .poll(() =>
+      registryRequests.some((params) => params.get("family") === "coffee"),
+    )
+    .toBe(true);
+  await page.getByRole("button", { name: "Все", exact: true }).click();
+
+  // a1: раскрытие строки показывает все названия сеткой, без <select>
+  await coffeeRow.click();
+  const expanded = table
+    .getByRole("row")
+    .filter({ hasText: "Капучино" })
+    .first();
+  await expect(expanded).toHaveAttribute("aria-expanded", "true");
+  const grindList = table.getByRole("list", {
+    name: "Доступные варианты помола",
+  });
+  await expect(grindList.getByRole("listitem")).toHaveCount(10);
+  await expect(grindList.getByText("Помол 1", { exact: true })).toBeVisible();
+  await expect(grindList.getByText("Помол 10", { exact: true })).toBeVisible();
+  assert.equal(
+    await table.getByRole("combobox").count(),
+    0,
+    "раскрытие не использует выпадающий список помола",
+  );
+
+  // a4: 1440x900 и 800x900, страница не скроллится по горизонтали
+  for (const width of [1440, 800]) {
+    await page.setViewportSize({ width, height: 900 });
+    const geometry = await page.evaluate(() => {
+      const scroll = document.querySelector(".catalog-table-scroll");
+      return {
+        clientWidth: document.documentElement.clientWidth,
+        pageScrollWidth: document.documentElement.scrollWidth,
+        tableClientWidth: scroll?.clientWidth ?? 0,
+        tableScrollWidth: scroll?.scrollWidth ?? 0,
+        detailColumns: getComputedStyle(
+          document.querySelector(".product-detail") as Element,
+        ).gridTemplateColumns,
+      };
+    });
+    assert.ok(
+      geometry.pageScrollWidth <= geometry.clientWidth + 1,
+      `${width}px: страница не должна расширяться ${JSON.stringify(geometry)}`,
+    );
+    if (width === 800) {
+      assert.ok(
+        geometry.tableScrollWidth > geometry.tableClientWidth,
+        `800px: горизонтальный скролл остаётся внутри таблицы ${JSON.stringify(geometry)}`,
+      );
+      assert.equal(
+        geometry.detailColumns.split(" ").length,
+        1,
+        `800px: раскрытие в одну колонку (${geometry.detailColumns})`,
+      );
+    } else {
+      assert.ok(
+        geometry.tableScrollWidth <= geometry.tableClientWidth + 1,
+        `1440px: таблица помещается без внутреннего скролла ${JSON.stringify(geometry)}`,
+      );
+    }
+    await capture(page, `catalog-registry-${width}.png`);
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+
+  // a1/a3: карточка товара по deep-link и все помолы сеткой
+  await page.getByRole("button", { name: "Карточка", exact: true }).click();
+  await page.getByRole("heading", { name: "Капучино" }).waitFor();
+  assert.equal(
+    new URL(page.url()).pathname,
+    `/app/catalog/${productRef}/${variantRef}`,
+  );
+  const cardGrinds = page.getByRole("list", {
+    name: "Доступные варианты помола",
+  });
+  await expect(cardGrinds.getByRole("listitem")).toHaveCount(10);
+  await expect(cardGrinds.getByText("Помол 1", { exact: true })).toBeVisible();
+  assert.equal(await page.getByRole("combobox").count(), 0);
+
+  // a3: «Добавить в новый заказ» передаёт товар и вариант конструктору #419
+  await page
+    .getByRole("button", { name: "Добавить в новый заказ", exact: true })
+    .click();
+  await page.getByRole("heading", { name: "Новый заказ" }).waitFor();
+  const composerUrl = new URL(page.url());
+  assert.equal(composerUrl.pathname, "/app/orders/new");
+  assert.equal(composerUrl.searchParams.get("productRef"), productRef);
+  assert.equal(composerUrl.searchParams.get("variantRef"), variantRef);
+  await page.getByRole("textbox", { name: "Количество Капучино" }).waitFor();
+
+  // «Вернуться к списку» с карточки ведёт в реестр
+  await page.goBack({ waitUntil: "networkidle" });
+  await page.getByRole("link", { name: "Вернуться к списку" }).click();
+  await page.getByRole("heading", { name: "Товары", exact: true }).waitFor();
   await page.close();
 }
 
@@ -5812,6 +5949,8 @@ async function main(): Promise<void> {
       await happyPath(context);
     if (["all", "routes"].includes(group)) await newOrderComposer(context);
     if (["all", "routes"].includes(group))
+      await catalogRegistryAndProductCard(context);
+    if (["all", "routes"].includes(group))
       await newOrderCategoryFilters(context);
     if (["all", "routes"].includes(group)) {
       await emptyComposerBlocksDraft(context);
@@ -5950,7 +6089,7 @@ export async function runServedBrowser(
     await page.getByRole("heading", { name: "Клиенты", exact: true }).waitFor();
     for (const [route, heading] of [
       ["/app/customers", "Клиенты"],
-      ["/app/catalog", "Поиск товаров"],
+      ["/app/catalog", "Товары"],
       ["/app/orders", "Заказы"],
       ["/app/orders/new", "Новый заказ"],
       [`/app/orders/${orderRef}`, "Иван Петров"],
@@ -5958,7 +6097,7 @@ export async function runServedBrowser(
       assert.equal((await page.goto(`${base}${route}`))?.status(), 200);
       await page.getByText(heading!, { exact: true }).first().waitFor();
       if (route === "/app/catalog")
-        await page.getByRole("heading", { name: "Капучино" }).waitFor();
+        await page.getByRole("table", { name: "Товары" }).waitFor();
       assert.equal((await page.reload())?.status(), 200);
       await page.getByText(heading!, { exact: true }).first().waitFor();
     }

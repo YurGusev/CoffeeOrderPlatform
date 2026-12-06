@@ -7,6 +7,7 @@ import {
 import type { BrowserSession } from "@coffee-platform/generated-edge-auth-v1";
 import type {
   CatalogProductSummary,
+  CatalogSearchResponse,
   CustomerCreateRequest,
   CustomerResponse,
   OrderCardResponse,
@@ -233,14 +234,21 @@ export function useCatalogSearch(
       const session = captureApplicationSession(actorRef);
       try {
         const result = await api.searchCatalog(
-          input.q,
-          input.availability,
-          input.supplierDiscountBasisPoints,
-          input.cursor,
+          {
+            availability: input.availability,
+            ...(input.categoryCode ? { categoryCode: input.categoryCode } : {}),
+            ...(input.cursor ? { cursor: input.cursor } : {}),
+            ...(input.family ? { family: input.family } : {}),
+            ...(input.mappedOnly ? { mappedOnly: input.mappedOnly } : {}),
+            q: input.q,
+            ...(input.supplierDiscountBasisPoints
+              ? {
+                  supplierDiscountBasisPoints:
+                    input.supplierDiscountBasisPoints,
+                }
+              : {}),
+          },
           signal,
-          input.mappedOnly,
-          input.categoryCode,
-          input.family,
         );
         assertApplicationSession(session);
         return result;
@@ -252,6 +260,107 @@ export function useCatalogSearch(
     },
     queryKey,
     staleTime: 30_000,
+  });
+}
+
+export type CatalogRegistryInput = Readonly<{
+  family?: "coffee" | "tea";
+  q: string;
+}>;
+
+export type CatalogRegistryData = Readonly<{
+  countsByAvailability?: CatalogSearchResponse["countsByAvailability"];
+  items: CatalogProductSummary[];
+  snapshotRevision: string;
+  truncated: boolean;
+}>;
+
+const catalogRegistryPageSize = 10;
+
+function catalogRegistryQueryOptions(
+  actorRef: string,
+  input: CatalogRegistryInput,
+) {
+  const queryKey = queryKeys.catalogRegistry(input);
+  return {
+    queryKey,
+    queryFn: async ({
+      client,
+      signal,
+    }: {
+      client: QueryClient;
+      signal: AbortSignal;
+    }): Promise<CatalogRegistryData> => {
+      const session = captureApplicationSession(actorRef);
+      try {
+        const items: CatalogProductSummary[] = [];
+        let cursor: string | undefined;
+        let counts: CatalogSearchResponse["countsByAvailability"];
+        let snapshotRevision = "";
+        let truncated = false;
+        for (let page = 0; ; page += 1) {
+          const result = await api.searchCatalog(
+            {
+              ...(cursor ? { cursor } : {}),
+              ...(input.family ? { family: input.family } : {}),
+              includeCounts: true,
+              limit: "50",
+              q: input.q,
+            },
+            signal,
+          );
+          if (page === 0) {
+            counts = result.countsByAvailability;
+            snapshotRevision = result.snapshotRevision;
+          }
+          items.push(...result.items);
+          if (!result.nextCursor) break;
+          if (page + 1 >= catalogRegistryPageSize) {
+            truncated = true;
+            break;
+          }
+          cursor = result.nextCursor;
+        }
+        assertApplicationSession(session);
+        return {
+          ...(counts ? { countsByAvailability: counts } : {}),
+          items,
+          snapshotRevision,
+          truncated,
+        };
+      } catch (error) {
+        const previousError = client.getQueryState(queryKey)?.error;
+        if (isForbiddenSearchError(previousError)) throw previousError;
+        throw error;
+      }
+    },
+    staleTime: 30_000,
+  };
+}
+
+export function useCatalogRegistry(
+  actorRef: string,
+  input: CatalogRegistryInput,
+  enabled = true,
+) {
+  return useQuery({
+    ...catalogRegistryQueryOptions(actorRef, input),
+    enabled: enabled && (input.q.length === 0 || input.q.length >= 2),
+  });
+}
+
+export function useCatalogProductRow(
+  actorRef: string,
+  productRef: string,
+  variantRef: string,
+) {
+  return useQuery({
+    ...catalogRegistryQueryOptions(actorRef, { q: "" }),
+    select: (data: CatalogRegistryData) =>
+      data.items.find(
+        (item) =>
+          item.productRef === productRef && item.variantRef === variantRef,
+      ) ?? null,
   });
 }
 
