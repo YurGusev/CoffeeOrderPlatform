@@ -51,6 +51,15 @@ export type CustomerOrderInput = {
   state: 'Active' | 'Inactive';
 };
 
+export type CustomerExistenceItem = {
+  customerRef: IdentifiersV1SchemaCustomerRef;
+  exists: boolean;
+};
+
+export type CustomerExistenceResponse = {
+  items: Array<CustomerExistenceItem>;
+};
+
 export type CatalogPricingInput = {
   productRef: IdentifiersV1SchemaProductRef;
   variantRef: IdentifiersV1SchemaVariantRef;
@@ -356,9 +365,15 @@ export type ErrorInternalError = ProblemDetailsV1SchemaProblemDetails & {
 
 export type IdentifiersV1SchemaCustomerRef = string;
 
+export type ItemRef = string;
+
+export type MessageId = string;
+
 export type IdentifiersV1SchemaOfferRef = string;
 
 export type IdentifiersV1SchemaOperationRef = string;
+
+export type OrderRef = string;
 
 export type PolicyVersionRef = string;
 
@@ -375,6 +390,41 @@ export type Uuid2 = string;
 export type IdentifiersV1SchemaVariantRef = string;
 
 export type IdentifiersV1SchemaVersion = string;
+
+export type AllocationRef = string;
+
+export type AllocationStatus = 'Pending' | 'Review' | 'Applied';
+
+export type ArtifactByteSize = string;
+
+export type ArtifactRef = string;
+
+export type InvoiceRef = string;
+
+export type ProfileName = string;
+
+export type Sequence = string;
+
+export type WholesaleOrderRef = string;
+
+export type Aggregate = {
+  type: string;
+  ref: string;
+  version: IdentifiersV1SchemaVersion;
+};
+
+export type MessageEnvelope = {
+  envelopeVersion: '1';
+  messageId: MessageId;
+  messageType: string;
+  occurredAt: MoneyVersionTimeV1SchemaTimestamp;
+  producer: string;
+  correlationId: Uuid2;
+  causationId: MessageId | null;
+  traceparent: MoneyVersionTimeV1SchemaTraceparent;
+  aggregate: Aggregate;
+  payload: unknown;
+};
 
 export type MoneyVersionTimeV1SchemaCurrency = 'RUB';
 
@@ -409,7 +459,70 @@ export type ProblemError = {
   field?: string;
 };
 
+/**
+ * InvoiceMaterializationRequested.v1
+ */
+export type InvoiceMaterializationRequestedV1Schema = MessageEnvelope & {
+  messageType: 'InvoiceMaterializationRequested.v1';
+  producer: 'orders-checkout-worker';
+  aggregate: Aggregate & {
+    type?: 'CheckoutSnapshot';
+    ref?: IdentifiersV1SchemaSnapshotRef;
+  };
+  payload: {
+    invoiceOperationRef: IdentifiersV1SchemaOperationRef;
+    checkoutSnapshotRef: IdentifiersV1SchemaSnapshotRef;
+    wholesaleSnapshotRef: IdentifiersV1SchemaSnapshotRef;
+    profileName: ProfileName;
+    checkoutVersion: IdentifiersV1SchemaVersion;
+    convergenceProofHash: HashSha256;
+    currency: MoneyVersionTimeV1SchemaCurrency;
+    allocationManifest: {
+      artifactRef: ArtifactRef;
+      sha256: HashSha256;
+      byteSize: ArtifactByteSize;
+      schemaVersion: 1;
+    };
+    wholesaleOrderSnapshot: {
+      wholesaleOrderRef: WholesaleOrderRef;
+      wholesaleOrderNumber?: string | null;
+      observedAtUtc: MoneyVersionTimeV1SchemaTimestamp;
+    };
+  };
+};
+
+/**
+ * InvoiceOrderAllocationsChanged.v1
+ */
+export type InvoiceOrderAllocationsChangedV1Schema = MessageEnvelope & {
+  messageType: 'InvoiceOrderAllocationsChanged.v1';
+  producer: 'invoices-command-handler';
+  aggregate: Aggregate & {
+    type?: 'Invoice';
+    ref?: InvoiceRef;
+    version?: Sequence;
+  };
+  payload: {
+    invoiceRef: InvoiceRef;
+    sequence: Sequence;
+    allocations: Array<unknown & {
+      orderRef: OrderRef;
+      orderItemRef: ItemRef;
+      allocationRef: AllocationRef;
+      quantity: MoneyVersionTimeV1SchemaQuantityDecimal;
+      allocatedMinor: MoneyVersionTimeV1SchemaMoneyMinor | null;
+      currency: MoneyVersionTimeV1SchemaCurrency;
+      allocationStatus: AllocationStatus;
+    }>;
+  };
+};
+
 export type CustomerRef2 = IdentifiersV1SchemaCustomerRef;
+
+/**
+ * Customer reference to verify; repeat for a bounded batch. Duplicates are rejected.
+ */
+export type CustomerExistenceRefs = Array<IdentifiersV1SchemaCustomerRef>;
 
 export type ProductRef2 = IdentifiersV1SchemaProductRef;
 
@@ -467,6 +580,52 @@ export type GetCustomerOrderInputResponses = {
 };
 
 export type GetCustomerOrderInputResponse = GetCustomerOrderInputResponses[keyof GetCustomerOrderInputResponses];
+
+export type GetCustomerExistenceData = {
+  body?: never;
+  headers?: {
+    'X-Correlation-ID'?: Uuid2;
+    traceparent?: MoneyVersionTimeV1SchemaTraceparent;
+  };
+  path?: never;
+  query: {
+    /**
+     * Customer reference to verify; repeat for a bounded batch. Duplicates are rejected.
+     */
+    customerRef: Array<IdentifiersV1SchemaCustomerRef>;
+  };
+  url: '/api/internal-v1/customer-existence';
+};
+
+export type GetCustomerExistenceErrors = {
+  /**
+   * Request, path, or signed context validation failed.
+   */
+  400: ErrorValidationFailed;
+  /**
+   * A valid mTLS service identity is required.
+   */
+  401: ErrorServiceAuthenticationRequired;
+  /**
+   * Caller, audience, operation, or delegation context is invalid.
+   */
+  403: ErrorServiceDelegationInvalid;
+  /**
+   * Safe unexpected error.
+   */
+  500: ErrorInternalError;
+};
+
+export type GetCustomerExistenceError = GetCustomerExistenceErrors[keyof GetCustomerExistenceErrors];
+
+export type GetCustomerExistenceResponses = {
+  /**
+   * Existence per requested customer reference, in request order.
+   */
+  200: CustomerExistenceResponse;
+};
+
+export type GetCustomerExistenceResponse = GetCustomerExistenceResponses[keyof GetCustomerExistenceResponses];
 
 export type GetCatalogPricingInputData = {
   body?: never;

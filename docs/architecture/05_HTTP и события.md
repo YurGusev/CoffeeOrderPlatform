@@ -82,6 +82,7 @@ flowchart LR
 | client | `POST /api/client-v1/customers` | `createCustomer` | Customer / browser через public | bearer actor | `Idempotency-Key`, replay-only; owner default deadline | `201`; RFC 9457 `400/401/403/409/410/500/503` |
 | client | `GET /api/client-v1/customers?query=&limit=&cursor=` | `searchCustomers` | Customer / browser | bearer actor | read, cursor-signed; no idempotency | `200`; `400/401/403/500` |
 | client | `GET /api/client-v1/catalog/products?...` | `searchCatalogProducts` | Catalog / browser | bearer actor | read, cursor/snapshot | `200`; `400/401/403/503` |
+| client | `GET /api/client-v1/catalog/products/{productRef}/variants/{variantRef}` | `getCatalogProductVariant` | Catalog / browser | bearer actor | read; одна active revision | `200`; `400/401/403/404/503` |
 | client | `POST /api/client-v1/pricing/quotes` | `createPricingQuote` | Pricing / browser | bearer actor | idempotency + replay-only; quote expiry/hash | `201`; `400/401/403/404/409/410/500/503` |
 | client | `POST /api/client-v1/orders/drafts` | `createOrderDraft` | Orders / browser | bearer actor | idempotency + replay-only | `201`; `400/401/403/404/409/410/500/503` |
 | client | `PUT /api/client-v1/orders/{orderRef}/items/{itemRef}` | `upsertOrderItem` | Orders / browser | bearer actor | idempotency + expected owner version in body; replay-only | `200`; `400/401/403/404/409/410/500/503` |

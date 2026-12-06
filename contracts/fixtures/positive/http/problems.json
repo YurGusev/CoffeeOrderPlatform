@@ -862,5 +862,144 @@
       "correlationId": "11111111-1111-4111-8111-111111111111",
       "errors": []
     }
+  },
+  {
+    "document": "client-v1",
+    "operationId": "deleteOrder",
+    "status": 409,
+    "schema": "ErrorOrderDeleteForbidden",
+    "body": {
+      "type": "about:blank",
+      "title": "ORDER_DELETE_FORBIDDEN",
+      "status": 409,
+      "code": "ORDER_DELETE_FORBIDDEN",
+      "detail": "Only Draft orders can be deleted",
+      "instance": "/api/client-v1/orders/ord_01ARZ3NDEKTSV4RRFFQ69G5FAV/commands/delete",
+      "correlationId": "11111111-1111-4111-8111-111111111111",
+      "errors": [
+        {
+          "code": "ORDER_NOT_DRAFT",
+          "message": "Only Draft orders can be deleted"
+        },
+        {
+          "code": "ORDER_CONFIRMED_DURABLE",
+          "message": "Confirmed orders are durable records"
+        },
+        {
+          "code": "INVOICE_PAYMENT_FREEZE_PROJECTION_ABSENT",
+          "message": "Orders does not observe invoice/payment/freeze"
+        }
+      ]
+    }
+  },
+  {
+    "document": "client-v1",
+    "operationId": "returnOrderToDraft",
+    "status": 409,
+    "schema": "ErrorOrderTransitionForbidden",
+    "body": {
+      "type": "about:blank",
+      "title": "ORDER_TRANSITION_FORBIDDEN",
+      "status": 409,
+      "code": "ORDER_TRANSITION_FORBIDDEN",
+      "detail": "Confirmed orders cannot return to Draft",
+      "instance": "/api/client-v1/orders/ord_01ARZ3NDEKTSV4RRFFQ69G5FAV/commands/return-to-draft",
+      "correlationId": "11111111-1111-4111-8111-111111111111",
+      "errors": [
+        {
+          "code": "CONFIRMED_TO_DRAFT_FORBIDDEN",
+          "message": "Confirmed orders cannot return to Draft"
+        }
+      ]
+    }
+  },
+  {
+    "document": "client-v1",
+    "operationId": "returnOrderToDraft",
+    "status": 409,
+    "schema": "ErrorReturnToDraftNotApplicable",
+    "body": {
+      "type": "about:blank",
+      "title": "RETURN_TO_DRAFT_NOT_APPLICABLE",
+      "status": 409,
+      "code": "RETURN_TO_DRAFT_NOT_APPLICABLE",
+      "detail": "Order is already a Draft",
+      "instance": "/api/client-v1/orders/ord_01ARZ3NDEKTSV4RRFFQ69G5FAV/commands/return-to-draft",
+      "correlationId": "11111111-1111-4111-8111-111111111111",
+      "errors": [
+        {
+          "code": "RETURN_TO_DRAFT_NOT_APPLICABLE",
+          "message": "Order is already a Draft"
+        }
+      ]
+    }
+  },
+  {
+    "document": "client-v1",
+    "operationId": "markOrderPaid",
+    "status": 409,
+    "schema": "ErrorMarkPaidNotApplicable",
+    "body": {
+      "type": "about:blank",
+      "title": "MARK_PAID_NOT_APPLICABLE",
+      "status": 409,
+      "code": "MARK_PAID_NOT_APPLICABLE",
+      "detail": "Only Confirmed orders can be marked paid",
+      "instance": "/api/client-v1/orders/ord_01ARZ3NDEKTSV4RRFFQ69G5FAV/commands/mark-paid",
+      "correlationId": "11111111-1111-4111-8111-111111111111",
+      "errors": [
+        {
+          "code": "MARK_PAID_NOT_APPLICABLE",
+          "message": "Only Confirmed orders can be marked paid"
+        }
+      ]
+    }
+  },
+  {
+    "document": "client-v1",
+    "operationId": "markOrderPaid",
+    "status": 409,
+    "schema": "ErrorPaymentEvidenceRequired",
+    "body": {
+      "type": "about:blank",
+      "title": "PAYMENT_EVIDENCE_REQUIRED",
+      "status": 409,
+      "code": "PAYMENT_EVIDENCE_REQUIRED",
+      "detail": "paymentEvidenceRef from Payments is required",
+      "instance": "/api/client-v1/orders/ord_01ARZ3NDEKTSV4RRFFQ69G5FAV/commands/mark-paid",
+      "correlationId": "11111111-1111-4111-8111-111111111111",
+      "errors": [
+        {
+          "code": "PAYMENT_EVIDENCE_REF",
+          "message": "paymentEvidenceRef from Payments is required",
+          "field": "paymentEvidenceRef"
+        }
+      ]
+    }
+  },
+  {
+    "document": "client-v1",
+    "operationId": "markOrderPaid",
+    "status": 409,
+    "schema": "ErrorPaymentsIntegrationUnavailable",
+    "body": {
+      "type": "about:blank",
+      "title": "PAYMENTS_INTEGRATION_UNAVAILABLE",
+      "status": 409,
+      "code": "PAYMENTS_INTEGRATION_UNAVAILABLE",
+      "detail": "Payment proof cannot be verified: Payments service/contract is absent",
+      "instance": "/api/client-v1/orders/ord_01ARZ3NDEKTSV4RRFFQ69G5FAV/commands/mark-paid",
+      "correlationId": "11111111-1111-4111-8111-111111111111",
+      "errors": [
+        {
+          "code": "PAYMENTS_SERVICE_ABSENT",
+          "message": "Payments service is absent"
+        },
+        {
+          "code": "PAYMENT_PROOF_CONTRACT_ABSENT",
+          "message": "Payment proof contract is absent"
+        }
+      ]
+    }
   }
 ]

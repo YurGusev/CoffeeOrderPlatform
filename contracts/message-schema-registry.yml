@@ -1,0 +1,148 @@
+# This file is auto-generated from contracts/manifest.yaml; do not edit.
+schemaVersion: 1
+messages:
+  - messageType: AromaConvergenceChanged.v1
+    topic: coffee.aroma.cart.events.v1
+    kind: event
+    owner: orders
+    key: cartScopeRef
+    producers:
+      - aroma-convergence
+    consumers:
+      - orders-aroma-preparation
+    replayPolicy: consumer-specific
+    compatibility: versioned
+    pii: none
+    schema: contracts/schemas/events/aroma-convergence-changed.v1.schema.json
+  - messageType: AromaConvergenceRequested.v1
+    topic: coffee.aroma.cart.commands.v1
+    kind: command
+    owner: orders
+    key: cartScopeRef
+    producers:
+      - orders-service
+      - orders-aroma-preparation
+    consumers:
+      - aroma-convergence
+    replayPolicy: external-side-effect-controlled
+    compatibility: versioned
+    pii: none
+    schema: contracts/schemas/events/aroma-convergence-requested.v1.schema.json
+  - messageType: AromaObservationChanged.v1
+    topic: coffee.aroma.cart.events.v1
+    kind: event
+    owner: orders
+    key: cartScopeRef
+    producers:
+      - aroma-observer
+      - aroma-convergence
+    consumers:
+      - orders-aroma-preparation
+    replayPolicy: consumer-specific
+    compatibility: versioned
+    pii: none
+    schema: contracts/schemas/events/aroma-observation-changed.v1.schema.json
+  - messageType: CatalogMappingChanged.v2
+    topic: coffee.catalog.mapping.v2
+    kind: event
+    owner: catalog
+    key: productRef
+    producers:
+      - catalog-activation-worker
+    consumers:
+      - orders-aroma-preparation
+    replayPolicy: projection-safe
+    compatibility: versioned
+    pii: none
+    schema: contracts/schemas/events/catalog-mapping-changed.v2.schema.json
+  - messageType: CatalogSnapshotActivated.v1
+    topic: coffee.catalog.snapshot.v1
+    kind: event
+    owner: catalog
+    key: supplierRef
+    producers:
+      - catalog-activation-worker
+    consumers: []
+    replayPolicy: projection-safe
+    compatibility: versioned
+    pii: none
+    schema: contracts/schemas/events/catalog-snapshot-activated.v1.schema.json
+  - messageType: InvoiceMaterializationRequested.v1
+    topic: coffee.invoices.commands.v1
+    kind: command
+    owner: invoices
+    key: checkoutSnapshotRef
+    producers:
+      - orders-checkout-worker
+    consumers:
+      - invoices-command-handler
+    replayPolicy: command-idempotent-controlled
+    compatibility: versioned
+    pii: none
+    schema: contracts/schemas/events/invoice-materialization-requested.v1.schema.json
+  - messageType: InvoiceOrderAllocationsChanged.v1
+    topic: coffee.invoices.events.v1
+    kind: event
+    owner: invoices
+    key: invoiceRef
+    producers:
+      - invoices-command-handler
+    consumers:
+      - orders-invoice-events
+    replayPolicy: consumer-specific
+    compatibility: versioned
+    pii: none
+    schema: contracts/schemas/events/invoice-order-allocations-changed.v1.schema.json
+  - messageType: OrderConfirmed.v1
+    topic: coffee.orders.lifecycle.v1
+    kind: event
+    owner: orders
+    key: orderRef
+    producers:
+      - orders-service
+    consumers:
+      - orders-aroma-preparation
+    replayPolicy: consumer-specific
+    compatibility: versioned
+    pii: none
+    schema: contracts/schemas/events/order-confirmed.v1.schema.json
+  - messageType: OrderDeleted.v1
+    topic: coffee.orders.lifecycle.v1
+    kind: event
+    owner: orders
+    key: orderRef
+    producers:
+      - orders-service
+    consumers:
+      - orders-aroma-preparation
+    replayPolicy: consumer-specific
+    compatibility: versioned
+    pii: none
+    schema: contracts/schemas/events/order-deleted.v1.schema.json
+  - messageType: OrderReconciliationRequested.v1
+    topic: coffee.orders.lifecycle.v1
+    kind: event
+    owner: orders
+    key: orderRef
+    producers:
+      - orders-service
+    consumers:
+      - orders-aroma-preparation
+    replayPolicy: consumer-specific
+    compatibility: versioned
+    pii: none
+    schema: contracts/schemas/events/order-reconciliation-requested.v1.schema.json
+  - messageType: RealtimeInvalidated.v1
+    topic: coffee.realtime.invalidate.v1
+    kind: event
+    owner: realtime
+    key: orderRef
+    producers:
+      - orders-service
+      - orders-aroma-preparation
+    consumers:
+      - realtime-gateway
+    replayPolicy: no-history-required
+    compatibility: versioned
+    pii: none
+    schema: contracts/schemas/events/realtime-invalidated.v1.schema.json

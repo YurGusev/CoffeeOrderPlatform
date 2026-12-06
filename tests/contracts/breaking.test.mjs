@@ -971,3 +971,119 @@ void test("breaking guard rejects removing the real envelope version const", asy
     /MessageEnvelope\.envelopeVersion: const changed/,
   );
 });
+
+void test("new recoverable command admits only evidence-backed terminal schemas", async () => {
+  const directory = await mkdtemp(
+    join(tmpdir(), "contracts-breaking-new-command-"),
+  );
+  const base = join(directory, "base");
+  const current = join(directory, "current");
+  const sourcePath = "contracts/openapi/client-v1.yaml";
+  const operationId = "deleteOrder";
+  const route = "/api/client-v1/orders/{orderRef}/commands/delete";
+  const previous = {
+    openapi: "3.2.0",
+    info: { title: "client", version: "1" },
+    paths: {},
+    "x-command-recovery": { terminalSchemas: {} },
+  };
+  const next = structuredClone(previous);
+  next.paths[route] = {
+    post: {
+      operationId,
+      "x-idempotency": { required: true },
+      responses: {
+        200: { $ref: "#/components/schemas/OrderDeletionResponse" },
+      },
+    },
+  };
+  next["x-command-recovery"].terminalSchemas[operationId] = [
+    "OrderDeletionResponse",
+  ];
+  const evidence = {
+    approvedCommandAdditions: [
+      {
+        schemaPath: sourcePath,
+        operationId,
+        terminalSchemas: ["OrderDeletionResponse"],
+        issue: 423,
+        fixture: "contracts/fixtures/positive/http/success.json",
+        fixtureCase: "OrderDeletionResponse",
+      },
+    ],
+  };
+  try {
+    for (const path of [base, current])
+      await mkdir(join(path, "contracts/openapi"), { recursive: true });
+    await mkdir(join(current, "contracts/fixtures/positive/http"), {
+      recursive: true,
+    });
+    await writeFile(join(base, sourcePath), yaml.dump(previous));
+    await writeFile(join(current, sourcePath), yaml.dump(next));
+    await writeFile(
+      join(current, "contracts/compatibility-evidence.yaml"),
+      yaml.dump(evidence),
+    );
+    await writeFile(
+      join(current, evidence.approvedCommandAdditions[0].fixture),
+      JSON.stringify([
+        {
+          document: "client-v1",
+          operationId,
+          status: 200,
+          schema: "OrderDeletionResponse",
+        },
+      ]),
+    );
+    const run = () =>
+      spawnSync(
+        process.execPath,
+        [
+          "scripts/contracts-breaking.mjs",
+          "--base",
+          base,
+          "--current",
+          current,
+        ],
+        { cwd: root, encoding: "utf8" },
+      );
+    const accepted = run();
+    assert.equal(accepted.status, 0, `${accepted.stdout}\n${accepted.stderr}`);
+
+    await writeFile(
+      join(current, "contracts/compatibility-evidence.yaml"),
+      yaml.dump({ approvedCommandAdditions: [] }),
+    );
+    const unapproved = run();
+    assert.notEqual(
+      unapproved.status,
+      0,
+      `${unapproved.stdout}\n${unapproved.stderr}`,
+    );
+    assert.match(
+      unapproved.stderr,
+      /new command deleteOrder recovery addition lacks approved evidence/,
+    );
+
+    const drifted = structuredClone(evidence);
+    drifted.approvedCommandAdditions[0].terminalSchemas.push(
+      "ErrorOrderNotFound",
+    );
+    await writeFile(
+      join(current, "contracts/compatibility-evidence.yaml"),
+      yaml.dump(drifted),
+    );
+    const mismatch = run();
+    assert.notEqual(
+      mismatch.status,
+      0,
+      `${mismatch.stdout}\n${mismatch.stderr}`,
+    );
+    assert.match(
+      mismatch.stderr,
+      /new command deleteOrder recovery evidence does not match terminalSchemas/,
+    );
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});

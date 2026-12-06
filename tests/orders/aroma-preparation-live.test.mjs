@@ -2497,3 +2497,76 @@ void test("Desired arithmetic never rounds physical units or overflows int64", a
     "1000",
   );
 });
+
+void test(
+  "live OrderDeleted.v1 is an inbox-marked durable no-op and redelivery is deduplicated",
+  live,
+  async () => {
+    await fixture(async (f) => {
+      const draft = ref("ord");
+      await f.query(
+        `INSERT INTO orders.orders(order_ref,customer_ref,customer_version,customer_display_name,customer_state,customer_state_proof_hash,created_by_actor_ref,last_modified_by_actor_ref)
+         VALUES($1,$2,1,'fixture','Active',$3,'fixture','fixture')`,
+        [draft, customer, "a".repeat(64)],
+      );
+      const messageId = ref("msg");
+      const deletedAt = new Date().toISOString();
+      const message = {
+        envelopeVersion: "1",
+        messageId,
+        messageType: "OrderDeleted.v1",
+        occurredAt: deletedAt,
+        producer: "orders-service",
+        correlationId: randomUUID(),
+        causationId: null,
+        traceparent: trace,
+        aggregate: { type: "Order", ref: draft, version: "1" },
+        payload: { orderRef: draft, orderVersion: "1", deletedAt },
+      };
+      const effects = async () =>
+        (
+          await f.read(
+            `SELECT
+               (SELECT count(*)::int FROM orders.order_aroma_projections WHERE order_ref=$1) AS projections,
+               (SELECT count(*)::int FROM orders.cart_desired_order_facts WHERE order_ref=$1) AS desired_facts,
+               (SELECT count(*)::int FROM orders.convergence_work) AS work,
+               (SELECT count(*)::int FROM orders.outbox_messages WHERE aggregate_ref=$1) AS outbox`,
+            [draft],
+          )
+        )[0];
+      const before = await effects();
+      assert.deepEqual(before, {
+        projections: 0,
+        desired_facts: 0,
+        work: 0,
+        outbox: 0,
+      });
+
+      await f.deliver(message, { groupId: "orders-aroma-preparation-v1" });
+      const inbox = await f.read(
+        "SELECT state FROM orders.inbox_messages WHERE message_id=$1",
+        [messageId],
+      );
+      assert.deepEqual(inbox, [{ state: "Processed" }]);
+      assert.deepEqual(
+        await effects(),
+        before,
+        "OrderDeleted.v1 must not create Desired, projections, work or outbox",
+      );
+
+      await f.deliver(message, { groupId: "orders-aroma-preparation-v1" });
+      assert.deepEqual(
+        await f.read(
+          "SELECT state FROM orders.inbox_messages WHERE message_id=$1",
+          [messageId],
+        ),
+        [{ state: "Processed" }],
+      );
+      assert.deepEqual(
+        await effects(),
+        before,
+        "redelivered OrderDeleted.v1 must stay a no-op",
+      );
+    });
+  },
+);

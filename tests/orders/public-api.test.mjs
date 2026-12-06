@@ -50,6 +50,18 @@ const orderPage = {
   ],
   nextCursor: null,
 };
+const customerStatsPage = {
+  items: [
+    {
+      customerRef,
+      orderCount: 3,
+      orderTotals: [{ currency: "RUB", totalMinor: "1700" }],
+      lastOrderAt: "2026-09-03T23:59:59.999999Z",
+    },
+  ],
+  missingRefs: [],
+};
+const secondCustomerRef = "cus_01ARZ3NDEKTSV4RRFFQ69G5FAW";
 const reconciliation = {
   orderRef,
   orderVersion: "1",
@@ -103,6 +115,10 @@ function fakeAdapters(calls, override = {}) {
           confirmOrder: ["orders:confirm:any"],
           requestAromaReconciliation: ["orders:reconcile:any"],
           listOrders: ["orders:read:any"],
+          deleteOrder: ["orders:delete:any"],
+          returnOrderToDraft: ["orders:returntodraft:any"],
+          markOrderPaid: ["payments:markpaid:any"],
+          getCustomerOrderStats: ["orders:read:any"],
         }[operationId] ?? [],
       operationId,
       correlationId,
@@ -140,7 +156,9 @@ function fakeAdapters(calls, override = {}) {
               ? reconciliation
               : args[0] === "listOrders"
                 ? orderPage
-                : card,
+                : args[0] === "getCustomerOrderStats"
+                  ? customerStatsPage
+                  : card,
         };
       },
     },
@@ -155,7 +173,7 @@ function commandHeaders(extra = {}) {
   };
 }
 
-void test("forwards all seven client-v1 Orders operations with operation-bound signed actor context", async (t) => {
+void test("forwards client-v1 Orders operations with operation-bound signed actor context", async (t) => {
   const calls = [];
   const app = await runtime(t, fakeAdapters(calls));
   const inputs = [
@@ -276,6 +294,58 @@ void test("orders list rejects command headers before calling the owner", async 
   assert.equal(calls.length, 0);
 });
 
+void test("orders customer stats forwards repeated customerRef values and the owner response", async (t) => {
+  const calls = [];
+  const app = await runtime(t, fakeAdapters(calls));
+  const response = await app.inject({
+    method: "GET",
+    url: `/api/client-v1/orders/customer-stats?customerRef=${customerRef}&customerRef=${secondCustomerRef}`,
+    headers: { "x-actor-context": "edge-signed" },
+  });
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.headers["cache-control"], "no-store");
+  assert.deepEqual(response.json(), customerStatsPage);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][0], "getCustomerOrderStats");
+  assert.equal(calls[0][1], "GET");
+  assert.equal(
+    calls[0][2],
+    `/api/client-v1/orders/customer-stats?customerRef=${customerRef}&customerRef=${secondCustomerRef}`,
+  );
+  assert.equal(calls[0][3], undefined);
+});
+
+void test("orders customer stats rejects command headers and unusable ref lists before the owner call", async (t) => {
+  const calls = [];
+  const app = await runtime(t, fakeAdapters(calls));
+  const url = `/api/client-v1/orders/customer-stats?customerRef=${customerRef}`;
+  const command = await app.inject({
+    method: "GET",
+    url,
+    headers: {
+      "x-actor-context": "edge-signed",
+      "idempotency-key": randomUUID(),
+    },
+  });
+  assert.equal(command.statusCode, 400);
+  assert.equal(command.json().code, "VALIDATION_FAILED");
+  for (const query of [
+    "",
+    `?customerRef=${customerRef}&customerRef=${customerRef}`,
+    `?customerRef=${customerRef}&limit=20`,
+    `?customerRef=not-a-customer`,
+  ]) {
+    const denied = await app.inject({
+      method: "GET",
+      url: `/api/client-v1/orders/customer-stats${query}`,
+      headers: { "x-actor-context": "edge-signed" },
+    });
+    assert.equal(denied.statusCode, 400, query);
+    assert.equal(denied.json().code, "VALIDATION_FAILED", query);
+  }
+  assert.equal(calls.length, 0);
+});
+
 void test("Orders operations require their exact permission before owner calls, including replay-only", async (t) => {
   const cases = [
     {
@@ -293,6 +363,11 @@ void test("Orders operations require their exact permission before owner calls, 
       method: "GET",
       url: "/api/client-v1/orders?status=Draft",
       operation: "listOrders",
+    },
+    {
+      method: "GET",
+      url: `/api/client-v1/orders/customer-stats?customerRef=${customerRef}`,
+      operation: "getCustomerOrderStats",
     },
     {
       method: "PUT",
@@ -1537,4 +1612,133 @@ void test("Orders delegation carries the active API span only when incoming trac
     signedTrace(captures[3]),
     "00-00000000000000000000000000000000-0000000000000000-00",
   );
+});
+
+const deletion = {
+  orderRef,
+  orderVersion: "9",
+  result: "deleted",
+  deletedAt: "2026-09-05T10:06:00.000Z",
+};
+
+void test("delete order forwards expected version, reason and idempotency key and returns the deletion", async (t) => {
+  const calls = [];
+  const app = await runtime(
+    t,
+    fakeAdapters(calls, {
+      orders: {
+        forward: async (...args) => {
+          calls.push(args);
+          return { status: 200, body: deletion };
+        },
+      },
+    }),
+  );
+  const url = `/api/client-v1/orders/${orderRef}/commands/delete`;
+  const response = await app.inject({
+    method: "POST",
+    url,
+    headers: commandHeaders(),
+    payload: { expectedVersion: "1", reason: "customer cancelled" },
+  });
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(response.json(), deletion);
+  assert.equal(calls.length, 1);
+  const [operation, method, path, body, forwardContext] = calls[0];
+  assert.equal(operation, "deleteOrder");
+  assert.equal(method, "POST");
+  assert.equal(path, url);
+  assert.deepEqual(body, {
+    expectedVersion: "1",
+    reason: "customer cancelled",
+  });
+  assert.equal(typeof forwardContext.idempotencyKey, "string");
+
+  const noKey = await app.inject({
+    method: "POST",
+    url,
+    headers: { "x-actor-context": "edge-signed" },
+    payload: { expectedVersion: "1", reason: "customer cancelled" },
+  });
+  assert.equal(noKey.statusCode, 400);
+  assert.equal(noKey.json().code, "VALIDATION_FAILED");
+  assert.equal(calls.length, 1);
+});
+
+void test("refusal commands stay idempotency-free and forward the owner problem unchanged", async (t) => {
+  const calls = [];
+  const ownerProblem = {
+    type: "about:blank",
+    title: "ORDER_TRANSITION_FORBIDDEN",
+    status: 409,
+    code: "ORDER_TRANSITION_FORBIDDEN",
+    detail: "confirmed orders cannot return to draft",
+    instance: "/internal/orders/confirmed",
+    correlationId: randomUUID(),
+    errors: [
+      {
+        code: "CONFIRMED_TO_DRAFT_FORBIDDEN",
+        message: "confirmed orders cannot return to draft",
+      },
+    ],
+  };
+  const app = await runtime(
+    t,
+    fakeAdapters(calls, {
+      orders: {
+        forward: async (...args) => {
+          calls.push(args);
+          return { status: 409, body: ownerProblem };
+        },
+      },
+    }),
+  );
+  const url = `/api/client-v1/orders/${orderRef}/commands/return-to-draft`;
+  const response = await app.inject({
+    method: "POST",
+    url,
+    headers: { "x-actor-context": "edge-signed" },
+  });
+  assert.equal(response.statusCode, 409);
+  assert.deepEqual(response.json(), ownerProblem);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][0], "returnOrderToDraft");
+  assert.equal(calls[0][3], undefined);
+
+  const withKey = await app.inject({
+    method: "POST",
+    url,
+    headers: {
+      "x-actor-context": "edge-signed",
+      "idempotency-key": randomUUID(),
+    },
+  });
+  assert.equal(withKey.statusCode, 400);
+  assert.equal(withKey.json().code, "VALIDATION_FAILED");
+  assert.equal(calls.length, 1);
+});
+
+void test("refusal command treats an owner 2xx as unavailable instead of success", async (t) => {
+  const calls = [];
+  const app = await runtime(
+    t,
+    fakeAdapters(calls, {
+      orders: {
+        forward: async (...args) => {
+          calls.push(args);
+          return { status: 200, body: card };
+        },
+      },
+    }),
+  );
+  const response = await app.inject({
+    method: "POST",
+    url: `/api/client-v1/orders/${orderRef}/commands/mark-paid`,
+    headers: { "x-actor-context": "edge-signed" },
+    payload: { expectedVersion: "1" },
+  });
+  assert.equal(response.statusCode, 503);
+  assert.equal(response.json().code, "ORDERS_UNAVAILABLE");
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][0], "markOrderPaid");
 });

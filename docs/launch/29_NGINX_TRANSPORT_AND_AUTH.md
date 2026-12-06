@@ -14,6 +14,7 @@ Browser → public TLS `edge-nginx` → для protected маршрута privat
 | `POST /api/client-v1/customers` | api-public | `createCustomer` |
 | `GET /api/client-v1/customers` | api-public | `searchCustomers` |
 | `GET /api/client-v1/catalog/products` | api-public | `searchCatalogProducts` |
+| `GET /api/client-v1/catalog/products/{productRef}/variants/{variantRef}` | api-public | `getCatalogProductVariant` |
 | `POST /api/client-v1/pricing/quotes` | api-public | `createPricingQuote` |
 | `POST /api/client-v1/pricing/catalog-preview` | api-public | `previewCatalogPrices`, readonly, `catalog:read`; обычный auth_request и mTLS |
 | `POST /api/client-v1/orders/drafts` | api-public | `createOrderDraft` |

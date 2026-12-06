@@ -1,0 +1,54 @@
+{
+  "manifestSchemaVersion": "1",
+  "checkoutSnapshotRef": "snp_01ARZ3NDEKTSV4RRFFQ69G5FB2",
+  "wholesaleSnapshotRef": "snp_01ARZ3NDEKTSV4RRFFQ69G5FAW",
+  "profileName": "aroma-secondary",
+  "checkoutVersion": "7",
+  "convergenceProofHash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+  "currency": "RUB",
+  "wholesaleOrder": {
+    "wholesaleOrderRef": "who_01ARZ3NDEKTSV4RRFFQ69G5FAZ",
+    "wholesaleOrderNumber": "AR-2026-0001",
+    "observedAtUtc": "2026-09-05T10:05:30Z"
+  },
+  "frozenLines": [
+    {
+      "orderRef": "ord_01ARZ3NDEKTSV4RRFFQ69G5FA0",
+      "orderVersionAtCheckout": "7",
+      "orderItemRef": "itm_01ARZ3NDEKTSV4RRFFQ69G5FA2",
+      "quantity": "2.000"
+    },
+    {
+      "orderRef": "ord_01ARZ3NDEKTSV4RRFFQ69G5FA1",
+      "orderVersionAtCheckout": "7",
+      "orderItemRef": "itm_01ARZ3NDEKTSV4RRFFQ69G5FA3",
+      "quantity": "1.000"
+    }
+  ],
+  "wholesaleLines": [
+    {
+      "wholesaleLineRef": "whl_01ARZ3NDEKTSV4RRFFQ69G5FA5",
+      "offerRef": "off_01ARZ3NDEKTSV4RRFFQ69G5FA4",
+      "quantity": "2.000",
+      "supplierUnitPriceMinor": "129900"
+    },
+    {
+      "wholesaleLineRef": "whl_01ARZ3NDEKTSV4RRFFQ69G5FA6",
+      "offerRef": "off_01ARZ3NDEKTSV4RRFFQ69G5FA4",
+      "quantity": "1.000",
+      "supplierUnitPriceMinor": "89000"
+    }
+  ],
+  "allocations": [
+    {
+      "allocationRef": "alc_01ARZ3NDEKTSV4RRFFQ69G5FA7",
+      "orderRef": "ord_01ARZ3NDEKTSV4RRFFQ69G5FA0",
+      "orderVersionAtCheckout": "7",
+      "orderItemRef": "itm_01ARZ3NDEKTSV4RRFFQ69G5FA2",
+      "wholesaleLineRef": "whl_01ARZ3NDEKTSV4RRFFQ69G5FA5",
+      "offerRef": "off_01ARZ3NDEKTSV4RRFFQ69G5FA4",
+      "quantity": "2.000",
+      "supplierUnitPriceMinor": "129900"
+    }
+  ]
+}
