@@ -187,6 +187,7 @@ const paths = {
 };
 const status: Readonly<Record<string, number>> = {
   VALIDATION_FAILED: 400,
+  ORDER_VALIDATION_FAILED: 400,
   INVALID_CURSOR: 400,
   AUTHENTICATION_REQUIRED: 401,
   ACTOR_CONTEXT_INVALID: 403,
@@ -363,6 +364,7 @@ function codeOf(e: unknown): string {
     if (
       [
         "VALIDATION_FAILED",
+        "ORDER_VALIDATION_FAILED",
         "INVALID_CURSOR",
         "IDEMPOTENCY_LOOKUP_UNAVAILABLE",
         "ORDER_NOT_FOUND",

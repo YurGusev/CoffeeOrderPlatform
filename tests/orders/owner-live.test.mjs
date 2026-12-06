@@ -116,6 +116,16 @@ function tokenActor(token) {
     return { sub: "live-owner-actor-a", permissions: ["orders:read:any"] };
   if (token === "synthetic-api-public-edit-only")
     return { sub: "live-owner-actor-a", permissions: ["orders:edit:any"] };
+  if (token === "synthetic-api-public-command-actor")
+    return {
+      sub: "live-owner-actor-a",
+      permissions: [
+        "orders:read:any",
+        "orders:delete:any",
+        "orders:returntodraft:any",
+        "payments:markpaid:any",
+      ],
+    };
   return undefined;
 }
 
@@ -3099,5 +3109,267 @@ void test(
     } finally {
       t.mock.restoreAll();
     }
+  },
+);
+
+void test(
+  "live owner HTTP delete is idempotent and refusal commands never mutate a Draft or Confirmed order",
+  {
+    timeout: 180_000,
+    skip:
+      process.env.COFFEE_DB_LIVE_PROOF !== "1"
+        ? "set COFFEE_DB_LIVE_PROOF=1 to run isolated PostgreSQL owner proof"
+        : false,
+  },
+  async () => {
+    await withCatalogPostgres(async ({ adminClient, port, databaseName }) => {
+      const password = `orders-live-${randomUUID().replaceAll("-", "")}`;
+      await adminClient.query(
+        `CREATE ROLE coffee_orders_service_rw LOGIN PASSWORD '${password}'`,
+      );
+      for (const role of [
+        "coffee_orders_prepare_rw",
+        "coffee_orders_observer_rw",
+        "coffee_orders_convergence_rw",
+      ])
+        await adminClient.query(`CREATE ROLE ${role} NOLOGIN`);
+      for (const migration of migrations)
+        await adminClient.query(
+          await readFile(
+            new URL(`apps/orders-service/migrations/${migration}`, root),
+            "utf8",
+          ),
+        );
+      const database = createDatabase({
+        owner: "orders-delete-live-proof",
+        database: databaseName,
+        allowedDatabase: databaseName,
+        host: "127.0.0.1",
+        port,
+        user: "coffee_orders_service_rw",
+        password,
+        ssl: false,
+        pool,
+        shutdownGraceMs: 40_000,
+      });
+      await database.resource.start(AbortSignal.timeout(5_000));
+      const counters = { customer: 0, pricing: 0 };
+      let runtime;
+      const headersNoKey = (token) => ({
+        "x-correlation-id": correlationId,
+        traceparent,
+        "x-actor-context": token,
+      });
+      try {
+        runtime = await createOwnerApp(database, counters);
+        const { app } = runtime;
+        const createDraft = async () => {
+          const response = await app.inject({
+            method: "POST",
+            url: "/api/client-v1/orders/drafts",
+            headers: requestHeaders("synthetic-api-public-actor-a"),
+            payload: { customerRef },
+          });
+          assert.equal(response.statusCode, 201);
+          return response.json().orderRef;
+        };
+        const putItem = async (orderRef) => {
+          const itemRef = ref("itm");
+          const response = await app.inject({
+            method: "PUT",
+            url: `${orderPath(orderRef)}/items/${itemRef}`,
+            headers: requestHeaders("synthetic-api-public-actor-a"),
+            payload: {
+              expectedVersion: "1",
+              productRef,
+              variantRef,
+              quantity: selectedLine.quantity,
+              quoteRef,
+              quoteLineNumber: selectedLine.lineNumber,
+              quoteHash: hash("a"),
+            },
+          });
+          assert.equal(response.statusCode, 200);
+          assert.equal(response.json().version, "2");
+        };
+
+        const draftRef = await createDraft();
+        await putItem(draftRef);
+
+        const returnOnDraft = await app.inject({
+          method: "POST",
+          url: `${orderPath(draftRef)}/commands/return-to-draft`,
+          headers: headersNoKey("synthetic-api-public-command-actor"),
+          payload: { expectedVersion: "2" },
+        });
+        assert.equal(returnOnDraft.statusCode, 409);
+        assert.equal(
+          returnOnDraft.json().code,
+          "RETURN_TO_DRAFT_NOT_APPLICABLE",
+        );
+        const markPaidOnDraft = await app.inject({
+          method: "POST",
+          url: `${orderPath(draftRef)}/commands/mark-paid`,
+          headers: headersNoKey("synthetic-api-public-command-actor"),
+          payload: { expectedVersion: "2" },
+        });
+        assert.equal(markPaidOnDraft.statusCode, 409);
+        assert.equal(markPaidOnDraft.json().code, "MARK_PAID_NOT_APPLICABLE");
+        const unauthorizedDelete = await app.inject({
+          method: "POST",
+          url: `${orderPath(draftRef)}/commands/delete`,
+          headers: requestHeaders("synthetic-api-public-edit-only"),
+          payload: { expectedVersion: "2", reason: "unauthorized" },
+        });
+        assert.equal(unauthorizedDelete.statusCode, 403);
+        assert.equal(unauthorizedDelete.json().code, "ACTOR_CONTEXT_INVALID");
+        const untouchedDraft = await adminClient.query(
+          "SELECT status, version::text AS version, deleted_at FROM orders.orders WHERE order_ref=$1",
+          [draftRef],
+        );
+        assert.deepEqual(untouchedDraft.rows[0], {
+          status: "Draft",
+          version: "2",
+          deleted_at: null,
+        });
+
+        const key = randomUUID();
+        const deleteBody = {
+          expectedVersion: "2",
+          reason: "Customer cancelled",
+        };
+        const deleted = await app.inject({
+          method: "POST",
+          url: `${orderPath(draftRef)}/commands/delete`,
+          headers: requestHeaders("synthetic-api-public-command-actor", key),
+          payload: deleteBody,
+        });
+        assert.equal(deleted.statusCode, 200);
+        assert.equal(deleted.json().result, "deleted");
+        assert.equal(deleted.json().orderVersion, "3");
+        assert.equal(deleted.headers["idempotency-replayed"], undefined);
+        const replay = await app.inject({
+          method: "POST",
+          url: `${orderPath(draftRef)}/commands/delete`,
+          headers: requestHeaders("synthetic-api-public-command-actor", key),
+          payload: deleteBody,
+        });
+        assert.equal(replay.statusCode, 200);
+        assert.equal(replay.headers["idempotency-replayed"], "true");
+        assert.equal(replay.json().deletedAt, deleted.json().deletedAt);
+        const tombstone = await app.inject({
+          method: "POST",
+          url: `${orderPath(draftRef)}/commands/delete`,
+          headers: requestHeaders(
+            "synthetic-api-public-command-actor",
+            randomUUID(),
+          ),
+          payload: { expectedVersion: "2", reason: "second attempt" },
+        });
+        assert.equal(tombstone.statusCode, 404);
+        assert.equal(tombstone.json().code, "ORDER_NOT_FOUND");
+        const deletedRead = await app.inject({
+          method: "GET",
+          url: orderPath(draftRef),
+          headers: requestHeaders("synthetic-api-public-actor-a"),
+        });
+        assert.equal(deletedRead.statusCode, 404);
+        const returnOnTombstone = await app.inject({
+          method: "POST",
+          url: `${orderPath(draftRef)}/commands/return-to-draft`,
+          headers: headersNoKey("synthetic-api-public-command-actor"),
+          payload: {},
+        });
+        assert.equal(returnOnTombstone.statusCode, 404);
+        assert.equal(returnOnTombstone.json().code, "ORDER_NOT_FOUND");
+        const effects = await adminClient.query(
+          `SELECT
+             (SELECT count(*)::int FROM orders.order_history WHERE order_ref=$1 AND event_type='OrderDeleted') AS history,
+             (SELECT count(*)::int FROM orders.outbox_messages WHERE aggregate_ref=$1 AND message_type='OrderDeleted.v1') AS outbox`,
+          [draftRef],
+        );
+        assert.deepEqual(effects.rows[0], { history: 1, outbox: 1 });
+
+        const confirmedRef = await createDraft();
+        await putItem(confirmedRef);
+        const confirm = await app.inject({
+          method: "POST",
+          url: confirmPath(confirmedRef),
+          headers: requestHeaders("synthetic-api-public-actor-a"),
+          payload: { expectedVersion: "2" },
+        });
+        assert.equal(confirm.statusCode, 200);
+        assert.equal(confirm.json().status, "Confirmed");
+        const confirmedBefore = await adminClient.query(
+          `SELECT status, version::text AS version, deleted_at,
+             (SELECT count(*)::int FROM orders.order_history WHERE order_ref=$1) AS history,
+             (SELECT count(*)::int FROM orders.outbox_messages WHERE aggregate_ref=$1) AS outbox
+           FROM orders.orders WHERE order_ref=$1`,
+          [confirmedRef],
+        );
+        const refusals = [
+          {
+            url: `${orderPath(confirmedRef)}/commands/return-to-draft`,
+            payload: { expectedVersion: "3" },
+            code: "ORDER_TRANSITION_FORBIDDEN",
+          },
+          {
+            url: `${orderPath(confirmedRef)}/commands/mark-paid`,
+            payload: { expectedVersion: "3" },
+            code: "PAYMENT_EVIDENCE_REQUIRED",
+          },
+          {
+            url: `${orderPath(confirmedRef)}/commands/mark-paid`,
+            payload: { expectedVersion: "3", paymentEvidenceRef: "pev_test_1" },
+            code: "PAYMENTS_INTEGRATION_UNAVAILABLE",
+          },
+        ];
+        for (const refusal of refusals) {
+          const response = await app.inject({
+            method: "POST",
+            url: refusal.url,
+            headers: headersNoKey("synthetic-api-public-command-actor"),
+            payload: refusal.payload,
+          });
+          assert.equal(response.statusCode, 409);
+          assert.equal(response.json().code, refusal.code);
+        }
+        const deleteConfirmed = await app.inject({
+          method: "POST",
+          url: `${orderPath(confirmedRef)}/commands/delete`,
+          headers: requestHeaders(
+            "synthetic-api-public-command-actor",
+            randomUUID(),
+          ),
+          payload: { expectedVersion: "3", reason: "delete confirmed" },
+        });
+        assert.equal(deleteConfirmed.statusCode, 409);
+        assert.equal(deleteConfirmed.json().code, "ORDER_DELETE_FORBIDDEN");
+        assert.deepEqual(
+          deleteConfirmed.json().errors.map((error) => error.code),
+          [
+            "ORDER_NOT_DRAFT",
+            "ORDER_CONFIRMED_DURABLE",
+            "INVOICE_PAYMENT_FREEZE_PROJECTION_ABSENT",
+          ],
+        );
+        const confirmedAfter = await adminClient.query(
+          `SELECT status, version::text AS version, deleted_at,
+             (SELECT count(*)::int FROM orders.order_history WHERE order_ref=$1) AS history,
+             (SELECT count(*)::int FROM orders.outbox_messages WHERE aggregate_ref=$1) AS outbox
+           FROM orders.orders WHERE order_ref=$1`,
+          [confirmedRef],
+        );
+        assert.deepEqual(confirmedAfter.rows[0], confirmedBefore.rows[0]);
+      } finally {
+        if (runtime !== undefined)
+          await runtime.app.runtimeController
+            .closeRuntime("SIGTERM")
+            .catch(() => undefined);
+        await database.resource
+          .stop(AbortSignal.timeout(5_000))
+          .catch(() => database.resource.destroy());
+      }
+    });
   },
 );

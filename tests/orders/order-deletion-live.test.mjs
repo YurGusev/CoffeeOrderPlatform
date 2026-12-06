@@ -175,6 +175,54 @@ void test(
         version: 1,
       });
 
+      // B1: 0026 must keep BOTH the event-type list and the composite item_ref rule.
+      const historyConstraints = await adminClient.query(
+        `SELECT conname FROM pg_constraint
+         WHERE conrelid = 'orders.order_history'::regclass AND contype = 'c'`,
+      );
+      const constraintNames = new Set(
+        historyConstraints.rows.map((row) => row.conname),
+      );
+      assert.ok(constraintNames.has("order_history_event_type_check"));
+      assert.ok(constraintNames.has("order_history_event_item_ref_check"));
+      for (const invalid of [
+        {
+          historyRef: "htr_01ARZ3NDEKTSV4RRFFQ69G5FA1",
+          version: 1,
+          eventType: "ItemUpserted",
+          itemRef: null,
+        },
+        {
+          historyRef: "htr_01ARZ3NDEKTSV4RRFFQ69G5FA2",
+          version: 2,
+          eventType: "DraftCreated",
+          itemRef: "itm_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        },
+      ]) {
+        await assert.rejects(
+          adminClient.query(
+            `INSERT INTO orders.order_history(history_ref,order_ref,order_version,event_type,item_ref,actor_ref,correlation_id) VALUES($1,$2,$3,$4,$5,'actor-a',$6)`,
+            [
+              invalid.historyRef,
+              draftRef,
+              invalid.version,
+              invalid.eventType,
+              invalid.itemRef,
+              randomUUID(),
+            ],
+          ),
+          (error) => {
+            assert.equal(error.code, "23514");
+            return true;
+          },
+        );
+      }
+      const rejectedHistory = await adminClient.query(
+        "SELECT count(*)::int AS count FROM orders.order_history WHERE order_ref=$1",
+        [draftRef],
+      );
+      assert.equal(rejectedHistory.rows[0].count, 0);
+
       const database = poolFactory(databaseName, port, password);
       await database.resource.start(AbortSignal.timeout(5_000));
       try {

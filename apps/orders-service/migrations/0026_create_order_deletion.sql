@@ -109,24 +109,18 @@ $$;
 REVOKE ALL ON FUNCTION orders.enforce_draft_item_mutation() FROM PUBLIC;
 
 -- Расширяем закрытый список событий истории одним терминальным событием.
-DO $$
-DECLARE
-  constraint_name text;
-BEGIN
-  FOR constraint_name IN
-    SELECT conname FROM pg_constraint
-    WHERE conrelid = 'orders.order_history'::regclass
-      AND contype = 'c'
-      AND pg_get_constraintdef(oid) LIKE '%event_type%'
-  LOOP
-    EXECUTE format('ALTER TABLE orders.order_history DROP CONSTRAINT %I', constraint_name);
-  END LOOP;
-END;
-$$;
+-- CHECK пересоздаются точечно: composite-проверка item_ref из 0003 остаётся обязательной.
+ALTER TABLE orders.order_history
+  DROP CONSTRAINT IF EXISTS order_history_event_type_check,
+  DROP CONSTRAINT IF EXISTS order_history_check;
 
 ALTER TABLE orders.order_history
   ADD CONSTRAINT order_history_event_type_check CHECK (
     event_type IN ('DraftCreated', 'ItemUpserted', 'ItemRemoved', 'OrderConfirmed', 'ReconciliationRequested', 'OrderDeleted')
+  ),
+  ADD CONSTRAINT order_history_event_item_ref_check CHECK (
+    (event_type IN ('ItemUpserted', 'ItemRemoved') AND item_ref IS NOT NULL)
+    OR (event_type NOT IN ('ItemUpserted', 'ItemRemoved') AND item_ref IS NULL)
   );
 
 -- Точечная колоночная выдача: runtime может писать только tombstone-факты.

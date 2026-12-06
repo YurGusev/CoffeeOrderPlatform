@@ -486,7 +486,7 @@ const ordersAllowedProblemCodes: Readonly<
   Record<OrdersOperationId, Readonly<Record<number, readonly string[]>>>
 > = Object.freeze({
   createOrderDraft: {
-    400: ["VALIDATION_FAILED"],
+    400: ["VALIDATION_FAILED", "ORDER_VALIDATION_FAILED"],
     401: ["AUTHENTICATION_REQUIRED"],
     403: ["ACTOR_CONTEXT_INVALID"],
     404: ["CUSTOMER_NOT_FOUND"],
@@ -500,7 +500,7 @@ const ordersAllowedProblemCodes: Readonly<
     503: ["CUSTOMER_UNAVAILABLE", "IDEMPOTENCY_LOOKUP_UNAVAILABLE"],
   },
   upsertOrderItem: {
-    400: ["VALIDATION_FAILED"],
+    400: ["VALIDATION_FAILED", "ORDER_VALIDATION_FAILED"],
     401: ["AUTHENTICATION_REQUIRED"],
     403: ["ACTOR_CONTEXT_INVALID"],
     404: ["ORDER_NOT_FOUND", "CATALOG_PRODUCT_NOT_FOUND"],
@@ -518,7 +518,7 @@ const ordersAllowedProblemCodes: Readonly<
     503: ["IDEMPOTENCY_LOOKUP_UNAVAILABLE"],
   },
   removeOrderItem: {
-    400: ["VALIDATION_FAILED"],
+    400: ["VALIDATION_FAILED", "ORDER_VALIDATION_FAILED"],
     401: ["AUTHENTICATION_REQUIRED"],
     403: ["ACTOR_CONTEXT_INVALID"],
     404: ["ORDER_NOT_FOUND", "ORDER_ITEM_NOT_FOUND"],
@@ -533,7 +533,7 @@ const ordersAllowedProblemCodes: Readonly<
     503: ["IDEMPOTENCY_LOOKUP_UNAVAILABLE"],
   },
   confirmOrder: {
-    400: ["VALIDATION_FAILED"],
+    400: ["VALIDATION_FAILED", "ORDER_VALIDATION_FAILED"],
     401: ["AUTHENTICATION_REQUIRED"],
     403: ["ACTOR_CONTEXT_INVALID"],
     404: ["ORDER_NOT_FOUND"],
@@ -554,7 +554,7 @@ const ordersAllowedProblemCodes: Readonly<
     503: ["IDEMPOTENCY_LOOKUP_UNAVAILABLE"],
   },
   requestAromaReconciliation: {
-    400: ["VALIDATION_FAILED"],
+    400: ["VALIDATION_FAILED", "ORDER_VALIDATION_FAILED"],
     401: ["AUTHENTICATION_REQUIRED"],
     403: ["ACTOR_CONTEXT_INVALID"],
     404: ["ORDER_NOT_FOUND"],
@@ -569,7 +569,7 @@ const ordersAllowedProblemCodes: Readonly<
     503: ["IDEMPOTENCY_LOOKUP_UNAVAILABLE"],
   },
   deleteOrder: {
-    400: ["VALIDATION_FAILED"],
+    400: ["VALIDATION_FAILED", "ORDER_VALIDATION_FAILED"],
     401: ["AUTHENTICATION_REQUIRED"],
     403: ["ACTOR_CONTEXT_INVALID"],
     404: ["ORDER_NOT_FOUND"],
@@ -584,7 +584,7 @@ const ordersAllowedProblemCodes: Readonly<
     503: ["IDEMPOTENCY_LOOKUP_UNAVAILABLE"],
   },
   returnOrderToDraft: {
-    400: ["VALIDATION_FAILED"],
+    400: ["VALIDATION_FAILED", "ORDER_VALIDATION_FAILED"],
     401: ["AUTHENTICATION_REQUIRED"],
     403: ["ACTOR_CONTEXT_INVALID"],
     404: ["ORDER_NOT_FOUND"],
@@ -592,7 +592,7 @@ const ordersAllowedProblemCodes: Readonly<
     500: ["INTERNAL_ERROR"],
   },
   markOrderPaid: {
-    400: ["VALIDATION_FAILED"],
+    400: ["VALIDATION_FAILED", "ORDER_VALIDATION_FAILED"],
     401: ["AUTHENTICATION_REQUIRED"],
     403: ["ACTOR_CONTEXT_INVALID"],
     404: ["ORDER_NOT_FOUND"],
@@ -610,7 +610,7 @@ const ordersAllowedProblemCodes: Readonly<
     500: ["INTERNAL_ERROR"],
   },
   listOrders: {
-    400: ["VALIDATION_FAILED", "INVALID_CURSOR"],
+    400: ["VALIDATION_FAILED", "ORDER_VALIDATION_FAILED", "INVALID_CURSOR"],
     401: ["AUTHENTICATION_REQUIRED"],
     403: ["ACTOR_CONTEXT_INVALID"],
     500: ["INTERNAL_ERROR"],
