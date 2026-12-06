@@ -4290,6 +4290,8 @@ async function routeSemantics(context: BrowserContext): Promise<void> {
 async function catalogRegistryAndProductCard(
   context: BrowserContext,
 ): Promise<void> {
+  const target = process.env.CATALOG_ASSERT ?? "all";
+  const wants = (key: string) => target === "all" || target === key;
   const page = await context.newPage();
   await installCommonMocks(page, {
     catalogManyGrinds: true,
@@ -4309,157 +4311,180 @@ async function catalogRegistryAndProductCard(
     .filter({ hasText: "Капучино" })
     .first();
   await coffeeRow.waitFor();
+  const ensureExpanded = async (): Promise<void> => {
+    if ((await coffeeRow.getAttribute("aria-expanded")) !== "true")
+      await coffeeRow.click();
+  };
 
-  // a1: счётчик вариантов и первые два названия с +N
-  await expect(
-    coffeeRow.getByText("10 вариантов", { exact: true }),
-  ).toBeVisible();
-  await expect(
-    coffeeRow.getByText("Помол 1 · Помол 2 · +8", { exact: true }),
-  ).toBeVisible();
-  // a2: доступность, фасовка, закупка/продажа и скидки — из серверного ответа
-  await expect(coffeeRow.getByText("Доступен", { exact: true })).toBeVisible();
-  await expect(coffeeRow.getByText("180,15 ₽", { exact: true })).toBeVisible();
-  await expect(coffeeRow.getByText("235,90 ₽", { exact: true })).toBeVisible();
-  await expect(
-    coffeeRow.getByText("Есть привязка", { exact: true }),
-  ).toBeVisible();
-  await expect(
-    coffeeRow.getByText("Скидка 35% / 12,34% · есть условия", { exact: true }),
-  ).toBeVisible();
-  assert.equal(
-    await page.getByRole("combobox", { name: /Помол/u }).count(),
-    0,
-    "реестр не показывает выпадающий список помола",
-  );
-
-  // плотность — общий контрол оболочки, строки реестра сжимаются
-  const standardBox = await coffeeRow.boundingBox();
-  assert.ok(standardBox);
-  await page
-    .getByRole("group", { name: "Плотность реестров" })
-    .getByRole("button", { name: "Плотная", exact: true })
-    .click();
-  const tightBox = await coffeeRow.boundingBox();
-  assert.ok(tightBox);
-  assert.ok(
-    tightBox.height < standardBox.height,
-    `плотная строка должна быть ниже: ${tightBox.height} < ${standardBox.height}`,
-  );
-  await page
-    .getByRole("group", { name: "Плотность реестров" })
-    .getByRole("button", { name: "Обычная", exact: true })
-    .click();
-
-  // a2: поиск и чипы меняют серверный запрос
-  await page
-    .getByRole("textbox", { name: "Название или категория" })
-    .fill("кап");
-  await expect
-    .poll(() =>
-      registryRequests.some(
-        (params) =>
-          params.get("query") === "кап" &&
-          params.get("includeCounts") === "true" &&
-          params.get("limit") === "50",
-      ),
-    )
-    .toBe(true);
-  await page.getByRole("button", { name: "Кофе", exact: true }).click();
-  await expect
-    .poll(() =>
-      registryRequests.some((params) => params.get("family") === "coffee"),
-    )
-    .toBe(true);
-  await page.getByRole("button", { name: "Все", exact: true }).click();
-
-  // a1: раскрытие строки показывает все названия сеткой, без <select>
-  await coffeeRow.click();
-  const expanded = table
-    .getByRole("row")
-    .filter({ hasText: "Капучино" })
-    .first();
-  await expect(expanded).toHaveAttribute("aria-expanded", "true");
-  const grindList = table.getByRole("list", {
-    name: "Доступные варианты помола",
-  });
-  await expect(grindList.getByRole("listitem")).toHaveCount(10);
-  await expect(grindList.getByText("Помол 1", { exact: true })).toBeVisible();
-  await expect(grindList.getByText("Помол 10", { exact: true })).toBeVisible();
-  assert.equal(
-    await table.getByRole("combobox").count(),
-    0,
-    "раскрытие не использует выпадающий список помола",
-  );
-
-  // a4: 1440x900 и 800x900, страница не скроллится по горизонтали
-  for (const width of [1440, 800]) {
-    await page.setViewportSize({ width, height: 900 });
-    const geometry = await page.evaluate(() => {
-      const scroll = document.querySelector(".catalog-table-scroll");
-      return {
-        clientWidth: document.documentElement.clientWidth,
-        pageScrollWidth: document.documentElement.scrollWidth,
-        tableClientWidth: scroll?.clientWidth ?? 0,
-        tableScrollWidth: scroll?.scrollWidth ?? 0,
-        detailColumns: getComputedStyle(
-          document.querySelector(".product-detail") as Element,
-        ).gridTemplateColumns,
-      };
+  if (wants("a1")) {
+    // счётчик вариантов и первые два названия с +N
+    await expect(
+      coffeeRow.getByText("10 вариантов", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      coffeeRow.getByText("Помол 1 · Помол 2 · +8", { exact: true }),
+    ).toBeVisible();
+    await ensureExpanded();
+    await expect(coffeeRow).toHaveAttribute("aria-expanded", "true");
+    const grindList = table.getByRole("list", {
+      name: "Доступные варианты помола",
     });
-    assert.ok(
-      geometry.pageScrollWidth <= geometry.clientWidth + 1,
-      `${width}px: страница не должна расширяться ${JSON.stringify(geometry)}`,
+    await expect(grindList.getByRole("listitem")).toHaveCount(10);
+    await expect(grindList.getByText("Помол 1", { exact: true })).toBeVisible();
+    await expect(
+      grindList.getByText("Помол 10", { exact: true }),
+    ).toBeVisible();
+    assert.equal(
+      await table.getByRole("combobox").count(),
+      0,
+      "раскрытие не использует выпадающий список помола",
     );
-    if (width === 800) {
-      assert.ok(
-        geometry.tableScrollWidth > geometry.tableClientWidth,
-        `800px: горизонтальный скролл остаётся внутри таблицы ${JSON.stringify(geometry)}`,
-      );
-      assert.equal(
-        geometry.detailColumns.split(" ").length,
-        1,
-        `800px: раскрытие в одну колонку (${geometry.detailColumns})`,
-      );
-    } else {
-      assert.ok(
-        geometry.tableScrollWidth <= geometry.tableClientWidth + 1,
-        `1440px: таблица помещается без внутреннего скролла ${JSON.stringify(geometry)}`,
-      );
-    }
-    await capture(page, `catalog-registry-${width}.png`);
   }
-  await page.setViewportSize({ width: 1440, height: 900 });
 
-  // a1/a3: карточка товара по deep-link и все помолы сеткой
-  await page.getByRole("button", { name: "Карточка", exact: true }).click();
-  await page.getByRole("heading", { name: "Капучино" }).waitFor();
-  assert.equal(
-    new URL(page.url()).pathname,
-    `/app/catalog/${productRef}/${variantRef}`,
-  );
-  const cardGrinds = page.getByRole("list", {
-    name: "Доступные варианты помола",
-  });
-  await expect(cardGrinds.getByRole("listitem")).toHaveCount(10);
-  await expect(cardGrinds.getByText("Помол 1", { exact: true })).toBeVisible();
-  assert.equal(await page.getByRole("combobox").count(), 0);
+  if (wants("a2")) {
+    // доступность, фасовка, закупка/продажа и скидки — из серверного ответа
+    await expect(
+      coffeeRow.getByText("Доступен", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      coffeeRow.getByText("180,15 ₽", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      coffeeRow.getByText("235,90 ₽", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      coffeeRow.getByText("Есть привязка", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      coffeeRow.getByText("Скидка 35% / 12,34% · есть условия", {
+        exact: true,
+      }),
+    ).toBeVisible();
+    assert.equal(
+      await page.getByRole("combobox", { name: /Помол/u }).count(),
+      0,
+      "реестр не показывает выпадающий список помола",
+    );
 
-  // a3: «Добавить в новый заказ» передаёт товар и вариант конструктору #419
-  await page
-    .getByRole("button", { name: "Добавить в новый заказ", exact: true })
-    .click();
-  await page.getByRole("heading", { name: "Новый заказ" }).waitFor();
-  const composerUrl = new URL(page.url());
-  assert.equal(composerUrl.pathname, "/app/orders/new");
-  assert.equal(composerUrl.searchParams.get("productRef"), productRef);
-  assert.equal(composerUrl.searchParams.get("variantRef"), variantRef);
-  await page.getByRole("textbox", { name: "Количество Капучино" }).waitFor();
+    // плотность — общий контрол оболочки, строки реестра сжимаются
+    const standardBox = await coffeeRow.boundingBox();
+    assert.ok(standardBox);
+    await page
+      .getByRole("group", { name: "Плотность реестров" })
+      .getByRole("button", { name: "Плотная", exact: true })
+      .click();
+    const tightBox = await coffeeRow.boundingBox();
+    assert.ok(tightBox);
+    assert.ok(
+      tightBox.height < standardBox.height,
+      `плотная строка должна быть ниже: ${tightBox.height} < ${standardBox.height}`,
+    );
+    await page
+      .getByRole("group", { name: "Плотность реестров" })
+      .getByRole("button", { name: "Обычная", exact: true })
+      .click();
 
-  // «Вернуться к списку» с карточки ведёт в реестр
-  await page.goBack({ waitUntil: "networkidle" });
-  await page.getByRole("link", { name: "Вернуться к списку" }).click();
-  await page.getByRole("heading", { name: "Товары", exact: true }).waitFor();
+    // поиск и чипы меняют серверный запрос
+    await page
+      .getByRole("textbox", { name: "Название или категория" })
+      .fill("кап");
+    await expect
+      .poll(() =>
+        registryRequests.some(
+          (params) =>
+            params.get("query") === "кап" &&
+            params.get("includeCounts") === "true" &&
+            params.get("limit") === "50",
+        ),
+      )
+      .toBe(true);
+    await page.getByRole("button", { name: "Кофе", exact: true }).click();
+    await expect
+      .poll(() =>
+        registryRequests.some((params) => params.get("family") === "coffee"),
+      )
+      .toBe(true);
+    await page.getByRole("button", { name: "Все", exact: true }).click();
+  }
+
+  if (wants("a4")) {
+    await ensureExpanded();
+    // 1440x900 и 800x900, страница не скроллится по горизонтали
+    for (const width of [1440, 800]) {
+      await page.setViewportSize({ width, height: 900 });
+      const geometry = await page.evaluate(() => {
+        const scroll = document.querySelector(".catalog-table-scroll");
+        return {
+          clientWidth: document.documentElement.clientWidth,
+          pageScrollWidth: document.documentElement.scrollWidth,
+          tableClientWidth: scroll?.clientWidth ?? 0,
+          tableScrollWidth: scroll?.scrollWidth ?? 0,
+          detailColumns: getComputedStyle(
+            document.querySelector(".product-detail") as Element,
+          ).gridTemplateColumns,
+        };
+      });
+      assert.ok(
+        geometry.pageScrollWidth <= geometry.clientWidth + 1,
+        `${width}px: страница не должна расширяться ${JSON.stringify(geometry)}`,
+      );
+      if (width === 800) {
+        assert.ok(
+          geometry.tableScrollWidth > geometry.tableClientWidth,
+          `800px: горизонтальный скролл остаётся внутри таблицы ${JSON.stringify(geometry)}`,
+        );
+        assert.equal(
+          geometry.detailColumns.split(" ").length,
+          1,
+          `800px: раскрытие в одну колонку (${geometry.detailColumns})`,
+        );
+      } else {
+        assert.ok(
+          geometry.tableScrollWidth <= geometry.tableClientWidth + 1,
+          `1440px: таблица помещается без внутреннего скролла ${JSON.stringify(geometry)}`,
+        );
+      }
+      await capture(page, `catalog-registry-${width}.png`);
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+  }
+
+  if (wants("a3")) {
+    await ensureExpanded();
+    // карточка товара по deep-link и все помолы сеткой
+    await page.getByRole("button", { name: "Карточка", exact: true }).click();
+    await page.getByRole("heading", { name: "Капучино" }).waitFor();
+    assert.equal(
+      new URL(page.url()).pathname,
+      `/app/catalog/${productRef}/${variantRef}`,
+    );
+    const cardGrinds = page.getByRole("list", {
+      name: "Доступные варианты помола",
+    });
+    await expect(cardGrinds.getByRole("listitem")).toHaveCount(10);
+    await expect(
+      cardGrinds.getByText("Помол 1", { exact: true }),
+    ).toBeVisible();
+    assert.equal(await page.getByRole("combobox").count(), 0);
+
+    // «Добавить в новый заказ» передаёт товар и вариант конструктору #419
+    await page
+      .getByRole("button", { name: "Добавить в новый заказ", exact: true })
+      .click();
+    await page.getByRole("heading", { name: "Новый заказ" }).waitFor();
+    const composerUrl = new URL(page.url());
+    assert.equal(composerUrl.pathname, "/app/orders/new");
+    assert.equal(composerUrl.searchParams.get("productRef"), productRef);
+    assert.equal(composerUrl.searchParams.get("variantRef"), variantRef);
+    await page.getByRole("textbox", { name: "Количество Капучино" }).waitFor();
+
+    // «Вернуться к списку» с карточки ведёт в реестр
+    await page.goBack({ waitUntil: "networkidle" });
+    await page.getByRole("link", { name: "Вернуться к списку" }).click();
+    await page.getByRole("heading", { name: "Товары", exact: true }).waitFor();
+  }
+
+  console.log(`catalog-registry ${target}: PASS`);
   await page.close();
 }
 
@@ -5948,7 +5973,7 @@ async function main(): Promise<void> {
     if (["all", "accessibility", "routes"].includes(group))
       await happyPath(context);
     if (["all", "routes"].includes(group)) await newOrderComposer(context);
-    if (["all", "routes"].includes(group))
+    if (["all", "routes", "registry"].includes(group))
       await catalogRegistryAndProductCard(context);
     if (["all", "routes"].includes(group))
       await newOrderCategoryFilters(context);
