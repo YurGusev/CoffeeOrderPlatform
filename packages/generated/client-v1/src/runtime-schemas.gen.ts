@@ -499,6 +499,69 @@ export const clientV1Schemas = {
             }
           }
         }
+      },
+      "grindOptionCount": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 100,
+        "description": "Число валидных вариантов помола в `grindOptions`; возвращается только при `includeCounts=true`."
+      }
+    }
+  },
+  "CatalogProductVariant": {
+    "type": "object",
+    "additionalProperties": false,
+    "description": "Вариант товара и все варианты помола из той же активной ревизии снимка.",
+    "required": [
+      "productRef",
+      "variantRef",
+      "snapshotRevision",
+      "availability",
+      "grindOptions"
+    ],
+    "properties": {
+      "productRef": {
+        "type": "string",
+        "pattern": "^prd_[0-9A-HJKMNP-TV-Z]{26}$"
+      },
+      "variantRef": {
+        "type": "string",
+        "pattern": "^var_[0-9A-HJKMNP-TV-Z]{26}$"
+      },
+      "snapshotRevision": {
+        "type": "string",
+        "pattern": "^(0|[1-9][0-9]*)$"
+      },
+      "availability": {
+        "type": "string",
+        "enum": [
+          "Available",
+          "Unavailable",
+          "Stopped"
+        ]
+      },
+      "grindOptions": {
+        "type": "array",
+        "maxItems": 100,
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "sourceGrindKeyHash",
+            "displayName"
+          ],
+          "properties": {
+            "sourceGrindKeyHash": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "displayName": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
+          }
+        }
       }
     }
   },
@@ -676,6 +739,12 @@ export const clientV1Schemas = {
                   }
                 }
               }
+            },
+            "grindOptionCount": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100,
+              "description": "Число валидных вариантов помола в `grindOptions`; возвращается только при `includeCounts=true`."
             }
           }
         }
@@ -690,6 +759,30 @@ export const clientV1Schemas = {
           "null"
         ],
         "maxLength": 512
+      },
+      "countsByAvailability": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "Available",
+          "Unavailable",
+          "Stopped"
+        ],
+        "description": "Число вариантов полного фильтрованного набора по состояниям доступности до курсора, из того же снимка; возвращается только при `includeCounts=true`.",
+        "properties": {
+          "Available": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "Unavailable": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "Stopped": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
       }
     }
   },

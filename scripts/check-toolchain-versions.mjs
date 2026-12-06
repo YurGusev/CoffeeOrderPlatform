@@ -161,11 +161,15 @@ async function readJson(path, rule = "TOOLCHAIN-FILE") {
   }
 }
 
+const SKIP_DIRS = new Set(["node_modules", ".git", ".agents"]);
+
 async function walk(root) {
   if (!existsSync(root)) return [];
   const result = [];
   for (const entry of await readdir(root, { withFileTypes: true })) {
-    if (entry.name === "node_modules") continue;
+    /* .agents — рабочие копии карточек dsh-studio (worktree) внутри репозитория;
+       сканировать их нельзя: там намеренно невалидные фикстуры тестов (issue #432). */
+    if (SKIP_DIRS.has(entry.name)) continue;
     const path = join(root, entry.name);
     if (entry.isDirectory()) result.push(...(await walk(path)));
     else result.push(path);

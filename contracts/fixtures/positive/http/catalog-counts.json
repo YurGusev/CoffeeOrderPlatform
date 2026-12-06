@@ -1,0 +1,39 @@
+[
+  {
+    "document": "client-v1",
+    "operationId": "searchCatalogProducts",
+    "status": 200,
+    "mediaType": "application/json",
+    "schema": "CatalogSearchResponse",
+    "body": {
+      "snapshotRevision": "7",
+      "items": [
+        {
+          "productRef": "prd_01ARZ3NDEKTSV4RRFFQ69G5FAX",
+          "variantRef": "var_01ARZ3NDEKTSV4RRFFQ69G5FAY",
+          "displayName": "Кофе зерновой",
+          "unit": "kilogram",
+          "availability": "Available",
+          "mappingAvailable": true,
+          "grindOptionCount": 2,
+          "grindOptions": [
+            {
+              "sourceGrindKeyHash": "4444444444444444444444444444444444444444444444444444444444444444",
+              "displayName": "Средний помол"
+            },
+            {
+              "sourceGrindKeyHash": "5555555555555555555555555555555555555555555555555555555555555555",
+              "displayName": "Мелкий помол"
+            }
+          ]
+        }
+      ],
+      "nextCursor": null,
+      "countsByAvailability": {
+        "Available": 5,
+        "Unavailable": 2,
+        "Stopped": 1
+      }
+    }
+  }
+]
