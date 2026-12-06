@@ -245,6 +245,15 @@ Deep-link карточки работает на refresh: SPA-fallback уже и
 
 Плотность: `[data-density="tight"] .catalog-registry td { height:34px; padding-block:3px }`, `th{padding-block:6px}`, sub 10px — по 4.7.
 
+**Проверка эталона (Playwright, 2026-12-06, `docs/frontend/design/evidence/probe-4.7.mjs`):**
+
+| Ширина | `documentElement.scrollWidth` | `.table-scroll` client/scroll | Раскрытие | Карточка |
+|---|---|---|---|---|
+| 1440×900 | 1440 (нет скролла страницы) | 1390 / 1390 | `ul[aria-label="Доступные варианты помола"]`, 10 `li`, 0 `<select>`; grid `1100px 240px` | 10 `li`, заголовок «Параметры варианта», «Вернуться к списку» |
+| 800×900 | 800 (нет скролла страницы) | 766 / 811 (скролл внутри) | 10 `li`, 0 `<select>`; grid одна колонка `782px` | 10 `li`, скролла страницы нет |
+
+Скриншоты: `docs/frontend/design/evidence/ref47-1440-expanded.png`, `ref47-1440-card.png`, `ref47-800-expanded.png`, `ref47-800-card.png`. То есть решение «table-scroll + min-width + detail в одну колонку ≤850» воспроизводит поведение эталона: страница не расширяется, скролл остаётся внутри таблицы.
+
 ## 13. Тестирование: критерий → уровень
 
 | Критерий p3 | Unit | Integration | E2E |
