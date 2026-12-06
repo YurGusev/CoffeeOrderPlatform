@@ -110,6 +110,23 @@ test("параметры реестра: limit/sort по умолчанию, п�
   assert.throws(() => orderRegistryParams({ limit: 0 }), /1\.\.50/u);
   assert.throws(() => orderRegistryParams({ limit: 51 }), /1\.\.50/u);
   assert.throws(() => orderRegistryParams({ limit: 1.5 }), /целым/u);
+  const filters = orderRegistryParams({
+    createdFrom: "2026-09-01T00:00:00.000Z",
+    createdTo: "2026-10-01T00:00:00.000Z",
+    invoiceRef: "inv_0001",
+    segment: "aroma-review",
+    status: "Draft",
+    withoutInvoice: false,
+  });
+  assert.equal(filters.status, "Draft");
+  assert.equal(filters.segment, "aroma-review");
+  assert.equal(filters.createdFrom, "2026-09-01T00:00:00.000Z");
+  assert.equal(filters.createdTo, "2026-10-01T00:00:00.000Z");
+  assert.equal(filters.invoiceRef, "inv_0001");
+  assert.equal(filters.withoutInvoice, undefined);
+  assert.throws(() => orderRegistryParams({ limit: -1 }), /1\.\.50/u);
+  assert.equal(orderRegistryParams({ limit: 1 }).limit, "1");
+  assert.equal(orderRegistryParams({ limit: 50 }).limit, "50");
 });
 
 test("ответ «По счетам» принимается с groups и получает mode", () => {
@@ -166,6 +183,38 @@ test("локальная схема реестра строгая: пропус�
         "реестр",
       ),
     /projection/u,
+  );
+  assert.deepEqual(
+    parseOrdersRegistryResponse(
+      "invoices",
+      { ...envelope, groups: [] },
+      "реестр",
+    ).groups,
+    [],
+  );
+  assert.deepEqual(
+    parseOrdersRegistryResponse("list", { ...envelope, items: [] }, "реестр")
+      .items,
+    [],
+  );
+  const { customer: _customer, ...rowWithoutCustomer } = row;
+  assert.throws(
+    () =>
+      parseOrdersRegistryResponse(
+        "list",
+        { ...envelope, items: [rowWithoutCustomer] },
+        "реестр",
+      ),
+    /customer|required/u,
+  );
+  assert.throws(
+    () =>
+      parseOrdersRegistryResponse(
+        "list",
+        { ...envelope, items: [{ ...row, status: "Unknown" }] },
+        "реестр",
+      ),
+    /status|enum/u,
   );
 });
 
