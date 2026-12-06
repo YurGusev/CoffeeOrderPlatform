@@ -488,6 +488,18 @@ function encoded(ref: string): string {
 
 export type OrderListQuery = NonNullable<ListOrdersData["query"]>;
 
+export type CatalogSearchInput = Readonly<{
+  availability?: CatalogProductSummary["availability"] | "";
+  categoryCode?: string;
+  cursor?: string;
+  family?: "coffee" | "tea";
+  includeCounts?: true;
+  limit?: "20" | "50";
+  mappedOnly?: true;
+  q: string;
+  supplierDiscountBasisPoints?: "1000" | "3500";
+}>;
+
 export const api = {
   getSession: (signal?: AbortSignal): Promise<BrowserSession> =>
     request({
@@ -530,27 +542,22 @@ export const api = {
       schema: clientSchemas["CustomerResponse"],
     }),
   searchCatalog: (
-    query: string,
-    availability: CatalogProductSummary["availability"] | "",
-    supplierDiscountBasisPoints: "1000" | "3500" | undefined,
-    cursor?: string,
+    input: CatalogSearchInput,
     signal?: AbortSignal,
-    mappedOnly?: true,
-    categoryCode?: string,
-    family?: "coffee" | "tea",
   ): Promise<CatalogSearchResponse> =>
     request({
       expected: [200],
       method: "GET",
       path: search("/api/client-v1/catalog/products", {
-        availability: availability || undefined,
-        cursor,
-        categoryCode,
-        family,
-        limit: "20",
-        mappedOnly: mappedOnly ? "true" : undefined,
-        query: query || undefined,
-        supplierDiscountBasisPoints,
+        availability: input.availability || undefined,
+        cursor: input.cursor,
+        categoryCode: input.categoryCode,
+        family: input.family,
+        includeCounts: input.includeCounts ? "true" : undefined,
+        limit: input.limit ?? "20",
+        mappedOnly: input.mappedOnly ? "true" : undefined,
+        query: input.q || undefined,
+        supplierDiscountBasisPoints: input.supplierDiscountBasisPoints,
       }),
       schema: clientSchemas["CatalogSearchResponse"],
       ...(signal ? { signal } : {}),
