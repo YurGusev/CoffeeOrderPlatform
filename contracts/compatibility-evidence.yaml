@@ -229,3 +229,17 @@ approvedCommandRecoveryExpansions:
     issue: 11
     fixture: contracts/fixtures/positive/http/problems.json
     fixtureCase: ErrorPricingGrindNotAvailable
+
+approvedCommandAdditions:
+  - schemaPath: contracts/openapi/client-v1.yaml
+    operationId: deleteOrder
+    terminalSchemas:
+      [
+        OrderDeletionResponse,
+        ErrorOrderNotFound,
+        ErrorOrderDeleteForbidden,
+        ErrorOrderVersionConflict,
+      ]
+    issue: 423
+    fixture: contracts/fixtures/positive/http/success.json
+    fixtureCase: OrderDeletionResponse
