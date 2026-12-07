@@ -2077,10 +2077,6 @@
   color: var(--cos-aurora-muted);
 }
 
-.customers-search-key::after {
-  content: "Ctrl K";
-}
-
 .customers-search-key {
   margin-left: auto;
   padding: 2px 6px;
@@ -2112,12 +2108,12 @@
 
 .customers-table-scroll {
   min-height: 240px;
-  max-height: calc(100dvh - 340px);
   overflow: auto;
 }
 
 .customers-page .entity-registry {
   width: 100%;
+  min-width: 960px;
   border-collapse: collapse;
   font-size: 12px;
 }
@@ -2161,6 +2157,7 @@
   padding: 7px 12px;
   border-bottom: 1px solid var(--cos-aurora-border);
   vertical-align: middle;
+  white-space: nowrap;
 }
 
 .customers-page .who {
@@ -2214,9 +2211,10 @@
   flex-direction: column;
   gap: 2px;
   align-items: flex-end;
-  font-size: 24px;
-  font-weight: 650;
-  letter-spacing: -0.025em;
+  font-size: clamp(26px, 3vw, 44px);
+  font-weight: 500;
+  letter-spacing: -0.06em;
+  line-height: 1.05;
 }
 
 .customers-page .smallcaps {
@@ -2245,20 +2243,20 @@
 }
 
 .customers-page .inline-detail {
-  padding: 10px 14px 12px;
+  padding: 20px 24px 24px;
   border-bottom: 1px solid rgb(169 216 255 / 0.16);
   background: linear-gradient(100deg, rgb(169 216 255 / 0.05), transparent);
 }
 
 .customers-page .detail-layout {
   display: grid;
-  grid-template-columns: minmax(0, 2.4fr) minmax(210px, 1fr);
-  gap: 18px;
+  grid-template-columns: minmax(0, 1.8fr) minmax(200px, 1fr);
+  gap: 34px;
   align-items: start;
 }
 
 .customers-page .detail-layout > section + section {
-  padding-left: 16px;
+  padding-left: 30px;
   border-left: 1px solid var(--cos-aurora-border);
 }
 
@@ -2267,12 +2265,12 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 6px;
+  margin-bottom: 16px;
 }
 
 .customers-page .detail-title {
   margin: 0;
-  font-size: 18px;
+  font-size: 20px;
   font-weight: 550;
   letter-spacing: -0.02em;
 }
@@ -2282,7 +2280,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 7px 0;
+  padding: 12px 0;
   border-bottom: 1px solid var(--cos-aurora-border);
 }
 
@@ -2368,7 +2366,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 8px 12px;
+  padding: 14px 24px;
   border-top: 1px solid var(--cos-aurora-border);
   color: var(--cos-aurora-muted);
   font-size: 11px;
@@ -2425,7 +2423,7 @@
 
 @media (max-width: 1100px) {
   .customers-page .detail-layout {
-    grid-template-columns: minmax(0, 1fr) minmax(200px, 1fr);
+    grid-template-columns: minmax(0, 1fr) 230px;
   }
 }
 

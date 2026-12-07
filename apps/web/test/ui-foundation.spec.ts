@@ -462,7 +462,30 @@ async function testProductionShell(context: BrowserContext): Promise<void> {
     true,
     "Meta K did not focus the active registry search",
   );
-  assert.equal(await page.getByText("Ctrl K", { exact: true }).count(), 1);
+  assert.equal(
+    await page.getByText("Ctrl K", { exact: true }).count(),
+    2,
+    "Ctrl K is expected in the shell hint and in the registry search",
+  );
+  await page.setViewportSize({ width: 800, height: 900 });
+  const narrowCustomers = await page.evaluate(() => {
+    const tableScroll = document.querySelector(".customers-table-scroll");
+    return {
+      clientWidth: document.documentElement.clientWidth,
+      scrollWidth: document.documentElement.scrollWidth,
+      tableClientWidth: tableScroll?.clientWidth ?? 0,
+      tableScrollWidth: tableScroll?.scrollWidth ?? 0,
+    };
+  });
+  assert.ok(
+    narrowCustomers.scrollWidth <= narrowCustomers.clientWidth + 1,
+    `customers page expands at 800px: ${JSON.stringify(narrowCustomers)}`,
+  );
+  assert.ok(
+    narrowCustomers.tableScrollWidth > narrowCustomers.tableClientWidth,
+    `customers registry must scroll inside at 800px: ${JSON.stringify(narrowCustomers)}`,
+  );
+  await page.setViewportSize({ width: 1280, height: 900 });
 
   await page.getByRole("link", { name: "Заказы", exact: true }).click();
   await page.getByRole("heading", { name: "Заказы", exact: true }).waitFor();

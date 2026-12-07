@@ -3459,7 +3459,11 @@ async function customersRegistryAndDetails(
     "Имя, телефон или email",
   );
   assert.equal(await page.getByText("Найти", { exact: true }).count(), 0);
-  assert.equal(await page.getByText("Ctrl K", { exact: true }).count(), 1);
+  assert.equal(
+    await page.getByText("Ctrl K", { exact: true }).count(),
+    2,
+    "Ctrl K is expected both in the shell hint and in the registry search",
+  );
   const headers = page.locator(".entity-registry thead th");
   assert.equal(await headers.count(), 7);
   assert.deepEqual(await headers.allTextContents(), [
@@ -3473,6 +3477,37 @@ async function customersRegistryAndDetails(
   ]);
   assert.equal(await page.getByText("1 клиентов · демоданные").count(), 1);
   assert.equal(await page.getByText("Все изменения локальные").count(), 1);
+  const defaultViewport = page.viewportSize() ?? { width: 1280, height: 900 };
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await capture(page, "customers-registry-1440.png");
+  const wideCustomers = await page.evaluate(() => ({
+    clientWidth: document.documentElement.clientWidth,
+    scrollWidth: document.documentElement.scrollWidth,
+  }));
+  assert.ok(
+    wideCustomers.scrollWidth <= wideCustomers.clientWidth + 1,
+    `customers page expands at 1440px: ${JSON.stringify(wideCustomers)}`,
+  );
+  await page.setViewportSize({ width: 800, height: 900 });
+  const narrowCustomers = await page.evaluate(() => {
+    const tableScroll = document.querySelector(".customers-table-scroll");
+    return {
+      clientWidth: document.documentElement.clientWidth,
+      scrollWidth: document.documentElement.scrollWidth,
+      tableClientWidth: tableScroll?.clientWidth ?? 0,
+      tableScrollWidth: tableScroll?.scrollWidth ?? 0,
+    };
+  });
+  assert.ok(
+    narrowCustomers.scrollWidth <= narrowCustomers.clientWidth + 1,
+    `customers page expands at 800px: ${JSON.stringify(narrowCustomers)}`,
+  );
+  assert.ok(
+    narrowCustomers.tableScrollWidth > narrowCustomers.tableClientWidth,
+    `customers table must scroll inside at 800px: ${JSON.stringify(narrowCustomers)}`,
+  );
+  await capture(page, "customers-registry-800.png");
+  await page.setViewportSize(defaultViewport);
   await page.getByRole("heading", { name: "Иван Петров" }).waitFor();
   assert.equal(await page.getByText("+799••••4567").count(), 1);
   await page.getByText(customerRef, { exact: true }).waitFor();
@@ -3520,6 +3555,11 @@ async function customersRegistryAndDetails(
   await page.getByText(`№ ${orderRef} →`).waitFor();
   assert.equal(await page.getByText("Черновик", { exact: true }).count(), 1);
   assert.equal(await page.getByText("Подтверждён", { exact: true }).count(), 1);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await capture(page, "customers-detail-1440.png");
+  await page.setViewportSize({ width: 800, height: 900 });
+  await capture(page, "customers-detail-800.png");
+  await page.setViewportSize(defaultViewport);
   await page.getByRole("button", { name: "Новый заказ" }).click();
   await page
     .getByRole("heading", { name: "Новый заказ", exact: true })
@@ -3586,6 +3626,43 @@ async function customersEmptySearchAndCreateConflict(
   assert.equal(await phone.inputValue(), "+79999994567");
   assert.equal(await page.getByText("CUSTOMER_PHONE_CONFLICT").count(), 0);
   assert.equal(await dialog.getByText("Клиент не создан").count(), 1);
+  await page.close();
+}
+
+async function customersStatsUnavailable(
+  context: BrowserContext,
+): Promise<void> {
+  const page = await context.newPage();
+  const statsRequests: URL[] = [];
+  await installCommonMocks(page, { customerStatsUnavailable: true });
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (
+      url.origin === origin &&
+      url.pathname === "/api/client-v1/orders/customer-stats"
+    )
+      statsRequests.push(url);
+  });
+  await page.goto(`${origin}/app/customers`, { waitUntil: "networkidle" });
+  const row = page.getByRole("row", { name: /Иван Петров/u });
+  await row.waitFor();
+  await page
+    .getByText("Сводные данные по заказам временно недоступны.")
+    .waitFor();
+  const cells = await row.locator("td").allTextContents();
+  assert.deepEqual(
+    cells.slice(3, 6),
+    ["—", "—", "—"],
+    `aggregate cells must fall back to dashes: ${JSON.stringify(cells)}`,
+  );
+  const initialStatsRequests = statsRequests.length;
+  assert.ok(initialStatsRequests >= 1, "customer-stats must be requested");
+  await page.getByRole("button", { name: "Повторить" }).click();
+  await page.waitForTimeout(300);
+  assert.ok(
+    statsRequests.length > initialStatsRequests,
+    `retry must refetch customer aggregates: ${initialStatsRequests} -> ${statsRequests.length}`,
+  );
   await page.close();
 }
 
@@ -6955,6 +7032,9 @@ async function main(): Promise<void> {
       );
       await scenario("customersEmptySearchAndCreateConflict", () =>
         customersEmptySearchAndCreateConflict(context),
+      );
+      await scenario("customersStatsUnavailable", () =>
+        customersStatsUnavailable(context),
       );
       await scenario("missingOrderUsesRouteRecovery", () =>
         missingOrderUsesRouteRecovery(context),

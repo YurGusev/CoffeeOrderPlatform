@@ -260,7 +260,9 @@ export function CustomersPage(): ReactElement {
               placeholder="Имя, телефон или email"
               value={draftQuery}
             />
-            <span aria-hidden="true" className="customers-search-key" />
+            <span aria-hidden="true" className="customers-search-key">
+              Ctrl K
+            </span>
           </div>
         </div>
         {rawQuery.length === 1 ? (
@@ -309,9 +311,7 @@ export function CustomersPage(): ReactElement {
                   <th className="right" scope="col">
                     Сумма заказов
                   </th>
-                  <th className="right" scope="col">
-                    Последний заказ
-                  </th>
+                  <th scope="col">Последний заказ</th>
                   <th scope="col" />
                 </tr>
               </thead>
@@ -365,7 +365,7 @@ export function CustomersPage(): ReactElement {
                             ? formatCustomerTotals(customerStats.orderTotals)
                             : "—"}
                         </td>
-                        <td className="right">
+                        <td>
                           {customerStats
                             ? formatRegistryDate(customerStats.lastOrderAt)
                             : "—"}
