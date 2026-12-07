@@ -42,7 +42,7 @@ test("строка реестра строится из реального Order
   assert.equal(row.composition, null);
   assert.equal(row.totalMinor, null);
   assert.equal(row.currency, "RUB");
-  assert.equal(row.aroma.state, "UnknownOutcome");
+  assert.equal(row.aroma, null);
   assert.equal(row.payment.state, "unknown");
   assert.deepEqual(row.allowedActions, []);
 });

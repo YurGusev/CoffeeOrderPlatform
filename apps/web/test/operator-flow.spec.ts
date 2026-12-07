@@ -4125,6 +4125,14 @@ async function ordersCatalogFiltersAndCardReturn(
       .getAttribute("aria-disabled"),
     "true",
   );
+  await expect(page.getByPlaceholder("Номер заказа")).toBeVisible();
+  // a4: в списке нет выдуманной AROMA — поле отсутствует в контракте.
+  await expect(page.locator(".registry-row .registry-state-warn")).toHaveCount(
+    0,
+  );
+  await expect(page.locator("table.registry")).not.toContainText(
+    "Исход неизвестен",
+  );
   for (const text of [
     "Нажмите счёт — откроются заказы. Нажмите заказ — откроются товары.",
     "Поз. / шт. — разные позиции / количество упаковок",

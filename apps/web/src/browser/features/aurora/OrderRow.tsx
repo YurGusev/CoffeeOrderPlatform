@@ -86,11 +86,15 @@ export function OrderRow({
         </span>
       </td>
       <td>
-        <span
-          className={`registry-state${stateToneClass(aromaTone(row.aroma.state))}`}
-        >
-          {aromaLabel(row.aroma.state)}
-        </span>
+        {row.aroma === null ? (
+          "—"
+        ) : (
+          <span
+            className={`registry-state${stateToneClass(aromaTone(row.aroma.state))}`}
+          >
+            {aromaLabel(row.aroma.state)}
+          </span>
+        )}
       </td>
       <td className="pay">—</td>
       <td className="right money">
