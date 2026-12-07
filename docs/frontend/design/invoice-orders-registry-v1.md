@@ -1,7 +1,7 @@
 ---
 name: Реестр заказов по счетам и группа «Без счёта»
 id: invoice-orders-registry-v1
-version: 0.3.0
+version: 0.4.0
 status: draft
 language: ru
 requirement: REQ-2026-001
@@ -22,13 +22,19 @@ visual_reference: docs/frontend/prototypes/invoice-orders-workspace/v1.1.0
 
 ## 0. Статус, блокер и границы
 
-**Статус: draft, ред. 3, ожидает независимого ревью QA и p6.** Код и миграции в этой
+**Статус: draft, ред. 4, ожидает независимого ревью QA и p6.** Код и миграции в этой
 карточке не меняются: карточка ждёт поставку `REQ-2026-002-06` (t-5c9d2130).
-Ред. 2 исправил F1–F9 из отчёта QA `a2-fd1f`; ред. 3 исправляет B1–B3 и R7 из
-повторного ревью `a3-5200`: явный v2-контракт пустого snapshot, sanctioned
-`write_card_projection` + непрерывный outbox sequence, видимость tombstone
-`deleted_at` и номер миграции `0027`. F1–F9 считаются закрытыми и в ред. 3 не
-переписываются.
+Ред. 2 исправил F1–F9 из отчёта QA `a2-fd1f`; ред. 3 — B1–B3 и R7 из ревью
+`a3-5200`: явный v2-контракт пустого snapshot, sanctioned `write_card_projection`
+и непрерывный outbox sequence, видимость tombstone `deleted_at`, номер миграции
+`0027`. Ред. 4 исправляет B4/B5 и N1/N2 из ревью `a4-a22e`: B4 разобран с
+контрдоводом — буквальная подстановка `orders.orders.version` в
+`aggregate.version` при `owner_version = aggregate_sequence` невозможна из-за
+`0006:41`, поэтому событие использует `owner_version = aggregate.version =
+projection_version`, а `aggregate_sequence` остаётся transport-последовательностью
+(§6.4); сирота allocation не абортит транзакцию consumer'а, outbox-инвалидация
+идёт через `enqueue`, а `test:orders-concurrency` не выдаётся за конкурентный
+тест. F1–F9 и B1–B3/R7 считаются закрытыми и в ред. 4 не переписываются.
 
 Подтверждённые блокеры (описание карточки + проверка MCP/ADR-0033, 2026-12-06/07):
 
@@ -156,8 +162,8 @@ visual_reference: docs/frontend/prototypes/invoice-orders-workspace/v1.1.0
 invalidation` одной транзакцией. Для allocation-события состав карточки не
    меняется (в `OrderCardResponse` нет invoice-полей), но `OrderCard.projectionVersion`
    двигается sanctioned-функцией `orders.write_card_projection` как read-model
-   версия; две инвалидации одного заказа различаются непрерывным
-   `aggregate_sequence`, а не `projection_version` (B2, §5.3/§6.4). Header #81
+   версия; две инвалидации одного заказа различаются и непрерывным
+   `aggregate_sequence`, и `projection_version` (B2/B4, §5.3/§6.4). Header #81
    использует ту же функцию; подмены нет.
 4. Клиентская демо-модель `InvoiceGroup` на `origin/develop@cc5a07a`
    (`apps/web/src/browser/features/aurora/registry-model.ts:53-68`; в базе
@@ -451,8 +457,11 @@ JSONB-массив требует `jsonb_array_elements` на каждую ст�
   при этом не удаляется.
 - Один счёт — одна валюта (`RUB`); смешанные валюты в payload → конфликт.
 - `orderRef/orderItemRef` не имеют FK на `orders`: факт Invoices может прийти
-  раньше заказа или ссылаться на удалённый; сироты не ломают запись и не попадают
-  в выдачу (учитываются в ops-метрике). Это осознанный отказ от межвладельческого FK.
+  раньше заказа или ссылаться на удалённый. Replace-set записывает состав всегда,
+  но санкционированную функцию карточки consumer вызывает только для живого
+  заказа, который она нашла под `FOR UPDATE`; сирота/удалённый заказ не абортит
+  транзакцию и не попадает в выдачу (учитывается в ops-метрике). Это осознанный
+  отказ от межвладельческого FK и от `23503` на orphan-пути (B5).
 
 ### 5.3. Транзакция replace-set
 
@@ -467,23 +476,36 @@ JSONB-массив требует `jsonb_array_elements` на каждую ст�
    вызвать `SELECT projection_version FROM orders.write_card_projection($1)`:
    функция `SECURITY DEFINER` берёт `FOR UPDATE` на parent Order, проверяет
    вызывающую роль, увеличивает **только** `orders.orders.projection_version` и
-   возвращает строку; для tombstone (`deleted_at IS NOT NULL`) возвращает ноль
-   строк. Прямой `UPDATE orders.orders` запрещён (`0018:63`); таблица
+   возвращает новую `projection_version`. В 0027 для invoice-ветки
+   (`p_aroma IS NULL`) при отсутствии заказа или `deleted_at IS NOT NULL`
+   функция возвращает **ноль строк** вместо `23503`/ошибки guard (B5); для
+   остальных вызывающих поведение и `RAISE` сохраняются. Прямой
+   `UPDATE orders.orders` запрещён (`0018:63`); таблица
    `orders.order_aroma_projections` не меняется. Это единственный санкционированный
-   путь счётчика карточки.
+   путь счётчика карточки; потребитель не читает `orders.orders.version` напрямую.
 4. Для каждого заказа, где шаг 3 вернул строку: под уже взятым parent-локом
    вычислить `nextSequence = max(aggregate_sequence)+1` по
-   `orders.outbox_messages` (паттерн `order-store.ts:613-620`); вставить
-   `RealtimeInvalidated.v1` с `subjectType=order`, `subjectRef=orderRef`,
-   `reason=OrderChanged`, `owner_version = nextSequence`,
-   `aggregate_sequence = nextSequence`, `aggregate.version = nextSequence`.
-   `message_id` — детерминированный `msg_<26 Crockford>` из
+   `orders.outbox_messages` (паттерн `order-store.ts:613-620`) и отправить
+   `RealtimeInvalidated.v1` через `outbox.enqueue(tx, message)`, а не прямым
+   `INSERT`. В событии: `subjectType=order`, `subjectRef=orderRef`,
+   `reason=OrderChanged`, `aggregate_sequence = nextSequence`,
+   `owner_version = aggregate.version = projection_version` из шага 3.
+   `aggregate.version` — **не** outbox sequence и **не** `orders.orders.version`:
+   `0006:41` требует `envelope.aggregate.version = owner_version`, это же
+   проверяет `validateMessage` (`platform-outbox/src/index.ts:369-375`), а
+   контракт `RealtimeInvalidated.v1` определяет `ownerVersion` как версию
+   видимой read-model (`docs/launch/17_ORDERS_IMPLEMENTATION_SPEC.md:361`), и
+   именно так уже делает `orders-aroma-preparation`
+   (`preparation-store.ts:480-486`).
+   `orders.orders.version` остаётся бизнес-версией Order и в это событие не
+   подставляется. `message_id` — детерминированный `msg_<26 Crockford>` из
    `sha256("invoice-projection|" + invoiceRef + "|" + sequence + "|" + orderRef)`
    (схема `MessageId` требует `^msg_[0-9A-HJKMNP-TV-Z]{26}$`; это не ULID, порядок
-   задаёт `aggregate_sequence`). Вставка — `ON CONFLICT (message_id) DO NOTHING`;
-   конфликт не бросает транзакцию. Непрерывность sequence проверяет
-   `packages/platform-outbox/src/index.ts:632-644`; отдельная последовательность
-   `invoice_projection_outbox_sequence` не создаётся.
+   задаёт `aggregate_sequence`). `enqueue` сам проверяет непрерывность и
+   duplicate/conflict: `created` — продолжаем, `duplicate` — no-op,
+   `conflict` — permanent/quarantine. Отдельная последовательность
+   `invoice_projection_outbox_sequence` не создаётся и прямой `INSERT` не
+   используется (N1).
 5. `DELETE FROM invoice_projection_allocation WHERE invoice_ref=$1`; затем `INSERT`
    всех строк snapshot (для v2 пустой snapshot — ноль строк).
 6. `UPDATE invoice_projection_status` (`last_applied_sequence`, `last_processed_at`).
@@ -495,10 +517,13 @@ DO UPDATE` берёт блокировку; второй ждёт и видит 
 sequence и берёт следующий; unique-ключи `0006` не конфликтуют. `DELETE`+`INSERT`
 невидимы читателю до коммита; читатель видит либо старый, либо новый snapshot (MVCC).
 
-Повторная доставка того же сообщения отсекается Inbox до handler'а. Если handler
-всё же повторит вставку с тем же `message_id`, `ON CONFLICT DO NOTHING` не создаёт
-вторую инвалидацию; дополнительный инкремент `projection_version` в шаге 3 без
-новой строки outbox допустим (монотонный read-model счётчик, не бизнес-версия).
+Повторная доставка того же сообщения отсекается Inbox до handler'а. Дополнительно
+handler до шага 3 проверяет outbox по детерминированному `message_id`: если строка
+уже есть с тем же `owner_version` — no-op (не двигать `projection_version` и не
+слать вторую инвалидацию); если `owner_version` отличается — `conflict`
+(permanent/quarantine), потому что событие уже опубликовано с другой версией.
+Поэтому `enqueue` в нормальном пути возвращает `created`, а `duplicate`/`conflict`
+— диагностические ветки, не способ «продолжить с другим счётчиком».
 
 ### 5.4. Гранты
 
@@ -518,10 +543,11 @@ sequence и берёт следующий; unique-ключи `0006` не кон�
   (B2). Отдельная sequence и `USAGE` на неё не нужны: sequence outbox —
   существующий `max+1` под parent-локом (§5.3).
 - В 0027 функция `orders.write_card_projection` пересоздаётся: в ветке
-  `p_aroma IS NULL` разрешена роль `coffee_orders_invoice_rw`, добавлена проверка
-  `core.deleted_at IS NULL` (для tombstone — ноль строк), затем
-  `GRANT EXECUTE` новой роли. Ветка `p_aroma IS NOT NULL` для invoice-роли
-  по-прежнему запрещена; `order_aroma_projections` не меняется.
+  `p_aroma IS NULL` разрешена роль `coffee_orders_invoice_rw`; при отсутствии
+  заказа или `deleted_at IS NOT NULL` для invoice-роли возвращается **ноль строк**
+  (B5), для остальных вызывающих сохраняются `23503`/guard. Ветка
+  `p_aroma IS NOT NULL` для invoice-роли по-прежнему запрещена;
+  `order_aroma_projections` не меняется.
 - Проверка грантов в 0027/live:
   ```sql
   SELECT has_schema_privilege('coffee_orders_invoice_rw', 'orders', 'USAGE'),
@@ -543,9 +569,11 @@ sequence и берёт следующий; unique-ключи `0006` не кон�
   `0027` — следующий свободный номер, проверить его на `develop` при merge и не
   менять чужие файлы.
 - Миграция аддитивная: таблицы, индексы, guard, grants, `CREATE OR REPLACE FUNCTION
-orders.write_card_projection` (allowlist invoice-роли для `p_aroma IS NULL` и
-  пропуск tombstone), стартовая строка status (`ready=false`,
-  `dataset_ref=client-invoices-v1`). Отдельной sequence нет.
+orders.write_card_projection` (allowlist invoice-роли для `p_aroma IS NULL`,
+  возврат нуля строк для отсутствующего/tombstone заказа на invoice-ветке),
+  стартовая строка status (`ready=false`,
+  `dataset_ref=client-invoices-v1`). Отдельной sequence нет; outbox-инвалидация
+  пишется через штатный `enqueue` без нового DDL для sequence.
 - Откат кода: убрать consumer из конфигурации и маршрут из edge; таблицы остаются,
   старый код их не читает. Инкременты `orders.projection_version` не откатываются:
   это монотонная read-model версия, SPA просто перечитает карточку.
@@ -634,8 +662,9 @@ inbox: createSqlInboxStore(...), decode, handle})` — по образцу
 ### 6.4. Realtime-инвалидация
 
 После успешного commit — outbox `RealtimeInvalidated.v1` с `subjectType=order`,
-`subjectRef=orderRef`, `ownerVersion` = **непрерывный `aggregate_sequence`**
-(он же `aggregate.version`), `reason=OrderChanged`. `OrderCard.projectionVersion`
+`subjectRef=orderRef`, `reason=OrderChanged`,
+`ownerVersion = aggregate.version = projection_version` (новая read-model версия из
+шага 3 §5.3), `aggregate_sequence = nextSequence`. `OrderCard.projectionVersion`
 инкрементируется вызовом `orders.write_card_projection` в той же транзакции;
 `order_aroma_projections.projection_version` не меняется. Схема:
 [`contracts/schemas/events/realtime-invalidated.v1.schema.json`](../../../contracts/schemas/events/realtime-invalidated.v1.schema.json)
@@ -643,14 +672,35 @@ inbox: createSqlInboxStore(...), decode, handle})` — по образцу
 изменение схемы и generated-типов в §3.1; без него outbox-сообщение не пройдёт
 валидацию).
 
-Инвалидации пишутся в той же транзакции; `message_id` детерминированный,
-`ON CONFLICT (message_id) DO NOTHING` делает повторную вставку no-op. Два счёта
-одного заказа дают две инвалидации с непрерывными `aggregate_sequence` (N и N+1)
+`orders.orders.version` в `aggregate.version` не подставляется: `0006:41` требует
+`envelope.aggregate.version = owner_version`, а `validateMessage` в
+[`platform-outbox/src/index.ts:369-375`](../../../packages/platform-outbox/src/index.ts#L369-L375)
+дополнительно проверяет это в приложении. `RealtimeInvalidated.v1` определяет
+`ownerVersion` как версию видимой read-model
+([`17_ORDERS_IMPLEMENTATION_SPEC.md:361`](../../../docs/launch/17_ORDERS_IMPLEMENTATION_SPEC.md#L361)),
+и именно так уже пишет `orders-aroma-preparation`
+([`preparation-store.ts:480-486`](../../../apps/orders-aroma-preparation/src/infrastructure/preparation-store.ts#L480-L486)).
+**B4 — обоснованное отклонение от буквальной формулировки:** подставить
+`orders.orders.version` при `owner_version = aggregate_sequence` нельзя без
+изменения `0006:41` и `validateMessage`; это сломало бы контракт SSE
+(`ownerVersion = projectionVersion`) и потребовало бы отдельной карточки на
+outbox-схему. Поэтому `owner_version = aggregate.version = projection_version`,
+`aggregate_sequence` — transport-последовательность, `orders.orders.version` —
+бизнес-версия Order (не меняется этим срезом). Если QA настаивает на буквальном
+B4, это отдельная миграция `0006` + изменение `platform-outbox`, вне границ
+DEV-005.
+
+Инвалидации пишутся в той же транзакции через `outbox.enqueue(tx, message)`;
+`message_id` детерминированный, `enqueue` возвращает `created`/`duplicate`/
+`conflict`: `created` — ок, `duplicate` — no-op, `conflict` — permanent/quarantine
+(не бросать транзакцию на duplicate). Два счёта одного заказа дают две инвалидации
+с непрерывными `aggregate_sequence` (N и N+1) и разными `projection_version`
 под parent Order lock; следующий lifecycle-событие берёт N+2 и не падает на
 unique-ключах `0006`. Отдельной sequence нет. Для сирот (orderRef нет в Orders)
-и tombstone (`deleted_at IS NOT NULL`) инвалидация не пишется и счётчик карточки
-не двигается. Во время backfill (`ready=false`) инвалидации не пишутся: клиенты
-получают 503 и повторяют вручную; после ready — обычный поток.
+и tombstone (`deleted_at IS NOT NULL`) `write_card_projection` возвращает 0 строк,
+инвалидация не пишется, счётчик карточки не двигается, транзакция consumer'а
+продолжается без `23503` (B5). Во время backfill (`ready=false`) инвалидации не
+пишутся: клиенты получают 503 и повторяют вручную; после ready — обычный поток.
 
 `OrderCard.projectionVersion` инкрементируется функцией `SECURITY DEFINER`
 (шаг 3 §5.3); прямой `UPDATE orders.orders` invoice-роли запрещён. Это read-model
@@ -1052,8 +1102,12 @@ unit/integration исполнимы, e2e не применим до #424 (обо
   (новый; регистрируется в `package.json` как `test:orders-registry` или включается
   в существующий orders-набор — решить при реализации, не плодить скрипты).
 - Integration (live Postgres/Kafka): `COFFEE_DB_LIVE_PROOF=1 node --test
-tests/orders/order-registry-live.test.mjs` + существующие
-  `pnpm test:orders-concurrency`, `pnpm test:orders-faults`.
+tests/orders/order-registry-live.test.mjs` + `pnpm test:orders-faults`.
+  `pnpm test:orders-concurrency` — это `tsc -b` + `order-store-faults.test.mjs`
+  (schema/faults), **не** конкурентный тест; не выдавать его за доказательство
+  конкурентности. Два счёта одного заказа проверяются отдельным конкурентным
+  кейсом в `order-registry-live.test.mjs` (две параллельные транзакции/сессии,
+  непрерывные `aggregate_sequence`, разные `projection_version`).
 - Consumer unit: `node --experimental-strip-types --test
 apps/orders-invoice-consumer/test/*.test.ts` (или существующий runner приложения —
   уточнить при реализации; главное — не добавлять зависимость ради теста).
@@ -1083,11 +1137,13 @@ tests/orders/invoice-consumer-live.test.mjs`; существующий
 9. Integration (F3): `ready=true`, `lag>0` → `GET /orders?withoutInvoice=true` и
    `?invoiceRef=...` возвращают 503 (не 200); `/order-registry/invoices` —
    `projection.state=lagging`, «Без счёта» скрыта.
-10. Integration (F5/B2): два счёта одного заказа → две проекции, два outbox
-    `RealtimeInvalidated.v1` с непрерывными `aggregate_sequence` N и N+1 (он же
-    `aggregate.version`/`ownerVersion`), без unique violation; следующий
-    `OrderConfirmed.v1` берёт N+2 и публикуется; прямой `UPDATE orders.orders`
-    под invoice-ролью → `permission denied`; повторная доставка не создаёт третий.
+10. Integration (F5/B4/N1): два счёта одного заказа → две проекции, два outbox
+    `RealtimeInvalidated.v1` с непрерывными `aggregate_sequence` N и N+1;
+    `ownerVersion = aggregate.version` = **разные** `projection_version`, а не
+    `orders.orders.version` и не sequence; `orders.orders.version` не меняется;
+    `enqueue` вернул `created` для обоих; следующий `OrderConfirmed.v1` берёт
+    N+2 и публикуется; прямой `UPDATE orders.orders` под invoice-ролью →
+    `permission denied`; повторная доставка не создаёт третий outbox.
 11. Integration (F6): 60 с без сообщений → `last_poll_at` свежий, fallback
     `state=ready`, «Без счёта» не скрыта ложно.
 12. Migration/live (F4/B2): `has_schema_privilege('coffee_orders_invoice_rw','orders',
@@ -1099,10 +1155,15 @@ tests/orders/invoice-consumer-live.test.mjs`; существующий
     доставка факта → заказ исчезает из `groupRows/ordersPage/summary`, группа без
     видимых заказов не отдаётся, «Без счёта» не показывает deleted, `orderCount/
 totals` не меняются, outbox/`projection_version` не двигаются.
-14. Unit (B1/B2): v1 `allocations: []` → карантин; v2 `schemaVersion:"2"` +
+14. Unit (B1/B2/B4): v1 `allocations: []` → карантин; v2 `schemaVersion:"2"` +
     `allocations: []` → state `allocation_count=0`, 0 строк состава; v2 с
     `schemaVersion` отсутствующим/не "2" → permanent; `nextSequence` = max+1
-    для двух счетов одного заказа и для lifecycle-события после них.
+    для двух счетов одного заказа и для lifecycle-события после них;
+    `ownerVersion`/`aggregate.version` = `projection_version`, не sequence.
+15. Integration (B5): allocation с `orderRef`, которого нет в `orders.orders` →
+    replace-set записывает состав, `write_card_projection` возвращает 0 строк,
+    outbox не пишется, `23503` нет, транзакция не откатывается; повторная
+    доставка идемпотентна.
 
 ## 14. Порядок реализации для разработки
 
@@ -1113,13 +1174,15 @@ totals` не меняются, outbox/`projection_version` не двигаютс
    прогнать `contracts:*`, `typecheck`. Проверка: generated diff только аддитивный.
 3. **Миграция 0027:** таблицы, guard, grants, `CREATE OR REPLACE FUNCTION
 orders.write_card_projection` (allowlist invoice-роли для `p_aroma IS NULL`,
-   пропуск tombstone), status; обязательно `GRANT USAGE ON SCHEMA orders` и
+   возврат 0 строк для missing/tombstone), status; обязательно
+   `GRANT USAGE ON SCHEMA orders` и
    `GRANT EXECUTE ON FUNCTION orders.write_card_projection(text,jsonb)` роли
-   `coffee_orders_invoice_rw` (F4/B2); **никаких** `UPDATE` на `orders.orders`,
+   `coffee_orders_invoice_rw` (F4/B2/B5); **никаких** `UPDATE` на `orders.orders`,
    column-грантов на `projection_version` и отдельных sequence. Прогнать миграцию
    на пустой БД и на копии orders; проверить `has_schema_privilege`/
-   `has_function_privilege` и негативный контроль прямого UPDATE под ролями
-   HTTP/consumer. `0026` занят DEV-004 — номер не переиспользовать.
+   `has_function_privilege`, orphan→0 строк без `23503` и негативный контроль
+   прямого UPDATE под ролями HTTP/consumer. `0026` занят DEV-004 — номер не
+   переиспользовать.
 4. **Runtime `orders-invoice-consumer`:** `main.ts`, composition, readiness,
    inbox/outbox, store; service entry `config/platform.yaml` (порт 4206), permissions
    manifest, role/secret в ownership/role-map; проверка — `curl /health/ready`,
@@ -1129,11 +1192,12 @@ orders.write_card_projection` (allowlist invoice-роли для `p_aroma IS NUL
 6. **HTTP:** маршрут, права, 503, `no-store`; integration-контрактные тесты;
    edge-registration проверить на коллизию с `/orders/{orderRef}`.
 7. **Consumer-логика:** decode, replace-set (включая v2 пустой snapshot),
-   вызов `write_card_projection` по каждому затронутому заказу, outbox с
-   непрерывным `max+1` и детерминированным `message_id`/`ON CONFLICT DO NOTHING`,
-   duplicate/stale/conflict/backfill; live Kafka+Postgres в
-   `tests/orders/invoice-consumer-live.test.mjs`, включая два счёта одного заказа и
-   lifecycle-событие после них.
+   вызов `write_card_projection` по каждому живому затронутому заказу (для
+   orphan/tombstone — 0 строк, без `23503`), outbox через `enqueue` с
+   непрерывным `aggregate_sequence` и `ownerVersion = aggregate.version =
+projection_version` (B4/N1); duplicate/stale/conflict/backfill; live
+   Kafka+Postgres в `tests/orders/invoice-consumer-live.test.mjs`, включая два
+   счёта одного заказа, orphan и lifecycle-событие после них.
 8. **Готовность:** platform `onLag` (или fallback), status, пороги; тест «ready=false →
    503; lag → скрыть».
 9. **Наблюдаемость:** метрики `orders.invoice_projection.facts`,
@@ -1168,8 +1232,9 @@ orders.write_card_projection` (allowlist invoice-роли для `p_aroma IS NUL
    `orders-invoice-consumer` и право `EXECUTE` на
    `orders.write_card_projection(text,jsonb)`; без этого инвалидации не проходят
    валидацию, а `projection_version` нельзя двигать (прямой `UPDATE` запрещён
-   `0018:63`). `aggregate_sequence` — существующий непрерывный `max+1` под
-   parent-локом, отдельная sequence не нужна.
+   `0018:63`). В событии `ownerVersion = aggregate.version = projection_version`,
+   `aggregate_sequence` — непрерывный `max+1` под parent-локом; отдельная sequence
+   не нужна, `orders.orders.version` в событие не подставляется (B4, §6.4).
 10. Явное разделение: header/`OrderCard.projectionVersion` — событие #81; этот
     срез двигает `projection_version` только sanctioned-функцией (чтобы SPA
     перечитала карточку), но invoice-полей в `OrderCard` не добавляет.
@@ -1198,9 +1263,10 @@ allowedActions`) и «—» в SPA до #421/#422/#424.
 - **R4.** Lag-колбэк в общем пакете — платформенное изменение; без него fallback
   с ложной классификацией.
 - **R5.** Backfill burst 20k фактов → нагрузка на БД/outbox; нужен rate limit p6.
-- **R6.** Сироты allocation (orderRef нет в Orders); tombstone-видимость решена
-  фильтром `deleted_at IS NULL` (§9), но сироты всё ещё требуют ops-метрики и
-  решения о ретенции.
+- **R6.** Сироты allocation (orderRef нет в Orders): replace-set их пишет, но
+  `write_card_projection` возвращает 0 строк — `23503` нет, транзакция не
+  абортится (B5); сироты требуют ops-метрики и решения о ретенции. Tombstone
+  закрыт фильтром `deleted_at IS NULL` (§9).
 - **R7.** Коллизия номера миграции: `0026` занят DEV-004 (#441), этот срез берёт
   `0027`; номер перепроверить на `develop` при merge и не менять чужие файлы.
 - **R8.** Старые курсоры станут невалидными после деплоя.
@@ -1249,8 +1315,8 @@ allowedActions`) и «—» в SPA до #421/#422/#424.
 - `contracts/schemas/events/invoice-order-allocations-changed.v1.schema.json` —
   появляется после merge p1 (`a081fed`); в базе `54de073` файла нет.
 - `contracts/message-schema-registry.yml` — запись v1 после merge p1.
-- [`contracts/schemas/events/realtime-invalidated.v1.schema.json`](../../../contracts/schemas/events/realtime-invalidated.v1.schema.json)
 - [`packages/platform-outbox/src/index.ts`](../../../packages/platform-outbox/src/index.ts)
+- [`contracts/schemas/events/realtime-invalidated.v1.schema.json`](../../../contracts/schemas/events/realtime-invalidated.v1.schema.json)
 - [`docs/launch/17_ORDERS_IMPLEMENTATION_SPEC.md`](../../../docs/launch/17_ORDERS_IMPLEMENTATION_SPEC.md)
 - [`apps/edge-gateway/src/index.ts`](../../../apps/edge-gateway/src/index.ts)
 - [`apps/edge-gateway/src/client-operations.gen.ts`](../../../apps/edge-gateway/src/client-operations.gen.ts)
