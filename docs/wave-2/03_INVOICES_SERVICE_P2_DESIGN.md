@@ -34,7 +34,7 @@
 **Меняется:**
 
 - `apps/invoices-service/**` — новый сервис: `package.json`, `tsconfig.json`, `src/main.ts`, `src/http/index.ts`, `src/infrastructure/database/stores.ts`, `src/infrastructure/telemetry/index.ts`.
-- `apps/invoices-service/migrations/0001_invoices_schema.sql`, `0002_invoices_indexes.sql`, `0003_invoices_guards_grants.sql`.
+- `apps/invoices-service/migrations/0001_invoices_schema.sql`, `0002_invoices_indexes.sql`, `0003_invoices_outbox_inbox.sql`.
 - W2-конфигурация: новые `platform/wave-2-*`; аддитивные секции в `config/platform.yaml`, `config/platform.schema.json`, `config/database-role-map.json`, `config/database-role-map.schema.json`, `config/permissions/invoices-service.json`.
 - `compose.yaml` — сервис `invoices-service` под `profiles: ["wave-2"]`, секрет `runtime-invoices-service`, сетевые подключения.
 - `scripts/config-lib.mjs`, `scripts/check-wave-2-topology.mjs`, `tools/compose-smoke.mjs` (новый `--invoices-proof`), тесты `tests/config/**`, `tests/compose/topology.test.mjs`, `tests/invoices/**`.
@@ -140,8 +140,7 @@
       "runtime": "invoices-service",
       "networks": [
         "coffee_internal_api",
-        "coffee_postgres_data",
-        "coffee_telemetry"
+        "coffee_postgres_data"
       ],
       "database": {
         "name": "coffee_platform_invoices",
@@ -187,7 +186,7 @@ W2-инвентарь живёт в отдельных файлах:
 3. Проверить, что W2-запись есть ровно в одном месте каждого W2-файла: `platform/wave-2-runtime-profile.json`, `services.invoices-service`, `wave2Databases` role map, `config/permissions/invoices-service.json`, `compose.services.invoices-service`.
 4. Сверить `sourceRoot = apps/invoices-service`, `database.name`, `database.role`, `database.migratorRole`, `database.migrationPath` и `secretRef` с профилем/`platform.yaml`/role map.
 5. Проверить, что в `config/service-catalog.json` и `config/database-ownership.json` **нет** `invoices-service`/`coffee_platform_invoices`, и что `stable(catalog) === CATALOG_DIGEST`, `stable(ownership) === OWNERSHIP_DIGEST` (байты launch не изменились).
-6. Проверить `compose.services.invoices-service.profiles` ровно `["wave-2"]`, отсутствие `ports`, сети только из `coffee_internal_api`/`coffee_postgres_data`/`coffee_telemetry`, `cpus`/`mem_limit` равны `runtimeContainerLimits`.
+6. Проверить `compose.services.invoices-service.profiles` ровно `["wave-2"]`, отсутствие `ports`, сети ровно две (`coffee_internal_api`, `coffee_postgres_data`), `cpus`/`mem_limit` равны `runtimeContainerLimits`.
 7. Проверить, что в W2-политике нет public/edge-ребра и что `interactions` пуст; любое ребро в p2 — fail.
 8. Негативные фикстуры в `tests/config/fixtures/wave-2-negative/`: W2-профиль без role-map claim; `secretRef`/`role` mismatch; W2-сервис без `profiles`; W2-попытка появиться в launch `runtimes`/`databases`; добавление `wave2*` в **временную копию** `service-catalog.json`/`database-ownership.json` (digest mismatch). Реальные launch-манифесты не модифицируются. Каждая фикстура даёт exit code 1 и код ошибки.
 
@@ -351,7 +350,7 @@ CREATE TABLE invoices.review (
 | ------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------- |
 | `apps/invoices-service/migrations/0001_invoices_schema.sql`        | `CREATE SCHEMA invoices`; таблицы, PK/FK/CHECK/UNIQUE (partial unique на header identity — **не здесь**, а в 0002)                                    | `coffee_invoices_migrator` |
 | `apps/invoices-service/migrations/0002_invoices_indexes.sql`       | partial unique index на `invoice_headers` identity + индексы для p3–p6 запросов (см. 4.3)                                                             | `coffee_invoices_migrator` |
-| `apps/invoices-service/migrations/0003_invoices_guards_grants.sql` | guard-триггеры Inbox/Outbox/revisions, `REVOKE ALL ... FROM PUBLIC`, `GRANT USAGE ON SCHEMA invoices`, табличные гранты роли `coffee_invoices_api_rw` | `coffee_invoices_migrator` |
+| `apps/invoices-service/migrations/0003_invoices_outbox_inbox.sql` | таблицы `inbox_messages`/`inbox_quarantine`/`outbox_messages` по шаблону orders 0006/0008, guard-триггеры Inbox/Outbox, `REVOKE ALL ... FROM PUBLIC`, `GRANT USAGE ON SCHEMA invoices`, табличные гранты роли `coffee_invoices_api_rw` | `coffee_invoices_migrator` |
 
 Grant-контур `0003` — явный и минимальный (не «сплошной UPDATE»):
 
@@ -570,7 +569,7 @@ W2 runtime/DB authority — только `platform/wave-2-runtime-profile.json`.
 
 **Контур секретов.** `secrets/platform-secrets.schema.json` не хешируется и не пинится digest'ом (его читают `config-lib`/`config-bootstrap`/тесты как документ). Поэтому выбран аддитивный вариант: в `$defs.postgres.properties` добавлен **необязательный** `invoices` (`$ref credential`), в `$defs.username.enum` — `coffee_invoices_api_rw`, в `$defs.security.properties.serviceTransportKeys.properties` — **необязательный** `invoices-service`. `required` не меняются, launch-инвентарь SOPS остаётся валидным; production-значения в launch SOPS не добавляются. Проверка `check-wave-2-topology` требует эти ключи в схеме и падает с `W2-SECRETS`, если W2-контур выпал.
 
-**Scoped-файл.** Для invoices материализуется отдельный `/run/secrets/coffee-platform.yaml` (tmpfs, mode 0400, uid 1000) с тремя refs: `postgres.invoices` (`username=coffee_invoices_api_rw`, пароль из фикстуры/#77), `security.serviceTransportKeys.invoices-service` (mTLS SPIFFE-пара) и `telemetry.exporterToken`. `startConfiguredRuntime` читает его штатно; launch secret-файлы не меняются.
+**Scoped-файл.** Для invoices материализуется отдельный `/run/secrets/coffee-platform.yaml` (tmpfs-каталог 0700) с тремя refs: `postgres.invoices` (`username=coffee_invoices_api_rw`, пароль из фикстуры/#77), `security.serviceTransportKeys.invoices-service` (mTLS SPIFFE-пара) и `telemetry.exporterToken`. Гарантию даёт подготовка файла на хосте, а не Compose: long-syntax `uid`/`gid`/`mode` у compose-secret'ов игнорируется (Docker Compose пишет warning и bind-mount'ит inode как есть), поэтому `tools/compose-smoke.mjs` создаёт файл `0400` и `chown 1000:1000` (UID non-root runtime) до старта Compose. `startConfiguredRuntime` читает его штатно; launch secret-файлы не меняются.
 
 **Проверка a1 (выполнена).** `node tools/compose-smoke.mjs --invoices-proof --project-name invoices-a1-proof6`:
 
