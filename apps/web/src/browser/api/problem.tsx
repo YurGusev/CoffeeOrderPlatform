@@ -12,6 +12,23 @@ export function problemFieldError(
   )?.message;
 }
 
+export function problemConflictMessage(
+  error: unknown,
+): { field: "phone" | "email"; message: string } | undefined {
+  if (!(error instanceof ApiError)) return undefined;
+  const codes = [
+    error.problem.code,
+    ...error.problem.errors.map((item) => item.code),
+  ];
+  if (codes.includes("CUSTOMER_PHONE_CONFLICT")) {
+    return { field: "phone", message: "Телефон уже зарегистрирован" };
+  }
+  if (codes.includes("CUSTOMER_EMAIL_CONFLICT")) {
+    return { field: "email", message: "Email уже зарегистрирован" };
+  }
+  return undefined;
+}
+
 export function ProblemAlert({
   error,
   onRefresh,

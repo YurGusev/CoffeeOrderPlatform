@@ -6,11 +6,7 @@ import type {
   OrderSummary,
 } from "@coffee-platform/generated-client-v1";
 import { Link } from "react-router-dom";
-import {
-  formatCustomerTotals,
-  formatMoney,
-  formatPrivatePhone,
-} from "../../api/format.js";
+import { formatMoney, formatPrivatePhone } from "../../api/format.js";
 
 const statusLabels: Readonly<Record<OrderSummary["status"], string>> = {
   Confirmed: "Подтверждён",
@@ -97,7 +93,7 @@ export function CustomerDetails({
             ))}
           </div>
         ) : (
-          <div className="empty">Нет заказов</div>
+          <div className="notice">Нет заказов</div>
         )}
         {history && history.length === historyLimit ? (
           <p className="notice">
@@ -106,6 +102,7 @@ export function CustomerDetails({
               : `Показаны последние ${historyLimit}`}
           </p>
         ) : null}
+        <p className="notice">История и суммы — тестовые данные.</p>
       </section>
       <section>
         <div className="who">
@@ -127,14 +124,16 @@ export function CustomerDetails({
           <span className="label">Email</span>
           <span>{customer.email ?? "—"}</span>
         </div>
-        <div className="line">
-          <span className="label">Заказов</span>
-          <span>{orderCount === undefined ? "—" : String(orderCount)}</span>
-        </div>
         <div className="total">
-          <span className="muted">Сумма заказов</span>
+          <span className="smallcaps">Сумма заказов</span>
           <span className="bigmoney">
-            {stats ? formatCustomerTotals(stats.orderTotals) : "—"}
+            {stats && stats.orderTotals.length > 0
+              ? stats.orderTotals.map((total) => (
+                  <span key={total.currency}>
+                    {formatMoney(total.totalMinor, total.currency)}
+                  </span>
+                ))
+              : "—"}
           </span>
         </div>
         <Button

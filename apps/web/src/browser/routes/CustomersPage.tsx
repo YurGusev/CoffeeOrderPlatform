@@ -5,7 +5,15 @@ import {
   useState,
   type ReactElement,
 } from "react";
-import { Alert, Button, Dialog, Empty, Field, Icon, Loading } from "@coffee-platform/ui";
+import {
+  Alert,
+  Button,
+  Dialog,
+  Empty,
+  Field,
+  Icon,
+  Loading,
+} from "@coffee-platform/ui";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import type {
   CustomerCreateRequest,
@@ -13,7 +21,11 @@ import type {
 } from "@coffee-platform/generated-client-v1";
 import { useQueryClient } from "@tanstack/react-query";
 import { ApiError } from "../api/client.js";
-import { ProblemAlert, problemFieldError } from "../api/problem.js";
+import {
+  ProblemAlert,
+  problemConflictMessage,
+  problemFieldError,
+} from "../api/problem.js";
 import {
   formatCustomerTotals,
   formatPrivatePhone,
@@ -31,6 +43,10 @@ import {
 } from "../features/aurora/CustomerDetails.js";
 import { PageHeader } from "../app/PageHeader.js";
 import { useSession } from "../app/session.js";
+
+function detailRowId(customerRef: string): string {
+  return `customer-detail-${customerRef.replace(/[^A-Za-z0-9_-]/gu, "")}`;
+}
 
 export function CustomersPage(): ReactElement {
   const session = useSession();
@@ -74,15 +90,19 @@ export function CustomersPage(): ReactElement {
   const customerAccessDenied =
     customers.error instanceof ApiError &&
     customers.error.problem.status === 403;
+  const conflict = problemConflictMessage(createCustomer.error);
   const displayNameError =
     problemFieldError(createCustomer.error, "displayName") ??
     (formError && !form.displayName.trim() ? "Укажите имя." : undefined);
   const phoneError =
     problemFieldError(createCustomer.error, "phone") ??
+    (conflict?.field === "phone" ? conflict.message : undefined) ??
     (formError && !form.phone.trim() && !form.email.trim()
       ? "Укажите телефон или email."
       : undefined);
-  const emailError = problemFieldError(createCustomer.error, "email");
+  const emailError =
+    problemFieldError(createCustomer.error, "email") ??
+    (conflict?.field === "email" ? conflict.message : undefined);
   const customerFormDirty = Object.values(form).some(
     (value) => value.length > 0,
   );
@@ -110,6 +130,10 @@ export function CustomersPage(): ReactElement {
   useEffect(() => {
     setDraftQuery(query);
   }, [query]);
+
+  useEffect(() => {
+    setExpandedCustomerRef(undefined);
+  }, [searchQuery, cursor]);
 
   useEffect(() => {
     if (rawQuery === query) return;
@@ -175,14 +199,9 @@ export function CustomersPage(): ReactElement {
   };
 
   if (fullCard) {
+    const fullCardStats = statsByRef.get(fullCard.customerRef);
     return (
       <div className="customers-page">
-        <PageHeader
-          description={`Клиент / ${fullCard.customerRef}`}
-          eyebrow={`Карточка / ${fullCard.customerRef}`}
-        >
-          {fullCard.displayName}
-        </PageHeader>
         <button
           className="customers-back"
           onClick={() => setFullCard(undefined)}
@@ -190,6 +209,12 @@ export function CustomersPage(): ReactElement {
         >
           ← Вернуться к списку
         </button>
+        <PageHeader
+          description={`Клиент / ${fullCard.customerRef}`}
+          eyebrow={`Карточка / ${fullCard.customerRef}`}
+        >
+          {fullCard.displayName}
+        </PageHeader>
         <section className="surface customers-canvas customers-detail-canvas">
           <CustomerDetails
             customer={fullCard}
@@ -197,7 +222,7 @@ export function CustomersPage(): ReactElement {
             historyState={historyState}
             onNewOrder={() => startOrder(fullCard)}
             onRetryHistory={() => void history.refetch()}
-            stats={statsByRef.get(fullCard.customerRef)}
+            stats={fullCardStats}
             variant="full"
           />
         </section>
@@ -205,6 +230,7 @@ export function CustomersPage(): ReactElement {
     );
   }
 
+  const nextCursor = customers.data?.nextCursor;
   return (
     <div className="customers-page">
       <PageHeader
@@ -234,8 +260,16 @@ export function CustomersPage(): ReactElement {
               placeholder="Имя, телефон или email"
               value={draftQuery}
             />
+            <span aria-hidden="true" className="customers-search-key" />
           </div>
         </div>
+        {rawQuery.length === 1 ? (
+          <div className="customers-status">
+            <Alert title="Введите не менее двух символов" tone="warning">
+              Показываем общий список клиентов.
+            </Alert>
+          </div>
+        ) : null}
         {customers.isPending ? <Loading label="Ищем клиентов" /> : null}
         {customers.isError ? (
           <div className="customers-status">
@@ -257,9 +291,13 @@ export function CustomersPage(): ReactElement {
             </div>
           </div>
         ) : null}
-        <div className="customers-table-scroll">
-          {!customerAccessDenied ? (
-            <table className="entity-registry">
+        {!customerAccessDenied ? (
+          <div className="customers-table-scroll">
+            <table
+              aria-label="Реестр клиентов"
+              className="entity-registry"
+              role="treegrid"
+            >
               <thead>
                 <tr>
                   <th scope="col">Клиент</th>
@@ -279,15 +317,24 @@ export function CustomersPage(): ReactElement {
               </thead>
               <tbody>
                 {items.map((customer) => {
-                  const expanded =
-                    expandedCustomerRef === customer.customerRef;
+                  const expanded = expandedCustomerRef === customer.customerRef;
                   const customerStats = statsByRef.get(customer.customerRef);
-                  const detailId = `customer-detail-${customer.customerRef}`;
+                  const cardId = detailRowId(customer.customerRef);
                   return (
                     <Fragment key={customer.customerRef}>
                       <tr
+                        aria-controls={cardId}
+                        aria-expanded={expanded}
                         className={`click${expanded ? " selected" : ""}`}
                         onClick={() => toggleCustomer(customer.customerRef)}
+                        onKeyDown={(event) => {
+                          if (event.target !== event.currentTarget) return;
+                          if (event.key !== "Enter" && event.key !== " ")
+                            return;
+                          event.preventDefault();
+                          toggleCustomer(customer.customerRef);
+                        }}
+                        tabIndex={0}
                       >
                         <td>
                           <div className="who">
@@ -324,23 +371,16 @@ export function CustomersPage(): ReactElement {
                             : "—"}
                         </td>
                         <td>
-                          <button
-                            aria-controls={detailId}
-                            aria-expanded={expanded}
-                            aria-label={`История заказов: ${customer.displayName}`}
-                            className="customers-disclosure"
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              toggleCustomer(customer.customerRef);
-                            }}
-                            type="button"
+                          <span
+                            aria-hidden="true"
+                            className={`disclosure${expanded ? " open" : ""}`}
                           >
                             <Icon name="chevron" size={14} />
-                          </button>
+                          </span>
                         </td>
                       </tr>
                       {expanded ? (
-                        <tr className="customers-detail-row" id={detailId}>
+                        <tr className="customers-detail-row" id={cardId}>
                           <td colSpan={7}>
                             <div className="inline-detail">
                               <CustomerDetails
@@ -360,34 +400,39 @@ export function CustomersPage(): ReactElement {
                     </Fragment>
                   );
                 })}
+                {customers.isSuccess &&
+                !customerAccessDenied &&
+                items.length === 0 ? (
+                  <tr>
+                    <td colSpan={7}>
+                      <Empty
+                        description="Измените запрос или создайте клиента."
+                        title="Клиенты не найдены"
+                      />
+                    </td>
+                  </tr>
+                ) : null}
               </tbody>
             </table>
-          ) : null}
-          {customers.isSuccess &&
-          !customerAccessDenied &&
-          items.length === 0 ? (
-            <Empty
-              description="Измените запрос или создайте клиента."
-              title="Клиенты не найдены"
-            />
-          ) : null}
-        </div>
+          </div>
+        ) : null}
+        {!customerAccessDenied && nextCursor ? (
+          <div className="customers-pagination">
+            <Button
+              onPress={() => {
+                const next = new URLSearchParams(params);
+                next.set("cursor", nextCursor);
+                setParams(next);
+              }}
+              variant="quiet"
+            >
+              Следующая страница
+            </Button>
+          </div>
+        ) : null}
         <div className="customers-foot">
-          <span>{items.length} клиентов</span>
-          <span>
-            {customers.data?.nextCursor ? (
-              <Button
-                onPress={() => {
-                  const next = new URLSearchParams(params);
-                  next.set("cursor", customers.data?.nextCursor ?? "");
-                  setParams(next);
-                }}
-                variant="quiet"
-              >
-                Следующая страница
-              </Button>
-            ) : null}
-          </span>
+          <span>{items.length} клиентов · демоданные</span>
+          <span>Все изменения локальные</span>
         </div>
       </section>
 
@@ -407,10 +452,10 @@ export function CustomersPage(): ReactElement {
           </>
         }
         initialFocusRef={displayNameRef}
-        isOpen={dialogOpen}
         isKeyboardDismissDisabled={
           createCustomer.isPending || customerFormDirty
         }
+        isOpen={dialogOpen}
         onOpenChange={(open) => {
           if (open) setDialogOpen(true);
           else if (!createCustomer.isPending && !customerFormDirty)
@@ -450,7 +495,11 @@ export function CustomersPage(): ReactElement {
               {formError}
             </Alert>
           ) : null}
-          {createCustomer.isError ? (
+          {conflict ? (
+            <Alert title="Клиент не создан" tone="danger">
+              {conflict.message}
+            </Alert>
+          ) : createCustomer.isError ? (
             <ProblemAlert error={createCustomer.error} />
           ) : null}
         </div>

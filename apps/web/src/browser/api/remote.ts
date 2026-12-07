@@ -174,10 +174,7 @@ export function useCustomerHistory(actorRef: string, customerRef: string) {
     queryFn: async ({ signal }) => {
       const session = captureApplicationSession(actorRef);
       try {
-        const result = await api.listOrders(
-          { customerRef, limit: 50 },
-          signal,
-        );
+        const result = await api.listOrders({ customerRef, limit: 50 }, signal);
         assertApplicationSession(session);
         return result;
       } catch (error) {

@@ -488,7 +488,10 @@ function encoded(ref: string): string {
 }
 
 function customerStatsPath(customerRefs: readonly string[]): string {
-  const url = new URL("/api/client-v1/orders/customer-stats", window.location.origin);
+  const url = new URL(
+    "/api/client-v1/orders/customer-stats",
+    window.location.origin,
+  );
   for (const customerRef of [...new Set(customerRefs)].sort())
     url.searchParams.append("customerRef", customerRef);
   return `${url.pathname}${url.search}`;

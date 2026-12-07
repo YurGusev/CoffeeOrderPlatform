@@ -251,6 +251,10 @@ async function installCommonMocks(
     customersUnavailable?: boolean;
     grindSelectionRefresh?: boolean;
     customerValidationError?: boolean;
+    customerCreateConflict?: "phone" | "email";
+    customerStatsUnavailable?: boolean;
+    customerStatsMissingRefs?: boolean;
+    customersEmpty?: boolean;
     customerRefetchFailureSequence?: Readonly<{
       query: string;
       statuses: readonly (200 | 403 | 503)[];
@@ -543,6 +547,8 @@ async function installCommonMocks(
           nextCursor: null,
         });
       }
+      if (options.customersEmpty)
+        return fulfillJson(route, { items: [], nextCursor: null });
       if (options.composerCustomerPages) {
         const customer = {
           ...customerSummary(),
@@ -591,7 +597,71 @@ async function installCommonMocks(
           400,
         );
       }
+      if (options.customerCreateConflict) {
+        const conflictField = options.customerCreateConflict;
+        return fulfillJson(
+          route,
+          {
+            type: "about:blank",
+            title: "Conflict",
+            status: 409,
+            code:
+              conflictField === "phone"
+                ? "CUSTOMER_PHONE_CONFLICT"
+                : "CUSTOMER_EMAIL_CONFLICT",
+            detail: "Contact already belongs to an active customer",
+            instance: url.pathname,
+            correlationId: "00000000-0000-4000-8000-000000000011",
+            errors: [
+              {
+                field: `/${conflictField}`,
+                code:
+                  conflictField === "phone"
+                    ? "CUSTOMER_PHONE_CONFLICT"
+                    : "CUSTOMER_EMAIL_CONFLICT",
+                message:
+                  conflictField === "phone"
+                    ? "Phone is already registered"
+                    : "Email is already registered",
+              },
+            ],
+          },
+          409,
+        );
+      }
       return fulfillJson(route, customerResponse(), 201);
+    }
+    if (
+      url.pathname === "/api/client-v1/orders/customer-stats" &&
+      method === "GET"
+    ) {
+      const customerRefs = url.searchParams.getAll("customerRef");
+      if (options.customerStatsUnavailable)
+        return fulfillJson(
+          route,
+          {
+            type: "about:blank",
+            title: "Customer unavailable",
+            status: 503,
+            code: "CUSTOMER_UNAVAILABLE",
+            detail: "Customer aggregates unavailable",
+            instance: url.pathname,
+            correlationId: "00000000-0000-4000-8000-000000000012",
+            errors: [],
+          },
+          503,
+        );
+      return fulfillJson(route, {
+        items: customerRefs.map((ref) => ({
+          customerRef: ref,
+          orderCount: 2,
+          orderTotals: [{ currency: "RUB", totalMinor: "150000" }],
+          lastOrderAt: "2026-09-28T12:00:00.000000Z",
+        })),
+        missingRefs: options.customerStatsMissingRefs
+          ? [paginatedCustomerRef]
+          : [],
+      });
     }
     if (url.pathname === "/api/client-v1/orders" && method === "GET") {
       if (orderListFailuresRemaining > 0) {
@@ -646,12 +716,20 @@ async function installCommonMocks(
       ];
       const status = url.searchParams.get("status");
       const exactOrderRef = url.searchParams.get("orderRef");
+      const customerFilter = url.searchParams.get("customerRef");
+      const limit = Number(url.searchParams.get("limit") ?? "20");
       return fulfillJson(route, {
         items: rows
           .filter((row) => status === null || row.status === status)
           .filter(
             (row) => exactOrderRef === null || row.orderRef === exactOrderRef,
-          ),
+          )
+          .filter(
+            (row) =>
+              customerFilter === null ||
+              row.customer.customerRef === customerFilter,
+          )
+          .slice(0, limit),
         nextCursor:
           options.orderListNextCursor && !url.searchParams.has("cursor")
             ? "orders-next-page"
@@ -1436,7 +1514,9 @@ async function happyPath(context: BrowserContext): Promise<void> {
   await customerDialog
     .getByRole("textbox", { name: "Телефон", exact: true })
     .fill("+79999994567");
-  await page.getByRole("button", { name: "Создать и выбрать" }).click();
+  await page.getByRole("button", { name: "Создать" }).click();
+  await page.getByRole("heading", { name: "Иван Петров" }).waitFor();
+  await page.getByRole("button", { name: "Новый заказ" }).click();
   await page.getByRole("heading", { name: "Новый заказ" }).waitFor();
   await stageComposerProduct(page);
   await page.getByRole("button", { name: "Создать черновик" }).click();
@@ -3249,7 +3329,7 @@ async function cachedCustomersAreHiddenAfterForbiddenRefetch(
   });
   await page.getByRole("heading", { name: "Иван Петров" }).waitFor();
   await page.getByText("+799••••4567").waitFor();
-  await page.getByRole("button", { name: "Выбрать" }).waitFor();
+  await page.getByRole("row", { name: /Иван Петров/u }).waitFor();
   await page.getByRole("button", { name: "Следующая страница" }).waitFor();
   const baselineReads = customerStatuses.length;
 
@@ -3285,7 +3365,7 @@ async function cachedCustomersAreHiddenAfterForbiddenRefetch(
     assert.equal(await page.getByText("+799••••4567").count(), 0);
     assert.equal(await page.getByText(customerRef).count(), 0);
     assert.equal(
-      await page.getByRole("button", { name: "Выбрать" }).count(),
+      await page.getByRole("row", { name: /Иван Петров/u }).count(),
       0,
     );
     assert.equal(
@@ -3313,7 +3393,7 @@ async function cachedCustomersAreHiddenAfterForbiddenRefetch(
   await page.getByRole("heading", { name: "Иван Петров" }).waitFor();
   await page.getByText("+799••••4567").waitFor();
   await page.getByText(customerRef).waitFor();
-  await page.getByRole("button", { name: "Выбрать" }).waitFor();
+  await page.getByRole("row", { name: /Иван Петров/u }).waitFor();
   await page.getByRole("button", { name: "Следующая страница" }).waitFor();
 
   await page.clock.fastForward(31_000);
@@ -3338,7 +3418,7 @@ async function cachedCustomersAreHiddenAfterForbiddenRefetch(
   await page.getByText("Сервис временно недоступен").waitFor();
   await page.getByRole("heading", { name: "Иван Петров" }).waitFor();
   await page.getByText("+799••••4567").waitFor();
-  await page.getByRole("button", { name: "Выбрать" }).waitFor();
+  await page.getByRole("row", { name: /Иван Петров/u }).waitFor();
   await page.getByRole("button", { name: "Следующая страница" }).waitFor();
   assert.deepEqual(
     customerStatuses.slice(baselineReads),
@@ -3349,6 +3429,163 @@ async function cachedCustomersAreHiddenAfterForbiddenRefetch(
     1,
     "ordinary 503 retains its explicit retry",
   );
+  await page.close();
+}
+
+async function customersRegistryAndDetails(
+  context: BrowserContext,
+): Promise<void> {
+  const page = await context.newPage();
+  const requests: URL[] = [];
+  await installCommonMocks(page, {});
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.origin === origin && url.pathname.startsWith("/api/client-v1/"))
+      requests.push(url);
+  });
+  await page.goto(`${origin}/app/customers`, { waitUntil: "networkidle" });
+  await page.getByRole("heading", { name: "Клиенты", exact: true }).waitFor();
+  assert.equal(await page.getByText("Контакты / 01").count(), 1);
+  assert.equal(
+    await page
+      .getByText("Контакты, история и новый заказ без лишних переходов.")
+      .count(),
+    1,
+  );
+  await page.getByRole("button", { name: "Новый клиент" }).waitFor();
+  const search = page.getByRole("textbox", { name: "Поиск клиента" });
+  assert.equal(
+    await search.getAttribute("placeholder"),
+    "Имя, телефон или email",
+  );
+  assert.equal(await page.getByText("Найти", { exact: true }).count(), 0);
+  assert.equal(await page.getByText("Ctrl K", { exact: true }).count(), 1);
+  const headers = page.locator(".entity-registry thead th");
+  assert.equal(await headers.count(), 7);
+  assert.deepEqual(await headers.allTextContents(), [
+    "Клиент",
+    "Телефон",
+    "Email",
+    "Заказы",
+    "Сумма заказов",
+    "Последний заказ",
+    "",
+  ]);
+  assert.equal(await page.getByText("1 клиентов · демоданные").count(), 1);
+  assert.equal(await page.getByText("Все изменения локальные").count(), 1);
+  await page.getByRole("heading", { name: "Иван Петров" }).waitFor();
+  assert.equal(await page.getByText("+799••••4567").count(), 1);
+  await page.getByText(customerRef, { exact: true }).waitFor();
+  await page.getByText("28.09.26").waitFor();
+  await page.getByText("1 500,00 ₽").waitFor();
+  const statsRequests = requests.filter(
+    (url) => url.pathname === "/api/client-v1/orders/customer-stats",
+  );
+  assert.equal(
+    statsRequests.length,
+    1,
+    `customer-stats must be one batch call: ${JSON.stringify(statsRequests.map((url) => url.search))}`,
+  );
+  assert.deepEqual(statsRequests[0]?.searchParams.getAll("customerRef"), [
+    customerRef,
+  ]);
+  assert.equal(
+    requests.filter((url) => url.pathname === "/api/client-v1/orders").length,
+    0,
+    "closed customer row must not pull order history",
+  );
+  assert.equal(
+    await page.getByRole("button", { name: /История заказов/u }).count(),
+    0,
+    "row expansion must not be a separate chevron button",
+  );
+  const row = page.getByRole("row", { name: /Иван Петров/u });
+  assert.equal(await row.getAttribute("tabindex"), "0");
+  assert.equal(await row.getAttribute("aria-expanded"), "false");
+  await row.click();
+  await page.getByText("История и суммы — тестовые данные.").waitFor();
+  const historyRequests = requests.filter(
+    (url) => url.pathname === "/api/client-v1/orders",
+  );
+  assert.equal(historyRequests.length, 1);
+  assert.equal(
+    historyRequests[0]?.searchParams.get("customerRef"),
+    customerRef,
+  );
+  assert.equal(historyRequests[0]?.searchParams.get("limit"), "50");
+  assert.equal(historyRequests[0]?.searchParams.get("status"), null);
+  await page.locator(".inline-detail .detail-layout").waitFor();
+  await page.locator(".inline-detail .bigmoney").waitFor();
+  await page.getByRole("button", { name: "Карточка" }).waitFor();
+  await page.getByText(`№ ${orderRef} →`).waitFor();
+  assert.equal(await page.getByText("Черновик", { exact: true }).count(), 1);
+  assert.equal(await page.getByText("Подтверждён", { exact: true }).count(), 1);
+  await page.getByRole("button", { name: "Новый заказ" }).click();
+  await page
+    .getByRole("heading", { name: "Новый заказ", exact: true })
+    .waitFor();
+  assert.equal(new URL(page.url()).pathname, "/app/orders/new");
+  assert.equal(
+    new URL(page.url()).searchParams.get("customerRef"),
+    customerRef,
+  );
+  await page.close();
+}
+
+async function customersEmptySearchAndCreateConflict(
+  context: BrowserContext,
+): Promise<void> {
+  const page = await context.newPage();
+  const requests: URL[] = [];
+  const createResponses: number[] = [];
+  await installCommonMocks(page, {
+    customerCreateConflict: "phone",
+    customersEmpty: true,
+  });
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.origin !== origin) return;
+    requests.push(url);
+    if (
+      url.pathname === "/api/client-v1/customers" &&
+      request.method() === "POST"
+    )
+      createResponses.push(1);
+  });
+  await page.goto(`${origin}/app/customers?q=я`, { waitUntil: "networkidle" });
+  await page.getByText("Введите не менее двух символов").waitFor();
+  await page.getByText("Клиенты не найдены").waitFor();
+  await page.getByText("Измените запрос или создайте клиента.").waitFor();
+  assert.equal(
+    requests.some(
+      (url) =>
+        url.pathname === "/api/client-v1/customers" &&
+        url.searchParams.get("query") === "я",
+    ),
+    false,
+    "short query must not reach the server",
+  );
+  assert.equal(
+    await page.getByRole("button", { name: "Обновить данные" }).count(),
+    0,
+  );
+
+  await page.getByRole("button", { name: "Новый клиент" }).click();
+  const dialog = page.getByRole("dialog", { name: "Новый клиент" });
+  await dialog
+    .getByRole("textbox", { name: "Имя", exact: true })
+    .fill("Новый клиент");
+  const phone = dialog.getByRole("textbox", { name: "Телефон", exact: true });
+  await phone.fill("+79999994567");
+  await dialog.getByRole("button", { name: "Создать" }).click();
+  await dialog.getByText("Телефон уже зарегистрирован").waitFor();
+  await dialog.getByText("Клиент не создан").waitFor();
+  await page.waitForTimeout(200);
+  assert.equal(createResponses.length, 1, "conflict must not duplicate POST");
+  assert.equal(await dialog.isVisible(), true);
+  assert.equal(await phone.inputValue(), "+79999994567");
+  assert.equal(await page.getByText("CUSTOMER_PHONE_CONFLICT").count(), 0);
+  assert.equal(await dialog.getByText("Клиент не создан").count(), 1);
   await page.close();
 }
 
@@ -4065,7 +4302,7 @@ async function serverValidationIsAssociated(
   await page
     .getByRole("textbox", { name: "Телефон", exact: true })
     .fill("+79999994567");
-  await page.getByRole("button", { name: "Создать и выбрать" }).click();
+  await page.getByRole("button", { name: "Создать" }).click();
   await page.getByText("Исправьте имя клиента").first().waitFor();
   assert.equal(await displayName.getAttribute("aria-invalid"), "true");
   assert.equal(
@@ -4975,7 +5212,8 @@ async function browserBackDoesNotRepeatDraft(
   await page.goto(`${origin}/app/customers?q=иван`, {
     waitUntil: "networkidle",
   });
-  await page.getByRole("button", { name: "Выбрать" }).click();
+  await page.getByRole("row", { name: /Иван Петров/u }).click();
+  await page.getByRole("button", { name: "Новый заказ" }).click();
   await page.getByRole("heading", { name: "Новый заказ" }).waitFor();
   await stageComposerProduct(page);
   await page.getByRole("button", { name: "Создать черновик" }).click();
@@ -6712,6 +6950,12 @@ async function main(): Promise<void> {
         ordersCatalogFiltersAndCardReturn(context),
       );
       await scenario("routeSemantics", () => routeSemantics(context));
+      await scenario("customersRegistryAndDetails", () =>
+        customersRegistryAndDetails(context),
+      );
+      await scenario("customersEmptySearchAndCreateConflict", () =>
+        customersEmptySearchAndCreateConflict(context),
+      );
       await scenario("missingOrderUsesRouteRecovery", () =>
         missingOrderUsesRouteRecovery(context),
       );
@@ -7008,7 +7252,9 @@ export async function runServedBrowser(
       dialog.getByRole("textbox", { name: "Телефон", exact: true }),
       "+79991234567",
     );
-    await press(dialog.getByRole("button", { name: "Создать и выбрать" }));
+    await press(dialog.getByRole("button", { name: "Создать" }));
+    await page.getByRole("heading", { name: "Иван Петров" }).waitFor();
+    await press(page.getByRole("button", { name: "Новый заказ" }));
     await page.getByRole("heading", { name: "Новый заказ" }).waitFor();
     await press(
       page.getByRole("button", { name: /^Добавить .+ в заказ$/u }).first(),
@@ -7154,9 +7400,7 @@ export async function runServedBrowser(
               0,
             );
             assert.equal(
-              await page
-                .getByRole("button", { name: "Выбрать", exact: true })
-                .count(),
+              await page.getByRole("row", { name: /Иван Петров/u }).count(),
               0,
             );
           } else {
@@ -7206,9 +7450,7 @@ export async function runServedBrowser(
               0,
             );
             assert.equal(
-              await page
-                .getByRole("button", { name: "Выбрать", exact: true })
-                .count(),
+              await page.getByRole("row", { name: /Иван Петров/u }).count(),
               0,
             );
           } else {
