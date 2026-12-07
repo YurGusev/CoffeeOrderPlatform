@@ -24,6 +24,11 @@
       "timeoutMs": 1800000
     },
     {
+      "id": "config:wave2:check",
+      "command": "pnpm config:wave2:check",
+      "timeoutMs": 1800000
+    },
+    {
       "id": "contracts:lint",
       "command": "pnpm contracts:lint",
       "timeoutMs": 1800000

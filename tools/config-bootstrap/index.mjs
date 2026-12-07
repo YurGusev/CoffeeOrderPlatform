@@ -35,6 +35,7 @@ import {
   infrastructureSecretEntries,
   loadEncryptedSecrets,
   loadPlatformConfig,
+  NODE_RUNTIMES,
   validateEncryptedSecretsDocument,
 } from "../../scripts/config-lib.mjs";
 import { load as parseYaml, dump as dumpYaml } from "js-yaml";
@@ -2840,7 +2841,7 @@ async function renewDevelopmentTransportMaterial({ secrets, config, env }) {
         "CONFIG-DEVELOPMENT-CA",
         "development CA key or validity is invalid",
       );
-    for (const runtime of [...Object.keys(config.services), "edge-nginx"]) {
+    for (const runtime of [...NODE_RUNTIMES, "edge-nginx"]) {
       const ref = `security.serviceTransportKeys.${runtime}`;
       const material = JSON.parse(secretValueAt(secrets, ref));
       if (
@@ -3043,7 +3044,7 @@ export async function materializeLocalRuntimeSecrets({
     allowProvision: false,
   });
   let nginxIdentity;
-  for (const runtime of [...Object.keys(config.services), "edge-nginx"]) {
+  for (const runtime of [...NODE_RUNTIMES, "edge-nginx"]) {
     const runtimeEnv = {
       ...env,
       COFFEE_RUNTIME_SECRETS_FILE: join(

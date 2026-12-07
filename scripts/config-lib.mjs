@@ -11,7 +11,7 @@ import {
 } from "../packages/platform-config/src/index.ts";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const NODE_RUNTIMES = [
+export const NODE_RUNTIMES = [
   "edge-gateway",
   "api-public",
   "api-internal",
