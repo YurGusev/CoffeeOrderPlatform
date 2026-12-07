@@ -1,7 +1,7 @@
 ---
 name: Реестр заказов по счетам и группа «Без счёта»
 id: invoice-orders-registry-v1
-version: 0.1.1
+version: 0.2.0
 status: draft
 language: ru
 requirement: REQ-2026-001
@@ -21,8 +21,10 @@ visual_reference: docs/frontend/prototypes/invoice-orders-workspace/v1.1.0
 
 ## 0. Статус, блокер и границы
 
-**Статус: draft, ожидает независимого ревью и p6.** Код и миграции в этой карточке не
-меняются: карточка ждёт поставку `REQ-2026-002-06` (t-5c9d2130).
+**Статус: draft, ред. 2, ожидает повторного независимого ревью и p6.** Код и миграции в
+этой карточке не меняются: карточка ждёт поставку `REQ-2026-002-06` (t-5c9d2130).
+Ред. 2 исправляет замечания независимого ревью QA (`a2-fd1f`): F1–F7 блокирующие,
+F8–F9 — точность и уровни тестов.
 
 Подтверждённые блокеры (описание карточки + проверка MCP/ADR-0033, 2026-12-06/07):
 
@@ -36,7 +38,9 @@ visual_reference: docs/frontend/prototypes/invoice-orders-workspace/v1.1.0
 
 Поэтому:
 
-- проекцию нельзя наполнить и нельзя проверить интеграционно;
+- до p6 нельзя проверить **реальный producer**, ready/backfill/replay и живой
+  тестовый контур p6; после merge p1 (`a081fed`) consumer и HTTP можно проверить
+  синтетическими p1-событиями и seed-строками (§13.3–13.4, F9);
 - HTTP-контракт нельзя объявить «принятым» до подтверждения p6;
 - карточка остаётся в «Проектировании» и блокируется, а не переводится в разработку.
   Если владелец ратифицирует вариант B §6.1, второй блокер снимается созданием
@@ -122,12 +126,12 @@ visual_reference: docs/frontend/prototypes/invoice-orders-workspace/v1.1.0
 
 Что вернул MCP и что из этого использовано:
 
-| Вызов                                                        | Выдача                                                                                                                                                                                               | Как использовано                                                                                              |
-| ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `context_pack(need=contract)`                                | primary `docs/wave-2/01_AROMA_SUPPLIER_INVOICES.md:363-380` (`InvoiceAllocation`); evidence `docs/adr/ADR-0033-wave2-header-revenue-boundaries.md:25-50`, `docs/wave-2/02_RUNTIME_TOPOLOGY.md:55-99` | инвариант M:N и `null` для нераспределённой доли; **каноническая роль consumer** (§6.1)                       |
-| `search_code(invoice allocations projection ...)`            | `contracts/fixtures/positive/events/invoice-order-allocations-changed.v1.json:1-39`, negative `...-applied-null-amount...`, `docs/wave-2/01...:229-245,446-457`                                      | форма snapshot и negative-кейс `Applied` без суммы (§6.2); правило «consumer остаётся до drain» (§11.3)       |
-| `search_code(order registry invoice groups list API cursor)` | `apps/web/src/browser/features/aurora/registry-model.ts:53-68` (`InvoiceGroup`), `OrdersPage.tsx:266-349`, `order-list.ts:21-24`, `query-keys.ts:1-35`                                               | сверить форму с уже существующей клиентской демо-моделью; зафиксировать расхождение как риск R9 и работу #424 |
-| `index_status()`                                             | `fresh`, `published_chunks=13832`, `source_revision=cc5a07a55f14`                                                                                                                                    | промах «кода нет» не считать доказательством отсутствия; после выдачи — точечный `grep` по базе `54de073`     |
+| Вызов                                                        | Выдача                                                                                                                                                                                                                                               | Как использовано                                                                                            |
+| ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `context_pack(need=contract)`                                | primary `docs/wave-2/01_AROMA_SUPPLIER_INVOICES.md:363-380` (`InvoiceAllocation`); evidence `docs/adr/ADR-0033-wave2-header-revenue-boundaries.md:25-50`, `docs/wave-2/02_RUNTIME_TOPOLOGY.md:55-99`                                                 | инвариант M:N и `null` для нераспределённой доли; **каноническая роль consumer** (§6.1)                     |
+| `search_code(invoice allocations projection ...)`            | `contracts/fixtures/positive/events/invoice-order-allocations-changed.v1.json:1-39`, negative `...-applied-null-amount...`, `docs/wave-2/01...:229-245,446-457`                                                                                      | форма snapshot и negative-кейс `Applied` без суммы (§6.2); правило «consumer остаётся до drain» (§11.3)     |
+| `search_code(order registry invoice groups list API cursor)` | `origin/develop@cc5a07a`: `apps/web/src/browser/features/aurora/registry-model.ts:53-68` (`InvoiceGroup`), `apps/web/src/browser/routes/OrdersPage.tsx:266-349` (в базе `54de073` этих двух файлов нет), `order-list.ts:21-24`, `query-keys.ts:1-35` | сверить форму с клиентской демо-моделью **на develop**; зафиксировать расхождение как риск R9 и работу #424 |
+| `index_status()`                                             | `fresh`, `published_chunks=13832`, `source_revision=cc5a07a55f14`                                                                                                                                                                                    | промах «кода нет» не считать доказательством отсутствия; после выдачи — точечный `grep` по базе `54de073`   |
 
 Что из этого **изменило решение**:
 
@@ -145,11 +149,14 @@ visual_reference: docs/frontend/prototypes/invoice-orders-workspace/v1.1.0
    учтено в §6.2 и в `CHECK`.
 3. `docs/wave-2/01...:446-457` требует, чтобы header handler писал
    `Orders Inbox + summary + OrderCard.projectionVersion + Orders Outbox
-invalidation` одной транзакцией. Для allocation-события этого среза карточка
-   счёта не меняется (в `OrderCardResponse` нет invoice-полей), поэтому
-   `projection_version` не инкрементируется; это работа header-события #81, не
-   подмена. Инвалидация списка — в той же транзакции (§6.4).
-4. Клиентская демо-модель `InvoiceGroup` (`registry-model.ts:53-68`) содержит
+invalidation` одной транзакцией. Для allocation-события состав карточки не
+   меняется (в `OrderCardResponse` нет invoice-полей), но `projection_version`
+   инкрементируется как read-model версия: это различает две инвалидации одного
+   заказа на unique-ключе outbox (F5, §5.3/§6.4). Header #81 тоже может
+   инкрементировать; оба писателя делают `+1` атомарно, подмены нет.
+4. Клиентская демо-модель `InvoiceGroup` на `origin/develop@cc5a07a`
+   (`apps/web/src/browser/features/aurora/registry-model.ts:53-68`; в базе
+   `54de073` файла нет) содержит
    `totals:{positionCount,unitCount,totalMinor,currency}`, `aroma`, `orders[]` —
    это **не** серверный контракт. Серверный DTO §7.3 следует принятой форме
    `a2-af73` (`groupRows` + `ordersPage`); #424 обязан синхронизировать парсер, а
@@ -325,17 +332,25 @@ Consumer включает «Без счёта» только при `ready=true`
 
 ### 4.4. Пустой счёт и удаление связи
 
-`allocations` имеет `minItems: 1`. Счёт, у которого удалили все связи, в v1
-непредставим: нельзя опубликовать пустой snapshot, нельзя удалить проекцию.
-Нужно решение p6:
+`allocations` в v1 имеет `minItems: 1`. Счёт, у которого удалили все связи, в v1
+непредставим. Ред. 2 выбирает **одну** модель: state-строка счёта с
+`allocation_count = 0`; пустой snapshot разрешён в **v2** (`allocations: []`).
+Tombstone и удаление state-строки в этом срезе не используются.
 
-- разрешить `allocations: []` в v2 (и тогда consumer удаляет строки счёта), или
-- отдельный tombstone `InvoiceOrderAllocationsRemoved.v1`, или
-- письменно зафиксировать, что счёт без связей остаётся со старым составом до
-  следующей ревизии (некорректно для учёта).
+- v2: `allocations: []` → consumer в той же транзакции удаляет все строки
+  `invoice_projection_allocation` этого счёта, оставляет state-строку с
+  `allocation_count=0`, обновляет `last_source_sequence`/`payload_hash`.
+- До v2: сообщение с пустым массивом отклоняется схемой (permanent/quarantine),
+  state-строка не удаляется.
+- `DELETE` state-строки запрещён guard'ом; `allocation_count` проверяется как
+  `>= 0`, а не `> 0`; `allocation_count = 0` — легальное состояние «счёт есть,
+  связей нет».
+- Если счёт удалён в Invoices целиком, это отдельный header/tombstone-контракт p6,
+  вне этого среза; в Orders state-строка остаётся, пока не придёт явный
+  removal-факт.
 
-До решения consumer поддерживает удаление строк технически (replace-set), но
-событие с пустым массивом отклонит schema.
+Тест: v2-событие `allocations: []` → 0 строк состава, state с `allocation_count=0`,
+`DELETE` state → ошибка; v1-событие `[]` → карантин, проекция не меняется (§13.4).
 
 ## 5. Модель данных и миграция
 
@@ -343,14 +358,14 @@ Consumer включает «Без счёта» только при `ready=true`
 
 `orders.invoice_projection` — состояние счёта (одна строка на счёт):
 
-| колонка                | тип                          | смысл                           |
-| ---------------------- | ---------------------------- | ------------------------------- |
-| `invoice_ref`          | `varchar(30) PK`             | `^inv_[0-9A-HJKMNP-TV-Z]{26}$`  |
-| `last_source_sequence` | `bigint NOT NULL CHECK > 0`  | последняя применённая ревизия   |
-| `payload_hash`         | `char(64) NOT NULL`          | sha256 канонического payload    |
-| `source_message_id`    | `text NOT NULL`              | id последнего сообщения (аудит) |
-| `allocation_count`     | `integer NOT NULL CHECK > 0` | размер snapshot                 |
-| `received_at`          | `timestamptz NOT NULL`       | время применения                |
+| колонка                | тип                           | смысл                           |
+| ---------------------- | ----------------------------- | ------------------------------- |
+| `invoice_ref`          | `varchar(30) PK`              | `^inv_[0-9A-HJKMNP-TV-Z]{26}$`  |
+| `last_source_sequence` | `bigint NOT NULL CHECK > 0`   | последняя применённая ревизия   |
+| `payload_hash`         | `char(64) NOT NULL`           | sha256 канонического payload    |
+| `source_message_id`    | `text NOT NULL`               | id последнего сообщения (аудит) |
+| `allocation_count`     | `integer NOT NULL CHECK >= 0` | размер snapshot                 |
+| `received_at`          | `timestamptz NOT NULL`        | время применения                |
 
 `orders.invoice_projection_allocation` — строки snapshot:
 
@@ -397,7 +412,9 @@ JSONB-массив требует `jsonb_array_elements` на каждую ст�
   [`0009:26`](../../../apps/orders-service/migrations/0009_create_catalog_mapping_projection.sql#L26)).
 - Удаление строки состояния запрещено (`BEFORE DELETE` → ошибка); удаление строк
   состава разрешено только в транзакции replace-set.
-- `allocation_count > 0`; `Applied ⇔ allocated_minor IS NOT NULL`.
+- `allocation_count >= 0`; `Applied ⇔ allocated_minor IS NOT NULL`.
+  `allocation_count = 0` — легальный пустой snapshot (только v2, §4.4); state-строка
+  при этом не удаляется.
 - Один счёт — одна валюта (`RUB`); смешанные валюты в payload → конфликт.
 - `orderRef/orderItemRef` не имеют FK на `orders`: факт Invoices может прийти
   раньше заказа или ссылаться на удалённый; сироты не ломают запись и не попадают
@@ -411,11 +428,28 @@ JSONB-массив требует `jsonb_array_elements` на каждую ст�
    > invoice_projection.last_source_sequence RETURNING ...` — CAS по ревизии.
 2. Если `RETURNING` пуст: прочитать текущую строку; равная ревизия и тот же hash →
    no-op (duplicate); равная ревизия и другой hash → конфликт; меньшая → stale.
-3. `DELETE FROM invoice_projection_allocation WHERE invoice_ref=$1`.
-4. `INSERT` всех строк snapshot.
-5. `UPDATE invoice_projection_status` (`last_applied_sequence`, `last_processed_at`).
-6. `INSERT` в outbox инвалидации по объединению старого и нового множества
-   `orderRef` (только если `ready=true`; во время backfill инвалидации не нужны).
+3. `DELETE FROM invoice_projection_allocation WHERE invoice_ref=$1`; затем `INSERT`
+   всех строк snapshot (для v2 пустой snapshot — ноль строк).
+4. `UPDATE invoice_projection_status` (`last_applied_sequence`, `last_processed_at`).
+5. Для каждого затронутого `orderRef` (объединение старого и нового множества)
+   атомарно `UPDATE orders.orders SET projection_version = projection_version + 1
+WHERE order_ref = $1 RETURNING projection_version`; новая `projection_version` —
+   это `ownerVersion` инвалидации. Это read-model версия, не command `version`:
+   optimistic-lock команд не меняется, но `OrderCard.projectionVersion` растёт, и
+   SPA может перечитать карточку (в ней нет invoice-полей — это допустимая цена).
+6. `INSERT` в outbox инвалидации по каждому `orderRef`: `ownerVersion` и
+   `envelope.aggregate.version` = новой `projection_version`, а
+   `aggregate_sequence` = `nextval('orders.invoice_projection_outbox_sequence')`.
+   Отдельная последовательность нужна потому, что `(aggregate_ref,
+aggregate_sequence)` в `0006` уникален **между типами сообщений**: если взять
+   `projection_version`, она может совпасть с `aggregate_sequence` lifecycle-события
+   (там используется версия заказа) и дать unique violation. Последовательность
+   стартует с `1_000_000_000` — выше бытовых версий заказа; если версия заказа
+   когда-либо приблизится к этому значению, миграция/алерт поймает это. Только если
+   `ready=true` (во время backfill инвалидации не нужны). `ON CONFLICT (message_type,
+aggregate_ref, owner_version) DO NOTHING` — защита от повторной вставки; конфликт
+   **не** бросает транзакцию. Благодаря шагу 5 два счёта одного заказа получают
+   разные `ownerVersion` и не сталкиваются на unique-ключе `0006:31` (F5).
 7. Inbox-запись и результат — в той же транзакции (штатный `handle`).
 
 Конкурентные consumer'ы одного счёта сериализуются на строке состояния: `ON CONFLICT
@@ -429,11 +463,25 @@ lock не нужен. `DELETE`+`INSERT` невидимы читателю до �
   `orders.inbox_messages` для проверки карантина (в 0008 этого гранта нет —
   добавляется в 0026); `USAGE` на schema `orders`.
 - `coffee_orders_invoice_rw` (канонический consumer ADR-0033, pool 4):
-  `SELECT/INSERT/UPDATE` на состояние, `SELECT/INSERT/DELETE` на состав,
-  `SELECT/UPDATE` на status; `SELECT/INSERT/UPDATE` на `orders.inbox_messages` и
-  `orders.outbox_messages`; `SELECT/INSERT` на `orders.inbox_quarantine`;
-  `SELECT` на `orders.orders` для `ownerVersion` инвалидации. В 0008 этой роли
+  `USAGE ON SCHEMA orders` — **обязательно**: `0008:80-88` даёт schema-USAGE только
+  prepare/observer/convergence, без него consumer не прочитает и не запишет ни одну
+  таблицу (F4); `SELECT/INSERT/UPDATE` на состояние, `SELECT/INSERT/DELETE` на
+  состав, `SELECT/UPDATE` на status; `SELECT/INSERT/UPDATE` на
+  `orders.inbox_messages` и `orders.outbox_messages`; `SELECT/INSERT` на
+  `orders.inbox_quarantine`; `SELECT` и `UPDATE (projection_version)` на
+  `orders.orders` — версия нужна для `ownerVersion` инвалидации (§5.3, F5); полный
+  `UPDATE` строки заказа роли не даётся; `USAGE, SELECT` на sequence
+  `orders.invoice_projection_outbox_sequence` для `nextval` (§5.3). В 0008 этой роли
   нет — гранты добавляются в 0026 и в `database-role-map.json`.
+- Проверка грантов в 0026/live: все три предиката true; negative-контроль — без
+  schema-USAGE consumer получает `permission denied for schema orders`.
+  ```sql
+  SELECT has_schema_privilege('coffee_orders_invoice_rw', 'orders', 'USAGE'),
+         has_column_privilege('coffee_orders_invoice_rw', 'orders.orders',
+                              'projection_version', 'UPDATE'),
+         has_sequence_privilege('coffee_orders_invoice_rw',
+                                'orders.invoice_projection_outbox_sequence', 'USAGE');
+  ```
 - `PUBLIC` — ничего. Функция guard — `REVOKE ALL ... FROM PUBLIC`.
 - Никаких грантов ролям Invoices: таблицы принадлежат Orders.
 - Роль `coffee_orders_invoice_rw`, secret `postgres.ordersInvoice`, service entry
@@ -444,10 +492,13 @@ lock не нужен. `DELETE`+`INSERT` невидимы читателю до �
 
 - Файл `0026_create_invoice_projection.sql`; номер проверить на `develop` при merge
   (другие срезы могут занять 0026 — при коллизии переименовать, не менять чужие).
-- Миграция только аддитивная: таблицы, индексы, guard, grants, стартовая строка
+- Миграция только аддитивная: таблицы, индексы, guard, grants, sequence
+  `orders.invoice_projection_outbox_sequence START WITH 1000000000`, стартовая строка
   status (`ready=false`, `dataset_ref=client-invoices-v1`).
 - Откат кода: убрать consumer из конфигурации и маршрут из edge; таблицы остаются,
-  старый код их не читает. Откат данных: `TRUNCATE` проекции и сброс offset группы
+  старый код их не читает. Инкременты `orders.projection_version` не откатываются:
+  это монотонная read-model версия, SPA просто перечитает карточку.
+  Откат данных: `TRUNCATE` проекции и сброс offset группы
   (runbook §11.3); destructive `DROP` — только отдельной миграцией после бэкапа.
 - Совместимость со старыми данными: таблицы новые, существующие строки Orders не
   мигрируются; проекция наполняется replay'ем p6.
@@ -504,8 +555,9 @@ inbox: createSqlInboxStore(...), decode, handle})` — по образцу
 - envelope `messageType`, `producer`, `aggregate.type=Invoice`,
   `aggregate.ref=payload.invoiceRef=source.key`;
 - `sequence` по `^[1-9][0-9]*$`, влезает в `bigint`;
-- `allocations` непуст, все `orderRef/orderItemRef/allocationRef` валидны,
-  `allocationRef` уникален, пара `(orderRef,orderItemRef)` не дублируется;
+- `allocations` непуст в v1; пустой массив допустим только в v2 (по
+  `schemaVersion`; тогда state остаётся с `allocation_count=0`, §4.4);
+  все `orderRef/orderItemRef/allocationRef` валидны, `allocationRef` уникален, пара `(orderRef,orderItemRef)` не дублируется;
 - `quantity > 0`; `currency` одна на счёт; `Applied` с суммой, иначе `null`;
 - `allocatedMinor` — целое, влезает в `bigint`.
 
@@ -521,21 +573,36 @@ inbox: createSqlInboxStore(...), decode, handle})` — по образцу
   status деградирует; HTTP перестаёт отдавать реестр (fail closed).
 - Пропуск ревизии (1 → 3) допустим: snapshot полный, ревизия 3 заменяет состав
   целиком. Дыра не означает потерю данных.
-- Пустой snapshot — schema p1 не пропускает; см. §4.4.
+- Пустой snapshot: v1 schema не пропускает (карантин); v2 `allocations: []`
+  заменяет состав на пустой, state остаётся с `allocation_count=0` (§4.4).
 
 ### 6.4. Realtime-инвалидация
 
 После успешного commit — outbox `RealtimeInvalidated.v1` с `subjectType=order`,
-`subjectRef=orderRef`, `ownerVersion` из `orders.orders`, `reason=OrderChanged`.
-Схема: [`contracts/schemas/events/realtime-invalidated.v1.schema.json`](../../../contracts/schemas/events/realtime-invalidated.v1.schema.json)
+`subjectRef=orderRef`, `ownerVersion` = **новая `orders.projection_version`**,
+`aggregate.version` = она же, `reason=OrderChanged`. Схема:
+[`contracts/schemas/events/realtime-invalidated.v1.schema.json`](../../../contracts/schemas/events/realtime-invalidated.v1.schema.json)
 (producer enum теперь должен включать `orders-invoice-consumer` — это аддитивное
 изменение схемы и generated-типов в §3.1; без него outbox-сообщение не пройдёт
-валидацию). Инвалидации пишутся в той же транзакции; duplicate доставка безвредна.
-Для сирот (orderRef нет в Orders) инвалидация не пишется. Во время backfill
-(`ready=false`) инвалидации не пишутся: клиенты получают 503 и повторяют вручную;
-после ready — обычный поток. `OrderCard.projectionVersion` не инкрементируется:
-в `OrderCardResponse` нет invoice-полей, а header-событие #81 — отдельный контракт;
-подмена его этим handler'ом запрещена.
+валидацию).
+
+Инвалидации пишутся в той же транзакции; duplicate доставка безвредна. Для сирот
+(orderRef нет в Orders) инвалидация не пишется. Во время backfill (`ready=false`)
+инвалидации не пишутся: клиенты получают 503 и повторяют вручную; после ready —
+обычный поток.
+
+`OrderCard.projectionVersion` **инкрементируется** на 1 для каждого затронутого
+заказа (шаг 5 §5.3). Это read-model версия, а не command `version`: optimistic-lock
+команд и `OrderCard.version` не меняются, но SPA может перечитать карточку. В
+`OrderCardResponse` нет invoice-полей, поэтому это осознанная цена, а не подмена
+header-события #81: header-событие #81 тоже может инкрементировать
+`projectionVersion`; оба писателя делают `+1` атомарно, потери обновления нет.
+
+Два счёта одного заказа дают две инвалидации с разными `projection_version`
+(например, N+1 и N+2) и разными `aggregate_sequence` из
+`invoice_projection_outbox_sequence` — оба unique-ключа `0006` не конфликтуют;
+`ON CONFLICT (message_type, aggregate_ref, owner_version) DO NOTHING` оставлен
+только как защита от повторной вставки и не бросает транзакцию (F5).
 
 ### 6.5. Почему не Kafka Streams/таблица
 
@@ -552,11 +619,14 @@ inbox: createSqlInboxStore(...), decode, handle})` — по образцу
    consumer пишет `status.lag_messages`. Изменение общего пакета — отдельный шаг с
    ревью платформы; оно нужно только для D6/ready-гейта.
 2. **Fallback без изменения платформы:** гейт по `ready=true` + свежести
-   `last_processed_at` (≤30 с) + отсутствию карантина; lag неизвестен, поэтому
-   допускается кратковременная неверная классификация новых заказов. Это отклонение
-   от D6 требует ратификации продукта.
+   **`last_poll_at`** (≤30 с, heartbeat цикла, обновляется даже без сообщений) +
+   отсутствию карантина; `last_processed_at` остаётся возрастом данных, но **не**
+   гейтом. Lag неизвестен, поэтому допускается кратковременная неверная
+   классификация новых заказов; это отклонение от D6 требует ратификации продукта.
+   Тест: 60 с без сообщений → `state=ready`, «Без счёта» не скрыта ложно (F6).
 
-Status обновляется каждый цикл (даже без сообщений). HTTP считает:
+Status обновляется каждый цикл (даже без сообщений): `last_poll_at=now()`;
+`last_processed_at` меняется только при обработке сообщения. HTTP считает:
 
 - `ready=false` → 503 `ORDER_PROJECTION_UNAVAILABLE`;
 - `ready=true`, `lag>0` или `last_poll_at` старше `healthStaleMs` → `lagging`
@@ -714,8 +784,12 @@ HEALTH_STALE|QUARANTINE|null`.
 - `invoiceRef` + `withoutInvoice=true` → `400 VALIDATION_FAILED` (до SQL);
 - форма ответа `OrderListResponse` не меняется; `OrderSummary` не меняется.
 
-Оба фильтра требуют готовой проекции; при `ready=false`/lag сверх порога — 503.
-Без этих параметров список работает как раньше, включая `lag`.
+Оба фильтра требуют **единого** предиката `ready && lag=0 && noQuarantine` (тот же,
+что §8); иначе — `503 ORDER_PROJECTION_UNAVAILABLE`. Нельзя отдавать
+`withoutInvoice=true` при `lag>0`: заказы, ещё не получившие факт, выглядели бы
+«без счёта» (D6). `invoiceRef` использует тот же предикат; причину видно в
+`projection.state` ответа `/order-registry/invoices`. Без этих параметров список
+работает как раньше, включая `lag`.
 
 `filterHash` расширяется полями `invoiceRef/withoutInvoice`; курсор, выпущенный до
 деплоя, станет невалидным (`400 INVALID_CURSOR`) — SPA перезапрашивает первую
@@ -730,7 +804,7 @@ HEALTH_STALE|QUARANTINE|null`.
 | `400 INVALID_CURSOR`               | старый/битый курсор, `filterHash` не совпал               |
 | `401 AUTHENTICATION_REQUIRED`      | нет/битый bearer                                          |
 | `403 ACTOR_CONTEXT_INVALID`        | нет `orders:read:any`                                     |
-| `503 ORDER_PROJECTION_UNAVAILABLE` | ready=false, lag/health/quarantine сверх порога           |
+| `503 ORDER_PROJECTION_UNAVAILABLE` | ready=false, lag>0, health stale, quarantine              |
 | `500 INTERNAL_ERROR`               | прочее                                                    |
 
 `503` добавляется как `ErrorOrderProjectionUnavailable` (allOf `ProblemDetails` +
@@ -867,20 +941,42 @@ UPDATE orders.invoice_projection_status SET ready=false, ...;` + сброс offs
 
 ## 13. Тест-план
 
-### 13.1. Матрица критериев
+### 13.1. Пять входов #423 (p5 a1)
 
-| Критерий                                                          | Уровень                    | Что проверяет                                                                  |
-| ----------------------------------------------------------------- | -------------------------- | ------------------------------------------------------------------------------ |
-| p5 a1: у каждого входа ссылка на контракт, место, результат       | contract + integration     | таблица §15/артефакт; для входа 1 — event schema + этот документ + live-прогон |
-| p5 a2: нет подмены экраном/локальным расчётом/фиктивным успехом   | integration + e2e + review | серверные поля из БД; 503 вместо пустого; клиент не группирует                 |
-| p5 a3: вход не готов → blocked, репозиторий не меняется           | process                    | блок карточки, нулевой diff кода                                               |
-| p5 a4: unit/integration исполнимы, e2e не применим с обоснованием | test_plan                  | unit + live integration; e2e — после #424, reason в test_plan                  |
-| a1: счёт раскрывается до заказов/позиций; «Список» без навигации  | integration                | группа → заказы страницы; item rows в карточке (существующий путь)             |
-| a2: серверная проекция, не фикстуры; только открываемая карточка  | integration                | данные из таблиц; 0 card-запросов до раскрытия                                 |
-| a3: realtime-инвалидация обновляет список                         | integration                | outbox → realtime → повторный запрос                                           |
-| a4: вид 4.7 и зелёные web-гейты                                   | e2e (#425)                 | после #424; вне этой карточки                                                  |
+p5 a1 — **отдельная проверка уровня требования**, а не рантайм DEV-005: по каждому
+из пяти входов нужны принятый контракт, место реализации и интеграционный
+результат. Таблица ниже — доказательство для этой карточки; если владелец хочет
+независимый трек, предлагаю отдельную карточку `TEST-…` после p6, но в объёме
+DEV-005 a1 закрывается этой таблицей и review. Для входа 1 вердикт `blocked` — это
+и есть p5 a3: репозиторий не менялся.
 
-### 13.2. Команды
+| Вход (что нужно #423)                                                                                               | Принятый контракт + commit                                                                                                                              | Место реализации                                                                                                                                                | Интеграционный результат                                        | Вердикт                                              |
+| ------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- | ---------------------------------------------------- |
+| 1. Orders/Invoices: связь заказ↔счёт, «Без счёта», состав групп, сводка, фильтры/сортировка `groupRow/ordersPage`   | p1 `a081fed`: `contracts/schemas/events/invoice-order-allocations-changed.v1.schema.json`, `contracts/message-schema-registry.yml:70,83`, `internal-v1` | эта карточка §5–§7 — **дизайн**; кода нет (p6 не поставлен)                                                                                                     | не выполнен: нет producer, ready-факта и канонического consumer | **blocked**: p6 t-5c9d2130 + runtime §6.1; см. §15.1 |
+| 2. Orders/Payments: «В черновик» / «Удалить заказ» / «Оплачено» и последствия                                       | DEV-004 MR !436, merge `04dc85a`: `contracts/openapi/client-v1.yaml`, `contracts/schemas/events/order-deleted.v1.schema.json`                           | `apps/orders-service` (команды/история/outbox); `tests/orders/order-deletion-live.test.mjs`                                                                     | QA 7/7, MR !436, 13/13 checklist, product accepted              | **принят**                                           |
+| 3. Catalog/Orders: помол по `productRef`+`variantRef`, сохранение `itemRef`, quote→PUT с одним `sourceGrindKeyHash` | DEV-001 MR !429 (`893bed1`): `contracts/openapi/client-v1.yaml`, `internal-v1.yaml`; p1 #419 (quote/PUT)                                                | `apps/catalog-service/src/application/search-catalog.ts`, `apps/orders-service` PUT; `tests/catalog/catalog-owner.test.mjs`, `tests/orders/owner-live.test.mjs` | QA DEV-001 8/8; p1 #419 11/13 (2 pending)                       | **принят**; 2 pending p1 — риск R13                  |
+| 4. Customer/Orders: карточка, число/сумма, последний заказ, история                                                 | DEV-003 MR !431 (`13f9ca9`): `contracts/openapi/client-v1.yaml`                                                                                         | `apps/orders-service/src/application/get-customer-order-stats.ts`, `domain/order-customer-stats.ts`; `tests/orders/customer-stats-live.test.mjs`                | QA 10/10, card 3/3                                              | **принят**                                           |
+| 5. Catalog: «Все/Кофе/Чай», счётчики «Вариантов»/«Доступно», цена/доступность                                       | DEV-002 MR !430 (`833d6bd`, `c0c354d`, `25ff5c2`): `contracts/openapi/client-v1.yaml`                                                                   | `apps/catalog-service` (search/repository/store); `tests/catalog/catalog-counts-live.test.mjs`                                                                  | QA 4/4; P3 #421 6/7 (1 pending)                                 | **принят**; 1 pending P3 — риск R13                  |
+
+p5 a2 (нет подмены) доказывается не этой таблицей, а review + integration: серверные
+поля из БД, 503 вместо пустого списка, отсутствие клиентской группировки. p5 a4:
+unit/integration исполнимы, e2e не применим до #424 (обоснование — в
+`studio_task_test_plan`).
+
+### 13.2. Матрица критериев
+
+| Критерий                                                          | Уровень                | Что проверяет                                                                    |
+| ----------------------------------------------------------------- | ---------------------- | -------------------------------------------------------------------------------- |
+| p5 a1: у каждого входа ссылка на контракт, место, результат       | contract + integration | таблица §13.1; для входа 1 — event schema + этот документ + live-прогон после p6 |
+| p5 a2: нет подмены экраном/локальным расчётом/фиктивным успехом   | integration + review   | серверные поля из БД; 503 вместо пустого; клиент не группирует; e2e — после #424 |
+| p5 a3: вход не готов → blocked, репозиторий не меняется           | process                | блок карточки, нулевой diff кода                                                 |
+| p5 a4: unit/integration исполнимы, e2e не применим с обоснованием | test_plan              | unit + live integration; e2e — после #424, reason в test_plan                    |
+| a1: счёт раскрывается до заказов/позиций; «Список» без навигации  | integration            | группа → заказы страницы; item rows в карточке (существующий путь)               |
+| a2: серверная проекция, не фикстуры; только открываемая карточка  | integration            | данные из таблиц; 0 card-запросов до раскрытия                                   |
+| a3: realtime-инвалидация обновляет список                         | integration            | outbox → realtime → повторный запрос                                             |
+| a4: вид 4.7 и зелёные web-гейты                                   | e2e (#425)             | после #424; вне этой карточки                                                    |
+
+### 13.3. Команды
 
 - `pnpm contracts:lint`, `pnpm contracts:generate`, `pnpm contracts:check-generated`,
   `pnpm contracts:test` — контракт и генерация.
@@ -901,7 +997,7 @@ tests/orders/invoice-consumer-live.test.mjs`; существующий
 - E2E после #424: `pnpm test:web-operator`, `pnpm test:web-realtime`; на этой карточке
   не запускаются, потому что SPA-путь ещё не подключён (обоснование для test_plan).
 
-### 13.3. Кейсы для регистрации (pending)
+### 13.4. Кейсы для регистрации (pending)
 
 1. Unit: mapping snapshot → replace-set; дубликат/старый/конфликт; `Applied` без суммы
    → permanent.
@@ -914,6 +1010,24 @@ tests/orders/invoice-consumer-live.test.mjs`; существующий
    не откатывает; конфликт → карантин и 503.
 7. E2E (после #424): SPA «По счетам» раскрывает счёт и заказ, суммы серверные,
    закрытая строка не тянет карточку.
+8. Integration (F2): v2-событие `allocations: []` → 0 строк состава, state
+   `allocation_count=0`; `DELETE` state → ошибка; v1-событие `[]` → карантин,
+   проекция не меняется.
+9. Integration (F3): `ready=true`, `lag>0` → `GET /orders?withoutInvoice=true` и
+   `?invoiceRef=...` возвращают 503 (не 200); `/order-registry/invoices` —
+   `projection.state=lagging`, «Без счёта» скрыта.
+10. Integration (F5): два счёта одного заказа → две проекции, два outbox
+    `RealtimeInvalidated.v1` с разными `ownerVersion` (N+1/N+2) и разными
+    `aggregate_sequence` из `invoice_projection_outbox_sequence`, без unique
+    violation; уже существующий `OrderConfirmed.v1` с `aggregate_sequence` = версии
+    заказа не конфликтует; повторная доставка не создаёт третий.
+11. Integration (F6): 60 с без сообщений → `last_poll_at` свежий, fallback
+    `state=ready`, «Без счёта» не скрыта ложно.
+12. Migration/live (F4): `has_schema_privilege('coffee_orders_invoice_rw','orders',
+'USAGE')`, `has_column_privilege(... 'projection_version','UPDATE')` и
+    `has_sequence_privilege(... 'orders.invoice_projection_outbox_sequence',
+'USAGE')` = true; negative-контроль без schema-USAGE → `permission denied for
+schema orders`.
 
 ## 14. Порядок реализации для разработки
 
@@ -922,9 +1036,12 @@ tests/orders/invoice-consumer-live.test.mjs`; существующий
    есть. Проверка: `git merge-base --is-ancestor a081fed HEAD`.
 2. **Контракт:** добавить путь/схемы/ошибку в `client-v1.yaml`, сгенерировать типы;
    прогнать `contracts:*`, `typecheck`. Проверка: generated diff только аддитивный.
-3. **Миграция 0026:** таблицы, guard, grants, status; прогнать миграцию на пустой
-   БД и на копии orders; проверить `GRANT` под ролями HTTP/consumer
-   (`coffee_orders_service_rw`, `coffee_orders_invoice_rw`).
+3. **Миграция 0026:** таблицы, guard, grants, sequence, status; обязательно
+   `GRANT USAGE ON SCHEMA orders`, `GRANT UPDATE (projection_version)` и
+   `GRANT USAGE, SELECT ON SEQUENCE orders.invoice_projection_outbox_sequence`
+   роли `coffee_orders_invoice_rw` (F4/F5); прогнать миграцию на пустой БД и на
+   копии orders; проверить `has_schema_privilege`/`has_column_privilege` под ролями
+   HTTP/consumer.
 4. **Runtime `orders-invoice-consumer`:** `main.ts`, composition, readiness,
    inbox/outbox, store; service entry `config/platform.yaml` (порт 4206), permissions
    manifest, role/secret в ownership/role-map; проверка — `curl /health/ready`,
@@ -933,8 +1050,10 @@ tests/orders/invoice-consumer-live.test.mjs`; существующий
    unit на парсинг/группировку/суммы; live SQL на 100k seed.
 6. **HTTP:** маршрут, права, 503, `no-store`; integration-контрактные тесты;
    edge-registration проверить на коллизию с `/orders/{orderRef}`.
-7. **Consumer-логика:** decode, replace-set, инвалидация, duplicate/stale/conflict/
-   backfill; live Kafka+Postgres в `tests/orders/invoice-consumer-live.test.mjs`.
+7. **Consumer-логика:** decode, replace-set (включая v2 пустой snapshot),
+   `UPDATE orders.projection_version` по каждому затронутому заказу, outbox с
+   `ON CONFLICT DO NOTHING`, duplicate/stale/conflict/backfill; live Kafka+Postgres
+   в `tests/orders/invoice-consumer-live.test.mjs`, включая два счёта одного заказа.
 8. **Готовность:** platform `onLag` (или fallback), status, пороги; тест «ready=false →
    503; lag → скрыть».
 9. **Наблюдаемость:** метрики `orders.invoice_projection.facts`,
@@ -954,7 +1073,8 @@ tests/orders/invoice-consumer-live.test.mjs`; существующий
    владельца об операционном переключателе.
 3. Номер/статус/оплата счёта для a4: `InvoiceHeaderChanged.v1` или ратификация
    отклонения (§4.3).
-4. Пустой snapshot/удаление связи: `allocations: []` или tombstone (§4.4).
+4. Пустой snapshot/удаление связи: v2 `allocations: []` + state-строка с
+   `allocation_count=0`; tombstone не нужен (§4.4).
 5. Replay: новый `datasetRef`/reset-факт или runbook с TRUNCATE + reset offsets;
    без этого «replay с нуля» не перезапишет живую проекцию (старые ревизии stale).
 6. Тестовый контур: Kafka topic + ACL группы `orders-invoice-events`, способ
@@ -965,7 +1085,10 @@ tests/orders/invoice-consumer-live.test.mjs`; существующий
    entry и permissions manifest; либо явное подтверждение варианта B §6.1 (создать
    эту роль в карточке DEV-005). Без этого у проекции нет писателя.
 9. Аддитивное расширение `RealtimeInvalidated.v1` producer enum на
-   `orders-invoice-consumer` и право на запись `orders.outbox_messages`.
+   `orders-invoice-consumer`, право на запись `orders.outbox_messages`,
+   `UPDATE (projection_version)` на `orders.orders` и `USAGE` на sequence
+   `orders.invoice_projection_outbox_sequence`; без этого две инвалидации одного
+   заказа конфликтуют на unique-ключе или не проходят валидацию (F5).
 10. Явное разделение: header/`OrderCard.projectionVersion` — событие #81, а
     allocation-событие этого среза не трогает карточку заказа.
 
@@ -997,14 +1120,29 @@ allowedActions`) и «—» в SPA до #421/#422/#424.
 - **R7.** Коллизия номера миграции 0026 с другими срезами.
 - **R8.** Старые курсоры станут невалидными после деплоя.
 - **R9.** `p2/#424` DTO может требовать не-null поля; нужна синхронизация парсера;
-  существующая демо-модель `InvoiceGroup` (`registry-model.ts:53-68`) имеет другую
-  форму и не является контрактом.
+  демо-модель `InvoiceGroup` на `origin/develop@cc5a07a`
+  (`apps/web/src/browser/features/aurora/registry-model.ts:53-68`) имеет другую
+  форму, не является контрактом и в базе `54de073` отсутствует; фактический файл
+  страницы — `apps/web/src/browser/routes/OrdersPage.tsx` (на develop 349 строк, в
+  базе 219), не `features/aurora/OrdersPage.tsx` (F7).
 - **R10.** Edge перехват, если всё же выбрать путь под `/orders/*`.
 - **R11.** Канонической роли `orders-invoice-consumer` нет в базе; вариант B —
   новый deployable и платформенные файлы (config/permissions/secret/role), это
   отдельное подтверждение владельца, а не «ещё один consumer».
 - **R12.** Producer enum `RealtimeInvalidated.v1` не содержит новую роль; без
   аддитивного изменения схемы инвалидации не пройдут валидацию.
+- **R13.** p5 a1 опирается на уже принятые входы 2–5, но у p1 #419 2 pending-кейса и
+  у P3 #421 1 pending; это не блокирует DEV-005, но должно быть закрыто до
+  требования-приёмки #425 (см. §13.1).
+- **R14.** Инкремент `projection_version` на allocation-событии вызывает лишний
+  refetch открытой карточки (в ней нет invoice-полей); цена сознательная — иначе
+  unique-ключ outbox не различает два счёта одного заказа (F5). Если #424 сможет
+  инвалидировать список без сравнения с `projectionVersion`, инкремент можно
+  пересмотреть.
+- **R15.** `invoice_projection_outbox_sequence` стартует с `1_000_000_000`, чтобы не
+  пересечься с версиями заказа в `aggregate_sequence`; если версия заказа когда-либо
+  приблизится к этому значению, нужен алерт/пересмотр (маловероятно, но проверяется
+  миграционным тестом).
 
 ### 15.4. Три предложения следующему этапу
 
