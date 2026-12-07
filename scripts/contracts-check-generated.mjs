@@ -10,6 +10,10 @@ const browserOperationsPath = resolve(
   root,
   "apps/edge-gateway/src/client-operations.gen.ts",
 );
+const messageSchemaRegistryPath = resolve(
+  root,
+  "contracts/message-schema-registry.yml",
+);
 const generatedSources = [
   "client-v1/src",
   "internal-v1/src",
@@ -38,6 +42,8 @@ const before = createHash("sha256");
 for (const path of generatedSources) before.update(await digest(path));
 before.update("apps/edge-gateway/src/client-operations.gen.ts");
 before.update(await readFile(browserOperationsPath));
+before.update("contracts/message-schema-registry.yml");
+before.update(await readFile(messageSchemaRegistryPath));
 const result = spawnSync(process.execPath, ["scripts/contracts-generate.mjs"], {
   cwd: root,
   stdio: "inherit",
@@ -47,6 +53,8 @@ const after = createHash("sha256");
 for (const path of generatedSources) after.update(await digest(path));
 after.update("apps/edge-gateway/src/client-operations.gen.ts");
 after.update(await readFile(browserOperationsPath));
+after.update("contracts/message-schema-registry.yml");
+after.update(await readFile(messageSchemaRegistryPath));
 const beforeHash = before.digest("hex");
 const afterHash = after.digest("hex");
 if (beforeHash !== afterHash)

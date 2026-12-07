@@ -14,14 +14,17 @@ import type {
   CustomerSummary,
 } from "@coffee-platform/generated-client-v1";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { ApiError } from "../api/client.js";
 import { formatMoney } from "../api/format.js";
 import { storeAcceptedOrderCard } from "../api/order-card.js";
 import { ProblemAlert } from "../api/problem.js";
 import { newUlidRef } from "../api/ulid.js";
 import {
+  attemptedVersion,
   useCatalogSearch,
   useCreateDraft,
   useCustomerSearch,
+  useOrderConflictRefresh,
   useQuoteAndPutItem,
 } from "../api/remote.js";
 import { PageHeader } from "../app/PageHeader.js";
@@ -31,6 +34,12 @@ const quantityPattern =
   /^(?:[1-9][0-9]{0,5})(?:\.[0-9]{1,3})?$|^0\.(?!0{1,3}$)[0-9]{1,3}$/u;
 const customerRefPattern = /^cus_[0-9A-HJKMNP-TV-Z]{26}$/u;
 type CatalogFamily = "coffee" | "tea";
+
+function isConflict(error: unknown): boolean {
+  return (
+    error instanceof ApiError && error.problem.code === "ORDER_VERSION_CONFLICT"
+  );
+}
 
 const unitLabels: Readonly<Record<CatalogProductSummary["unit"], string>> = {
   gram: "грамм",
@@ -156,7 +165,8 @@ export function NewOrderPage(): ReactElement {
   const quoteAndPut = useQuoteAndPutItem(session.actorRef, draftRef ?? "");
   const quoteAndPutRef = useRef(quoteAndPut);
   quoteAndPutRef.current = quoteAndPut;
-  const [customerQuery, setCustomerQuery] = useState("");
+  const { settle: settleConflict, state: conflictReadState } =
+    useOrderConflictRefresh(session.actorRef, draftRef ?? "");
   const [customerSearch, setCustomerSearch] = useState<{
     query: string;
     cursor?: string;
@@ -233,16 +243,6 @@ export function NewOrderPage(): ReactElement {
     "RUB";
 
   useEffect(() => {
-    const normalized = customerQuery.trim();
-    if (normalized === customerSearch.query || normalized.length === 1) return;
-    const timer = window.setTimeout(() => {
-      setPreviousCustomers([]);
-      setCustomerSearch({ query: normalized });
-    }, 250);
-    return () => window.clearTimeout(timer);
-  }, [customerQuery, customerSearch.query]);
-
-  useEffect(() => {
     const normalized = query.trim();
     if (normalized.length === 1 || normalized === searchQuery) return;
     const timer = window.setTimeout(() => {
@@ -294,7 +294,6 @@ export function NewOrderPage(): ReactElement {
     const apply = async (): Promise<void> => {
       for (const [index, line] of pendingLines.entries()) {
         if (cancelled) return;
-        setAppliedCount(index + 1);
         try {
           await quoteAndPutRef.current.mutateAsync({
             itemRef: line.itemRef,
@@ -304,8 +303,10 @@ export function NewOrderPage(): ReactElement {
               ? { sourceGrindKeyHash: line.sourceGrindKeyHash }
               : {}),
           });
+          if (!cancelled) setAppliedCount(index + 1);
         } catch (error) {
           if (cancelled) return;
+          if (isConflict(error)) void settleConflict(attemptedVersion(error));
           setApplyError(error);
           setPhase("idle");
           return;
@@ -320,7 +321,7 @@ export function NewOrderPage(): ReactElement {
     return () => {
       cancelled = true;
     };
-  }, [draftRef, phase, navigate]);
+  }, [draftRef, phase, navigate, settleConflict]);
 
   const selectCustomer = (value: string): void => {
     setPickedCustomer(
@@ -398,14 +399,6 @@ export function NewOrderPage(): ReactElement {
             </div>
           </div>
           <div className="composer-customer-select">
-            <Field
-              aria-label="Поиск клиента"
-              isDisabled={busy}
-              label="Найти клиента"
-              maxLength={200}
-              onChange={setCustomerQuery}
-              value={customerQuery}
-            />
             <label className="select-field">
               <span className="sr-only">Клиент</span>
               <select
@@ -494,11 +487,7 @@ export function NewOrderPage(): ReactElement {
               </button>
             </div>
           </div>
-          {searchQuery.length === 0 ? (
-            <p className="composer-hint">
-              Введите название товара или выберите из списка.
-            </p>
-          ) : searchQuery.length === 1 ? (
+          {searchQuery.length === 1 ? (
             <p className="composer-hint">Введите не менее двух символов.</p>
           ) : null}
           {catalog.isPending && searchQuery.length !== 1 ? (
@@ -754,6 +743,16 @@ export function NewOrderPage(): ReactElement {
           {applyError && draftRef ? (
             <Alert title="Добавление остановлено" tone="warning">
               <ProblemAlert error={applyError} />
+              {isConflict(applyError) ? (
+                <p>
+                  {conflictReadState === "idle" ||
+                  conflictReadState === "refreshing"
+                    ? "Перечитываем черновик с сервера…"
+                    : conflictReadState === "failed"
+                      ? "Не удалось перечитать черновик. Автоматического повтора нет; строки сохранены."
+                      : `Черновик перечитан с сервера. Добавлено ${appliedCount} из ${lines.length}; отклонённая и оставшиеся строки сохранены, автоматического повтора нет.`}
+                </p>
+              ) : null}
               <Link href={`/app/orders/${encodeURIComponent(draftRef)}`}>
                 Открыть черновик
               </Link>
