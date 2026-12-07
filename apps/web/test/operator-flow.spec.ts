@@ -3666,6 +3666,58 @@ async function customersStatsUnavailable(
   await page.close();
 }
 
+async function customersShortQueryTypedHint(
+  context: BrowserContext,
+): Promise<void> {
+  const page = await context.newPage();
+  const requests: URL[] = [];
+  await installCommonMocks(page, {});
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.origin === origin && url.pathname.startsWith("/api/client-v1/"))
+      requests.push(url);
+  });
+  await page.goto(`${origin}/app/customers`, { waitUntil: "networkidle" });
+  await page.getByRole("heading", { name: "Клиенты", exact: true }).waitFor();
+  const search = page.getByRole("textbox", { name: "Поиск клиента" });
+  await search.click();
+  await search.pressSequentially("я", { delay: 40 });
+  // PRD §3.3: 1 символ в поле — подсказка, запроса нет, общий список.
+  await page
+    .getByText("Введите не менее двух символов")
+    .waitFor({ timeout: 5_000 });
+  await page.getByText("Показываем общий список клиентов.").waitFor();
+  assert.equal(await search.inputValue(), "я");
+  assert.equal(await page.getByText("Иван Петров").count(), 1);
+  assert.equal(
+    requests.some(
+      (url) =>
+        url.pathname === "/api/client-v1/customers" &&
+        url.searchParams.get("query") === "я",
+    ),
+    false,
+    "1-char query must not reach the server",
+  );
+  // Второй символ уходит на сервер и убирает подсказку.
+  await search.pressSequentially("я", { delay: 40 });
+  await page
+    .getByText("Введите не менее двух символов")
+    .waitFor({ state: "hidden", timeout: 5_000 });
+  assert.equal(await search.inputValue(), "яя");
+  await expect
+    .poll(
+      () =>
+        requests.some(
+          (url) =>
+            url.pathname === "/api/client-v1/customers" &&
+            url.searchParams.get("query") === "яя",
+        ),
+      { timeout: 5_000 },
+    )
+    .toBe(true);
+  await page.close();
+}
+
 async function cachedCatalogRefetchKeepsAccessAndAvailabilitySeparate(
   context: BrowserContext,
 ): Promise<void> {
@@ -7035,6 +7087,9 @@ async function main(): Promise<void> {
       );
       await scenario("customersStatsUnavailable", () =>
         customersStatsUnavailable(context),
+      );
+      await scenario("customersShortQueryTypedHint", () =>
+        customersShortQueryTypedHint(context),
       );
       await scenario("missingOrderUsesRouteRecovery", () =>
         missingOrderUsesRouteRecovery(context),

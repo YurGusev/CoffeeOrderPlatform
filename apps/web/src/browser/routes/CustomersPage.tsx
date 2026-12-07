@@ -68,6 +68,9 @@ export function CustomersPage(): ReactElement {
   const newCustomerButtonRef = useRef<HTMLButtonElement>(null);
   // Без запроса (или при неполных 2 символах) показываем список всех клиентов.
   const searchQuery = query.length >= 2 ? query : "";
+  // Подсказка привязана к набранному значению, а не к URL: одиночный символ
+  // не уходит в URL до набора второго.
+  const shortQueryHint = draftQuery.trim().length === 1;
   const customers = useCustomerSearch(session.actorRef, searchQuery, cursor);
   const createCustomer = useCreateCustomer(session.actorRef);
   const items = customers.data?.items ?? [];
@@ -265,7 +268,7 @@ export function CustomersPage(): ReactElement {
             </span>
           </div>
         </div>
-        {rawQuery.length === 1 ? (
+        {shortQueryHint ? (
           <div className="customers-status">
             <Alert title="Введите не менее двух символов" tone="warning">
               Показываем общий список клиентов.
