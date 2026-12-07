@@ -16,8 +16,8 @@ void test("identical artifacts match", async () => {
   const report = await compare("base");
   assert.equal(report.exitCode, 0);
   assert.equal(report.status, "equivalent");
-  assert.equal(report.phases.left, 21);
-  assert.equal(report.phases.right, 21);
+  assert.equal(report.phases.left, 22);
+  assert.equal(report.phases.right, 22);
   assert.deepEqual(report.findings, []);
 });
 
