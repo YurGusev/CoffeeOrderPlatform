@@ -140,6 +140,53 @@ export function useCreateCustomer(actorRef: string) {
   });
 }
 
+export function useCustomerStats(
+  actorRef: string,
+  customerRefs: readonly string[],
+) {
+  const queryClient = useQueryClient();
+  const queryKey = queryKeys.customerStats(customerRefs);
+  return useQuery({
+    enabled: customerRefs.length > 0,
+    queryKey,
+    queryFn: async ({ signal }) => {
+      const session = captureApplicationSession(actorRef);
+      try {
+        const result = await api.getCustomerOrderStats(customerRefs, signal);
+        assertApplicationSession(session);
+        return result;
+      } catch (error) {
+        const previousError = queryClient.getQueryState(queryKey)?.error;
+        if (isForbiddenSearchError(previousError)) throw previousError;
+        throw error;
+      }
+    },
+    staleTime: 30_000,
+  });
+}
+
+export function useCustomerHistory(actorRef: string, customerRef: string) {
+  const queryClient = useQueryClient();
+  const queryKey = queryKeys.customerHistory(customerRef);
+  return useQuery({
+    enabled: customerRef.length > 0,
+    queryKey,
+    queryFn: async ({ signal }) => {
+      const session = captureApplicationSession(actorRef);
+      try {
+        const result = await api.listOrders({ customerRef, limit: 50 }, signal);
+        assertApplicationSession(session);
+        return result;
+      } catch (error) {
+        const previousError = queryClient.getQueryState(queryKey)?.error;
+        if (isForbiddenSearchError(previousError)) throw previousError;
+        throw error;
+      }
+    },
+    staleTime: 30_000,
+  });
+}
+
 export function useCreateDraft(actorRef: string) {
   return useMutation({
     mutationFn: (customerRef: string) => api.createDraft(actorRef, customerRef),
