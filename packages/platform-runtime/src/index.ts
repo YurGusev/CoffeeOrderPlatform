@@ -1314,7 +1314,12 @@ export async function startConfiguredRuntime(
       try {
         profile = JSON.parse(
           await readFile(
-            resolve(dirname(configPath), "wave-2-runtime-profile.json"),
+            resolve(
+              dirname(configPath),
+              "..",
+              "platform",
+              "wave-2-runtime-profile.json",
+            ),
             "utf8",
           ),
         ) as unknown;

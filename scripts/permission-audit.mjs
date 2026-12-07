@@ -123,8 +123,15 @@ async function expectedNetworkAllowlist(root, runtime) {
   const row = policy.runtimePolicies?.find(
     (entry) => entry.runtime === runtime,
   );
-  if (!row) fail(`${runtime}: connectivity policy is missing`);
-  return [...row.allowedHostPorts, ...row.allowedExternalEgress];
+  if (row) return [...row.allowedHostPorts, ...row.allowedExternalEgress];
+  const wave2 = await readJson(
+    join(root, "platform", "wave-2-connectivity-policy.json"),
+  );
+  const wave2Row = wave2.allowedServices?.find(
+    (entry) => entry.runtime === runtime,
+  );
+  if (!wave2Row) fail(`${runtime}: connectivity policy is missing`);
+  return [...wave2Row.allowedHostPorts, ...wave2Row.allowedExternalEgress];
 }
 
 async function validateNativeNginxPolicy(root, policy) {

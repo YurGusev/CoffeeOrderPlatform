@@ -4,13 +4,14 @@
   "allowNet": ["coffee_postgres:5432"],
   "allowFsRead": [
     "/app/config/platform.yaml",
-    "/app/config/wave-2-runtime-profile.json",
+    "/app/platform/wave-2-runtime-profile.json",
     "/app/apps",
     "/app/dist",
     "/app/node_modules",
     "/app/packages",
     "/app/package.json",
-    "/run/secrets/coffee-platform.yaml"
+    "/run/secrets/coffee-platform.yaml",
+    "/app/platform/wave-2-connectivity-policy.json"
   ],
   "allowFsWrite": [],
   "allowChildProcess": false,

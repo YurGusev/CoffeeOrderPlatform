@@ -15,29 +15,45 @@
     "interactions"
   ],
   "properties": {
-    "$schema": { "const": "./wave-2-connectivity-policy.schema.json" },
-    "schemaVersion": { "const": 1 },
+    "$schema": {
+      "const": "./wave-2-connectivity-policy.schema.json"
+    },
+    "schemaVersion": {
+      "const": 1
+    },
     "authority": {
       "type": "object",
       "additionalProperties": false,
       "required": ["runtimeProfile", "topology"],
       "properties": {
-        "runtimeProfile": { "const": "platform/wave-2-runtime-profile.json" },
-        "topology": { "const": "docs/wave-2/02_RUNTIME_TOPOLOGY.md" }
+        "runtimeProfile": {
+          "const": "platform/wave-2-runtime-profile.json"
+        },
+        "topology": {
+          "const": "docs/wave-2/02_RUNTIME_TOPOLOGY.md"
+        }
       }
     },
-    "activation": { "const": "wave-2" },
-    "defaultPolicy": { "const": "deny" },
+    "activation": {
+      "const": "wave-2"
+    },
+    "defaultPolicy": {
+      "const": "deny"
+    },
     "allowedServices": {
       "type": "array",
       "minItems": 1,
       "maxItems": 1,
-      "items": { "$ref": "#/$defs/allowedService" }
+      "items": {
+        "$ref": "#/$defs/allowedService"
+      }
     },
     "interactions": {
       "type": "array",
       "maxItems": 0,
-      "items": { "type": "object" }
+      "items": {
+        "type": "object"
+      }
     }
   },
   "$defs": {
@@ -48,10 +64,14 @@
         "runtime",
         "networks",
         "database",
-        "databaseEdgesAcrossOwnersAllowed"
+        "databaseEdgesAcrossOwnersAllowed",
+        "allowedHostPorts",
+        "allowedExternalEgress"
       ],
       "properties": {
-        "runtime": { "const": "invoices-service" },
+        "runtime": {
+          "const": "invoices-service"
+        },
         "networks": {
           "type": "array",
           "minItems": 2,
@@ -70,11 +90,33 @@
           "additionalProperties": false,
           "required": ["name", "role"],
           "properties": {
-            "name": { "const": "coffee_platform_invoices" },
-            "role": { "const": "coffee_invoices_api_rw" }
+            "name": {
+              "const": "coffee_platform_invoices"
+            },
+            "role": {
+              "const": "coffee_invoices_api_rw"
+            }
           }
         },
-        "databaseEdgesAcrossOwnersAllowed": { "const": false }
+        "databaseEdgesAcrossOwnersAllowed": {
+          "const": false
+        },
+        "allowedHostPorts": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "const": "coffee_postgres:5432"
+          }
+        },
+        "allowedExternalEgress": {
+          "type": "array",
+          "maxItems": 0,
+          "items": {
+            "type": "string"
+          }
+        }
       }
     }
   }

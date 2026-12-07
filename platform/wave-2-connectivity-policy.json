@@ -15,7 +15,9 @@
         "name": "coffee_platform_invoices",
         "role": "coffee_invoices_api_rw"
       },
-      "databaseEdgesAcrossOwnersAllowed": false
+      "databaseEdgesAcrossOwnersAllowed": false,
+      "allowedHostPorts": ["coffee_postgres:5432"],
+      "allowedExternalEgress": []
     }
   ],
   "interactions": []

@@ -141,6 +141,34 @@ export async function checkWave2Topology(root = REPO_ROOT, overrides = {}) {
   validateSchema(profileSchema, profile, "runtime profile", PROFILE_PATH);
   validateSchema(policySchema, policy, "connectivity policy", POLICY_PATH);
 
+  const secretSchema = await readJson(
+    root,
+    "secrets/platform-secrets.schema.json",
+    overrides,
+  );
+  if (secretSchema?.$defs?.postgres?.properties?.invoices === undefined)
+    fail(
+      "W2-SECRETS",
+      "secrets/platform-secrets.schema.json: postgres.invoices отсутствует",
+    );
+  if (
+    !(secretSchema?.$defs?.username?.enum ?? []).includes(
+      "coffee_invoices_api_rw",
+    )
+  )
+    fail(
+      "W2-SECRETS",
+      "secrets/platform-secrets.schema.json: username coffee_invoices_api_rw отсутствует",
+    );
+  if (
+    secretSchema?.$defs?.security?.properties?.serviceTransportKeys
+      ?.properties?.["invoices-service"] === undefined
+  )
+    fail(
+      "W2-SECRETS",
+      "secrets/platform-secrets.schema.json: serviceTransportKeys.invoices-service отсутствует",
+    );
+
   const runtimes = profile.runtimes;
   const runtime = requireExactlyOne(runtimes, W2_RUNTIME, PROFILE_PATH);
   if (runtime.name !== W2_RUNTIME)
