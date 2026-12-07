@@ -1,20 +1,21 @@
 # P2 Invoices: каркас `invoices-service`, миграции, Inbox/Outbox, compose
 
-**Карточка:** `t-89143c0e` (REQ-2026-002-02)  
-**Требование:** REQ-2026-002 (W2 Invoices)  
-**Автор:** архитектор  
-**Статус:** черновик `d-main`, ожидает независимого ревью  
-**Дата:** 2026-12-07  
+**Карточка:** `t-89143c0e` (REQ-2026-002-02)
+**Требование:** REQ-2026-002 (W2 Invoices)
+**Автор:** архитектор
+**Статус:** черновик `d-main`, ред. 3 — ожидает повторного независимого ревью после `changes_requested`
+**Дата:** 2026-12-07
 **Границы:** только проектирование. Код приложения, конфигурации и compose в этой карточке не меняются; документ фиксирует решение, по которому разработка начинает p2.
+**Ревизия 3:** закрыты два блокера ревью `c-97678f`: (1) `config/service-catalog.json` и `config/database-ownership.json` не меняются вообще, W2-инвентарь перенесён в `platform/wave-2-runtime-profile.json` + `config/database-role-map.json`; (2) добавлен явный grant-контур `USAGE ON SCHEMA invoices` и табличные права с проверкой под `coffee_invoices_api_rw`. Также унифицирован partial unique, добавлены assumption `#77`, снимок чужих схем и негативный контроль e2e health.
 
 ## 0. Решения по Q1–Q4
 
 | Вопрос | Решение | Почему |
 |---|---|---|
-| Q1 — слой authority | Вариант **(a)**: отдельный W2-authority (`platform/wave-2-runtime-profile.json` + `platform/wave-2-connectivity-policy.json` + схемы + `scripts/check-wave-2-topology.mjs`). Launch-профиль 15 runtime / 5 owner DB, его count/digest и `launch-v1-connectivity-policy.json` не трогаем. Общие config-файлы расширяются **аддитивно** секциями `wave2*`, launch-проекции сохраняют старые digest. | `docs/wave-2/02_RUNTIME_TOPOLOGY.md:14` прямо запрещает расширять launch-набор до accepted #13; `:175` относит создание W2-профиля и `apps/*/migrations` к #77. ADR-0030 `:23-25` говорит, что #71 не расширяет действующую конфигурацию, а #77 делает core materialization по handoff #76. Вариант (b) — это работа #77, а не p2. |
+| Q1 — слой authority | Вариант **(a)** с digest-safe размещением: отдельный W2-authority (`platform/wave-2-runtime-profile.json` + `platform/wave-2-connectivity-policy.json` + схемы + `scripts/check-wave-2-topology.mjs`). Launch-профиль 15 runtime / 5 owner DB, его count/digest и `launch-v1-connectivity-policy.json` не трогаем. **`config/service-catalog.json` и `config/database-ownership.json` не меняются побайтово**; W2 runtime/DB инвентарь живёт в W2-профиле и `config/database-role-map.json`. | `docs/wave-2/02_RUNTIME_TOPOLOGY.md:14` прямо запрещает расширять launch-набор до accepted #13; `:175` относит создание W2-профиля и `apps/*/migrations` к #77. ADR-0030 `:23-25` говорит, что #71 не расширяет действующую конфигурацию, а #77 делает core materialization по handoff #76. Вариант (b) — это работа #77, а не p2. `scripts/check-service-catalog.mjs:349` и `scripts/check-database-ownership.mjs:176` хешируют весь документ, поэтому любые `wave2*` ключи в этих двух манифестах ломали бы launch digest; ред. 3 их исключает. |
 | Q2 — границы p2 | Только `apps/invoices-service` (HTTP-скелет + health + composition stores), миграции `apps/invoices-service/migrations/0001–0003`, live-тесты stores и schema, W2-конфигурация и compose-профиль. Бизнес-команды, manifest, allocations, header observations, review-логика, публикация события и Orders-проекция — p3–p6. | p2 — «скелет, миграции, Inbox/Outbox, compose». Владелец схемы должен быть создан один раз, иначе p3/p5 будут переписывать финансовую схему. Worker-роли (`invoices-command-handler`, `invoice-intake`, `invoice-document-worker`) — отдельные процессы по ADR-0030, их время — p3–p6. |
-| Q3 — W2-файлы и чекер | Новые: `platform/wave-2-runtime-profile.json`, `platform/wave-2-connectivity-policy.json`, две `.schema.json`, `scripts/check-wave-2-topology.mjs`. Аддитивно меняются: `config/platform.yaml`, `config/platform.schema.json`, `config/service-catalog.{json,schema.json}`, `config/database-ownership.{json,schema.json}`, `config/database-role-map.{json,schema.json}`, `config/permissions/invoices-service.json`, `compose.yaml`, `scripts/config-lib.mjs`, тесты инвентарей. Проверка: `pnpm config:check` + `pnpm config:wave2:check` (новый скрипт) + compose-proof + health. | Без записи в `config/platform.yaml`/`compose.yaml` критерий a1 («поднимается в compose и проходит health») невыполним. Без отдельной W2-секции любая такая запись ломает launch-digest и означает разморозку #77. |
-| Q4 — критерий health | Для приёмки a1 нужны **два уровня**: (1) unit/integration `startRuntime` + fake DB readiness: `/health/live` 200 всегда, `/health/ready` 200 при живой DB и 503 при недоступной; (2) реальный `docker compose --profile wave-2` с Postgres, применёнными миграциями и scoped secrets: оба endpoint 200. Промежуточный «health на фейковом probe» недостаточен для a1. | `/health/ready` в `packages/platform-runtime/src/index.ts:1090-1130` зависит от `phase`, `server.listening`, `requiredDependencies` и результата DB-probe. Фейковый probe проверяет только wiring; реальный compose проверяет конфиг, секреты, миграции, гранты и сеть. |
+| Q3 — W2-файлы и чекер | Новые: `platform/wave-2-runtime-profile.json`, `platform/wave-2-connectivity-policy.json`, две `.schema.json`, `scripts/check-wave-2-topology.mjs`. Аддитивно меняются: `config/platform.yaml`, `config/platform.schema.json`, `config/database-role-map.json` (+ схема), `config/permissions/invoices-service.json`, `compose.yaml`, `scripts/config-lib.mjs`, пакеты `platform-config`/`platform-runtime`/`platform-database`, тесты инвентарей. **Не меняются:** `config/service-catalog.{json,schema.json}`, `config/database-ownership.{json,schema.json}`. Проверка: `pnpm config:check` + `pnpm config:wave2:check` (новый скрипт) + compose-proof + health. | Без записи в `config/platform.yaml`/`compose.yaml` критерий a1 («поднимается в compose и проходит health») невыполним. W2-профиль и role map дают authority для runtime/DB без изменения двух хешируемых launch-манифестов; иначе `pnpm check` гарантированно краснеет на `CATALOG_DIGEST`/`OWNERSHIP_DIGEST`. |
+| Q4 — критерий health | Для приёмки a1 нужны **два уровня**: (1) unit/integration `startRuntime` + fake DB readiness: `/health/live` 200 всегда, `/health/ready` 200 при живой DB и 503 при недоступной; (2) реальный `docker compose --profile wave-2` с Postgres, применёнными миграциями и scoped secrets: оба endpoint 200, плюс **негативный контроль** — остановка Postgres даёт `/health/ready` ≠ 200/`unhealthy`, и compose-proof падает. Промежуточный «health на фейковом probe» недостаточен для a1. | `/health/ready` в `packages/platform-runtime/src/index.ts:1090-1130` зависит от `phase`, `server.listening`, `requiredDependencies` и результата DB-probe. Фейковый probe проверяет только wiring; реальный compose проверяет конфиг, секреты, миграции, гранты и сеть; негатив доказывает, что зелёный e2e не вакуумный. |
 
 ## 1. Текущее состояние и границы изменений
 
@@ -32,14 +33,15 @@
 
 - `apps/invoices-service/**` — новый сервис: `package.json`, `tsconfig.json`, `src/main.ts`, `src/http/index.ts`, `src/infrastructure/database/stores.ts`, `src/infrastructure/telemetry/index.ts`.
 - `apps/invoices-service/migrations/0001_invoices_schema.sql`, `0002_invoices_indexes.sql`, `0003_invoices_guards_grants.sql`.
-- W2-конфигурация: новые `platform/wave-2-*`; аддитивные секции в `config/platform.yaml`, `config/platform.schema.json`, `config/service-catalog.json`, `config/service-catalog.schema.json`, `config/database-ownership.json`, `config/database-ownership.schema.json`, `config/database-role-map.json`, `config/database-role-map.schema.json`, `config/permissions/invoices-service.json`.
+- W2-конфигурация: новые `platform/wave-2-*`; аддитивные секции в `config/platform.yaml`, `config/platform.schema.json`, `config/database-role-map.json`, `config/database-role-map.schema.json`, `config/permissions/invoices-service.json`.
 - `compose.yaml` — сервис `invoices-service` под `profiles: ["wave-2"]`, секрет `runtime-invoices-service`, сетевые подключения.
 - `scripts/config-lib.mjs`, `scripts/check-wave-2-topology.mjs`, `tools/compose-smoke.mjs` (новый `--invoices-proof`), тесты `tests/config/**`, `tests/compose/topology.test.mjs`, `tests/invoices/**`.
-- `packages/platform-config/src/index.ts`, `packages/platform-database/src/index.ts`, `packages/platform-kafka-runtime/src/index.ts` — отдельный `WAVE2_RUNTIME_NAMES`/`SERVICE_RUNTIME_NAMES`; launch-тип `RuntimeName` остаётся 14-элементным.
+- `packages/platform-config/src/index.ts`, `packages/platform-runtime/src/index.ts`, `packages/platform-database/src/index.ts` — отдельный `WAVE2_RUNTIME_NAMES`/`SERVICE_RUNTIME_NAMES`; launch-тип `RuntimeName` остаётся 14-элементным; `startConfiguredRuntime` для W2-имени выбирает W2-профиль вместо launch `database-ownership.json`.
 
 **Явно не меняется:**
 
 - `platform/launch-v1-runtime-profile.json`, `platform/launch-v1-connectivity-policy.json`, их схемы и digest'ы launch-каталога/ownership.
+- `config/service-catalog.json`, `config/service-catalog.schema.json`, `config/database-ownership.json`, `config/database-ownership.schema.json` — побайтово не меняются; `CATALOG_DIGEST b0d011…` и `OWNERSHIP_DIGEST 4c2cc9…` остаются прежними.
 - `config/service-interactions.json` (в p2 у Invoices нет ни одного разрешённого ребра).
 - `contracts/**` p1, `docs/wave-2/01_AROMA_SUPPLIER_INVOICES.md`, `docs/wave-2/02_RUNTIME_TOPOLOGY.md`, ADR-0030.
 - Orders/Catalog/Customer/Pricing/Integration БД, роли и миграции.
@@ -54,7 +56,7 @@
 
 > До accepted #13 сохранены 15 launch runtime, 5 owner DB и их точные контракты; rollout новых ролей заблокирован.
 
-`docs/wave-2/02_RUNTIME_TOPOLOGY.md:175` относит к #77:
+Полный объём #77 (не p2) по `docs/wave-2/02_RUNTIME_TOPOLOGY.md:175` включает:
 
 - расширение `config/platform.yaml`, `platform.schema.json`, `service-catalog.json`, `service-interactions.json`, `database-ownership.json`, `database-role-map.json`;
 - создание `platform/wave-2-runtime-profile.json` + схемы и `platform/wave-2-connectivity-policy.json` + схемы, **не переписывая** launch-профиль и launch-политику;
@@ -98,8 +100,14 @@
       "owner": "invoices",
       "transportMode": "mtls",
       "networkZone": "internal-api",
-      "database": "coffee_platform_invoices",
-      "dbPrincipal": "coffee_invoices_api_rw",
+      "database": {
+        "name": "coffee_platform_invoices",
+        "owner": "invoices",
+        "migratorRole": "coffee_invoices_migrator",
+        "migrationPath": "apps/invoices-service/migrations",
+        "role": "coffee_invoices_api_rw",
+        "secretRef": "postgres.invoices"
+      },
       "httpSurfaces": ["internal-v1-owner"],
       "secretRefs": [
         "postgres.invoices",
@@ -141,24 +149,27 @@
 
 `invoices-service` в p2 не имеет public/edge маршрута; `httpSurfaces` содержит только `internal-v1-owner`, но бизнес-операций ещё нет. В p3, когда появятся consumer/handlers, W2-политика и `config/service-interactions.json` расширяются отдельной карточкой.
 
-### 2.3. Аддитивные секции общих config-файлов
+### 2.3. Digest-safe размещение W2-инвентаря
 
-Launch-файлы и их digest не трогаем; общие файлы получают новые ключи, которых launch-проверки не видят:
+Launch-файлы и их digest не трогаем; **два хешируемых манифеста не меняются вообще**:
+
+- `config/service-catalog.json` и `config/service-catalog.schema.json` — побайтово прежние; `CATALOG_DIGEST`/`INTERACTIONS_DIGEST` не пересчитываются.
+- `config/database-ownership.json` и `config/database-ownership.schema.json` — побайтово прежние; `OWNERSHIP_DIGEST` не пересчитывается.
+- Поэтому `scripts/check-service-catalog.mjs:349` и `scripts/check-database-ownership.mjs:176` видят те же байты и остаются зелёными; «digest по проекции» не нужен, потому что в этих файлах нет W2-ключей. Negative fixture для digest допустима только на временной копии манифеста: реальные файлы в рабочем дереве не меняются.
+
+W2-инвентарь живёт в отдельных файлах:
 
 | Файл | Добавляется | Launch-проекция |
 |---|---|---|
+| `platform/wave-2-runtime-profile.json` | runtime `invoices-service` + `database` claim (`name/owner/migratorRole/migrationPath/role/secretRef`) | launch-профиль не меняется |
 | `config/platform.yaml` | `services.invoices-service` | `services` launch-набор остаётся 14; W2-ключ проверяется отдельно |
 | `config/platform.schema.json` | `properties.services.invoices-service` (не в `required`) | `required` остаётся 14 launch-имён |
-| `config/service-catalog.json` | `wave2Runtimes: [invoices-service]` | `runtimes` остаётся 15; `exactRuntimeCount: 15` |
-| `config/service-catalog.schema.json` | `properties.wave2Runtimes`, отдельный `$defs.wave2Runtime` | `runtimes` min/max 15 |
-| `config/database-ownership.json` | `wave2Databases`, `wave2RuntimeClaims` | `databases` 5, `runtimeClaims` 15 |
-| `config/database-ownership.schema.json` | те же два массива | min/max 5 и 15 |
-| `config/database-role-map.json` | `wave2Databases` | `databases` 5 |
-| `config/database-role-map.schema.json` | `wave2Databases` | `databases` min/max 5 |
+| `config/database-role-map.json` | `wave2Databases: [invoices]` | `databases` остаётся 5 |
+| `config/database-role-map.schema.json` | свойство `wave2Databases`, отдельный `$defs.wave2Database` | `databases` min/max 5 |
 | `compose.yaml` | `invoices-service` с `profiles: ["wave-2"]` | launch-сервисы не меняются |
 | `config/permissions/invoices-service.json` | новый файл | launch permissions не меняются |
 
-Digest'ы launch-каталога и ownership считаются по **launch-проекции**: исходные ключи (`$schema`, `schemaVersion`, `authority`, `exactRuntimeCount`, `infrastructureSecretScopes`, `runtimes`, `newRuntimeProcedure` для каталога; `databases`, `runtimeClaims`, `dataOwners`, `deny` для ownership). Новые ключи `wave2*` в проекцию не входят, поэтому `CATALOG_DIGEST`, `INTERACTIONS_DIGEST` и `OWNERSHIP_DIGEST` остаются прежними. Это позволяет p2 добавить W2-сервис, не выдавая себя за #77.
+`config/service-catalog.json` не получает W2-записи; отсутствие `invoices-service` в каталоге — ожидаемое состояние, а не пропуск. Секреты/владелец W2-сервиса сверяются чекером напрямую с `platform/wave-2-runtime-profile.json` и `config/platform.yaml`.
 
 ### 2.4. Что именно проверяет W2-чекер
 
@@ -166,12 +177,12 @@ Digest'ы launch-каталога и ownership считаются по **launch-
 
 1. Прочитать и провалидировать W2-профиль/политику по их схемам.
 2. Проверить `exactDeployableRuntimeCount: 1` и ровно одну запись `invoices-service`; имена W2 и launch не пересекаются.
-3. Проверить, что W2-запись есть ровно в одном месте каждого аддитивного config-файла: `services.invoices-service`, `wave2Runtimes`, `wave2Databases`, `wave2RuntimeClaims`, `wave2Databases` role map, `config/permissions/invoices-service.json`, `compose.services.invoices-service`.
-4. Сверить `sourceRoot = apps/invoices-service`, `database`, `dbPrincipal`, `secretRefs` с профилем/каталогом/ownership/role map.
-5. Проверить `compose.services.invoices-service.profiles` ровно `["wave-2"]`, отсутствие `ports`, сети только из `coffee_internal_api`/`coffee_postgres_data`/`coffee_telemetry`, `cpus`/`mem_limit` равны `runtimeContainerLimits`.
-6. Проверить, что launch-проекции не содержат `invoices-service`/`coffee_platform_invoices` и что launch-digest'ы совпадают с константами.
+3. Проверить, что W2-запись есть ровно в одном месте каждого W2-файла: `platform/wave-2-runtime-profile.json`, `services.invoices-service`, `wave2Databases` role map, `config/permissions/invoices-service.json`, `compose.services.invoices-service`.
+4. Сверить `sourceRoot = apps/invoices-service`, `database.name`, `database.role`, `database.migratorRole`, `database.migrationPath` и `secretRef` с профилем/`platform.yaml`/role map.
+5. Проверить, что в `config/service-catalog.json` и `config/database-ownership.json` **нет** `invoices-service`/`coffee_platform_invoices`, и что `stable(catalog) === CATALOG_DIGEST`, `stable(ownership) === OWNERSHIP_DIGEST` (байты launch не изменились).
+6. Проверить `compose.services.invoices-service.profiles` ровно `["wave-2"]`, отсутствие `ports`, сети только из `coffee_internal_api`/`coffee_postgres_data`/`coffee_telemetry`, `cpus`/`mem_limit` равны `runtimeContainerLimits`.
 7. Проверить, что в W2-политике нет public/edge-ребра и что `interactions` пуст; любое ребро в p2 — fail.
-8. Негативные фикстуры в `tests/config/fixtures/wave-2-negative/`: отсутствующая запись каталога, чужой `owner`/scope, DB в launch `databases`, `invoices-service` в launch `runtimes`, W2-сервис без `profiles`, secretRef mismatch. Каждая должна давать exit code 1 и код ошибки.
+8. Негативные фикстуры в `tests/config/fixtures/wave-2-negative/`: W2-профиль без role-map claim; `secretRef`/`role` mismatch; W2-сервис без `profiles`; W2-попытка появиться в launch `runtimes`/`databases`; добавление `wave2*` в **временную копию** `service-catalog.json`/`database-ownership.json` (digest mismatch). Реальные launch-манифесты не модифицируются. Каждая фикстура даёт exit code 1 и код ошибки.
 
 ## 3. Границы p2 (Q2)
 
@@ -179,7 +190,7 @@ Digest'ы launch-каталога и ownership считаются по **launch-
 
 - HTTP-скелет `invoices-service` (Fastify через `startConfiguredRuntime`), только `/health/live`, `/health/ready`, `/metrics`; никаких бизнес-маршрутов.
 - Composition stores: `SqlInboxStore` и `SqlOutboxStore` из штатных пакетов `@coffee-platform/inbox`/`@coffee-platform/outbox` с `schema: "invoices"`, `consumerName: "invoices-command-handler"` для Inbox и `topics: ["coffee.invoices.events.v1"]`/`envelopeBytes: true` для Outbox.
-- Миграции владельца `coffee_platform_invoices`: таблицы `invoices`, `invoice_headers`, `invoice_header_observations`, `allocations`, `revisions`, `review`, `inbox_messages`, `inbox_quarantine`, `outbox_messages`; индексы; guard-триггеры; гранты роли `coffee_invoices_api_rw`.
+- Миграции владельца `coffee_platform_invoices`: таблицы `invoices`, `invoice_headers`, `invoice_header_observations`, `allocations`, `revisions`, `review`, `inbox_messages`, `inbox_quarantine`, `outbox_messages`; индексы; guard-триггеры; `GRANT USAGE ON SCHEMA invoices` + явные табличные гранты роли `coffee_invoices_api_rw` (DELETE запрещён).
 - W2-authority, аддитивная конфигурация, compose-профиль `wave-2`, локальный compose-proof и live-тесты stores/схемы.
 
 ### 3.2. Не входит
@@ -331,15 +342,47 @@ CREATE TABLE invoices.review (
 
 | Файл | Содержимое | Кто выполняет |
 |---|---|---|
-| `apps/invoices-service/migrations/0001_invoices_schema.sql` | `CREATE SCHEMA invoices`; таблицы, PK/FK/CHECK/UNIQUE, partial unique index на header identity | `coffee_invoices_migrator` |
-| `apps/invoices-service/migrations/0002_invoices_indexes.sql` | индексы для p3–p6 запросов (см. 4.3) | `coffee_invoices_migrator` |
-| `apps/invoices-service/migrations/0003_invoices_guards_grants.sql` | guard-триггеры Inbox/Outbox/revisions, `REVOKE ALL FROM PUBLIC`, `GRANT SELECT,INSERT,UPDATE` роли `coffee_invoices_api_rw` | `coffee_invoices_migrator` |
+| `apps/invoices-service/migrations/0001_invoices_schema.sql` | `CREATE SCHEMA invoices`; таблицы, PK/FK/CHECK/UNIQUE (partial unique на header identity — **не здесь**, а в 0002) | `coffee_invoices_migrator` |
+| `apps/invoices-service/migrations/0002_invoices_indexes.sql` | partial unique index на `invoice_headers` identity + индексы для p3–p6 запросов (см. 4.3) | `coffee_invoices_migrator` |
+| `apps/invoices-service/migrations/0003_invoices_guards_grants.sql` | guard-триггеры Inbox/Outbox/revisions, `REVOKE ALL ... FROM PUBLIC`, `GRANT USAGE ON SCHEMA invoices`, табличные гранты роли `coffee_invoices_api_rw` | `coffee_invoices_migrator` |
+
+Grant-контур `0003` — явный и минимальный (не «сплошной UPDATE»):
+
+```sql
+REVOKE ALL ON SCHEMA invoices FROM PUBLIC;
+REVOKE ALL ON ALL TABLES IN SCHEMA invoices FROM PUBLIC;
+GRANT USAGE ON SCHEMA invoices TO coffee_invoices_api_rw;
+
+-- read-write бизнес-таблицы
+GRANT SELECT, INSERT, UPDATE ON
+  invoices.invoices,
+  invoices.invoice_headers,
+  invoices.allocations,
+  invoices.review
+TO coffee_invoices_api_rw;
+
+-- append-only: без UPDATE/DELETE
+GRANT SELECT, INSERT ON
+  invoices.invoice_header_observations,
+  invoices.revisions,
+  invoices.inbox_quarantine
+TO coffee_invoices_api_rw;
+
+-- delivery stores: UPDATE нужен для lease/state, DELETE запрещён
+GRANT SELECT, INSERT, UPDATE ON
+  invoices.inbox_messages,
+  invoices.outbox_messages
+TO coffee_invoices_api_rw;
+```
+
+`DELETE` не выдаётся ни на одну таблицу; `CREATE`/`ALTER`/`DROP` в схеме `invoices` остаются только у migrator. `0003` выполняется после `0001`/`0002`; если роли нет, миграция падает — это fail-closed, а не повод создавать роль в SQL.
 
 Правила:
 
 - миграции **не создают** кластерные роли и БД; роль и БД провижинятся #77 (production) или тестовой фикстурой (локально);
 - приложение не выполняет DDL; `main.ts` не вызывает `applyMigrations`;
 - порядок строго `0001 → 0002 → 0003`; `platform-migrations` проверяет checksum и не допускает пропусков;
+- grant-тест подключается **как `coffee_invoices_api_rw`**, а не под migrator/owner: `has_schema_privilege(current_user,'invoices','USAGE')` = true, `SELECT/INSERT/UPDATE` разрешены, `DELETE` даёт `permission denied`; тот же тест сверяет снимок чужих схем до/после;
 - откат в тестах — `DROP SCHEMA invoices CASCADE` на одноразовой БД; production-откат — остановка контейнера и отключение W2-профиля, схема не удаляется автоматически (финансовые данные сохраняются для p3–p6).
 
 ### 4.3. Индексы (0002)
@@ -357,7 +400,7 @@ CREATE TABLE invoices.review (
 
 ### 4.4. Совместимость и откат
 
-- Старых данных нет: `coffee_platform_invoices` создаётся с нуля. Миграции не читают и не меняют чужие схемы.
+- Старых данных нет: `coffee_platform_invoices` создаётся с нуля. Миграции не читают и не меняют чужие схемы; интеграционный тест снимает `information_schema.tables`/`columns` по всем не-`invoices` схемам до и после и требует равенства снимков.
 - Имена таблиц/колонок фиксируются сейчас, чтобы p3 (manifest/materialization), p4 (headers/revisions), p5 (allocations/review), p6 (event/ready document) не делали `ALTER` финансовой схемы. Добавление новых nullable-колонок в p3–p6 допустимо, переименование/удаление — нет.
 - Rollback: остановить `invoices-service`, отключить `--profile wave-2`; схема остаётся. Деструктивный `DROP` — только в одноразовой тестовой БД.
 
@@ -372,7 +415,7 @@ CREATE TABLE invoices.review (
 | `GET /health/ready` (DB недоступна/фаза не running) | — | `{status: "not-ready"\|"stopping", runtime: "invoices-service"}` | 503 | private listener; mTLS transport |
 | `GET /metrics` | — | Prometheus text | 200 | private listener; mTLS transport |
 
-Бизнес-маршрутов в p2 нет. `GET /invoice-documents/{invoiceRef}` (p6), internal-v1 операции (p3) и event-контракты (p6) в p2 не регистрируются и в `config/service-catalog.json` W2-запись имеет пустые `incomingHttp`, `incomingEvents`, `outgoingHttp`, `outgoingEvents`, `schedules`, `contractPackages`.
+Бизнес-маршрутов в p2 нет. `GET /invoice-documents/{invoiceRef}` (p6), internal-v1 операции (p3) и event-контракты (p6) в p2 не регистрируются и в W2-профиле имеют пустые `incomingHttp`, `incomingEvents`, `outgoingHttp`, `outgoingEvents`, `schedules`, `contractPackages`.
 
 ### 5.2. Конфигурационный контракт
 
@@ -390,48 +433,60 @@ CREATE TABLE invoices.review (
 
 `config/permissions/invoices-service.json`: `allowNet` только `coffee_postgres:5432`, `allowFsWrite: []`, `allowChildProcess: false`, `allowWorker: false`, `allowAddons: false`, `allowFfi: false`.
 
-### 5.3. W2-каталог и ownership
+### 5.3. W2 authority, DB target и role map
 
-`config/service-catalog.json` → `wave2Runtimes`:
+W2 runtime/DB authority — только `platform/wave-2-runtime-profile.json`. `config/service-catalog.json` и `config/database-ownership.json` побайтово не меняются; их launch digest остаются `b0d011…`/`4c2cc9…`.
+
+Фрагмент профиля с DB claim:
 
 ```json
 {
   "name": "invoices-service",
   "owner": "invoices",
   "sourceRoot": "apps/invoices-service",
-  "purpose": "W2 owner счетов: скелет, миграции, Inbox/Outbox",
-  "contractPackages": [],
-  "incomingHttp": [],
-  "incomingEvents": [],
-  "schedules": [],
-  "outgoingHttp": [],
-  "outgoingEvents": [],
-  "database": { "name": "coffee_platform_invoices", "role": "coffee_invoices_api_rw", "access": "readwrite" },
+  "database": {
+    "name": "coffee_platform_invoices",
+    "owner": "invoices",
+    "migratorRole": "coffee_invoices_migrator",
+    "migrationPath": "apps/invoices-service/migrations",
+    "role": "coffee_invoices_api_rw",
+    "secretRef": "postgres.invoices"
+  },
   "secretRefs": ["postgres.invoices", "security.serviceTransportKeys.invoices-service", "telemetry.exporterToken"],
   "publicity": "private-owner-backend",
   "transportMode": "mtls"
 }
 ```
 
-`config/database-ownership.json` → `wave2Databases` / `wave2RuntimeClaims`:
+`config/database-role-map.json` → `wave2Databases` (схема `invoices`, `migratorRole: coffee_invoices_migrator`, runtimeRole `invoices-service / coffee_invoices_api_rw`):
 
 ```json
 "wave2Databases": [{
   "name": "coffee_platform_invoices",
-  "owner": "invoices",
-  "migrationOwner": "invoices-service",
+  "schema": "invoices",
   "migratorRole": "coffee_invoices_migrator",
-  "migrationPath": "apps/invoices-service/migrations"
-}],
-"wave2RuntimeClaims": [{
-  "runtime": "invoices-service",
-  "database": "coffee_platform_invoices",
-  "role": "coffee_invoices_api_rw",
-  "secretRef": "postgres.invoices"
+  "runtimeRoles": [{
+    "runtime": "invoices-service",
+    "role": "coffee_invoices_api_rw",
+    "temporaryTables": true,
+    "tables": {
+      "invoices": ["SELECT", "INSERT", "UPDATE"],
+      "invoice_headers": ["SELECT", "INSERT", "UPDATE"],
+      "invoice_header_observations": ["SELECT", "INSERT"],
+      "allocations": ["SELECT", "INSERT", "UPDATE"],
+      "revisions": ["SELECT", "INSERT"],
+      "review": ["SELECT", "INSERT", "UPDATE"],
+      "inbox_messages": ["SELECT", "INSERT", "UPDATE"],
+      "inbox_quarantine": ["SELECT", "INSERT"],
+      "outbox_messages": ["SELECT", "INSERT", "UPDATE"]
+    }
+  }]
 }]
 ```
 
-`config/database-role-map.json` → `wave2Databases` с `schema: "invoices"`, `migratorRole: "coffee_invoices_migrator"` и runtimeRole `invoices-service / coffee_invoices_api_rw` с таблицами из 4.1 (SELECT/INSERT/UPDATE, без DELETE; temporaryTables: true).
+`config/database-role-map.schema.json` расширяется свойством `wave2Databases`; launch `databases` остаётся min/max 5. `db-bootstrap` продолжает сверять launch-наборы `databases` role map и ownership, а W2-набор проверяет `check-wave-2-topology`.
+
+**DB target для W2.** `startConfiguredRuntime` (`packages/platform-runtime/src/index.ts:1246-1317`) сейчас безусловно читает launch `database-ownership.json` и вызывает `deriveRuntimeDatabaseTarget`, который жёстко требует 5 launch DB. Для `invoices-service` это невозможно без разморозки launch. Поэтому p2 добавляет в `platform-config` функцию `deriveWave2DatabaseTarget(profile, runtime)` (проверяет DB claim, `role`, `secretRef`) и в `startConfiguredRuntime` выбирает её для имени из `WAVE2_RUNTIME_NAMES`; `createDatabase` принимает owner из `SERVICE_RUNTIME_NAMES` (14 launch + 1 W2). `platform-database` не получает W2-таблиц и не ходит в launch ownership. Это изменение — часть p2, а не #77; #77 позже заменит W2-профиль финальной формой.
 
 ## 6. Отказы, повторные попытки, транзакции
 
@@ -467,7 +522,7 @@ CREATE TABLE invoices.review (
 
 В p3/p4/p5/p6 одна локальная транзакция должна включать: Inbox acquire (или уже acquired), бизнес-запись и Outbox enqueue. p2 фиксирует это правило и проверяет его на уровне stores:
 
-- a3-тест: в `database.transaction` вставить `invoice_headers` + `invoices` + `inbox_messages` + `outbox_messages`, затем бросить ошибку; после `ROLLBACK` — 0 строк во всех четырёх таблицах; частичной записи нет.
+- a3-тест: в `database.transaction` под ролью `coffee_invoices_api_rw` вставить `invoice_headers` + `invoices` + `inbox_messages` + `outbox_messages`, затем бросить ошибку; после `ROLLBACK` — 0 строк во всех четырёх таблицах; частичной записи нет.
 - Второй вариант a3: сбой после первой вставки (искусственный throw) — тот же результат.
 - Никакого `AFTER COMMIT`/dual-write: Outbox пишется в той же транзакции.
 
@@ -516,47 +571,52 @@ CREATE TABLE invoices.review (
 
 | AC | Уровень | Что проверяется | Где/чем |
 |---|---|---|---|
-| a1 compose+health | unit | `checkWave2Topology` на позитивной и негативных фикстурах: W2-профиль/каталог/ownership/role map/compose согласованы, launch не загрязнён | `tests/config/wave-2-topology.test.mjs` |
-| a1 compose+health | integration | миграции 0001–0003 на реальном PostgreSQL создают `invoices`, `invoice_headers`, `invoice_header_observations`, `allocations`, `revisions`, `review`, `inbox_messages`, `inbox_quarantine`, `outbox_messages`; PK/FK/CHECK/partial unique/гранты; повторный `applyMigrations` не падает | `tests/invoices/invoices-schema-live.test.mjs`, `COFFEE_DB_LIVE_PROOF=1` |
-| a1 compose+health | e2e | `docker compose --profile wave-2 build invoices-service`; bootstrap БД/ролей; `up -d invoices-service`; healthcheck `/health/live` и `/health/ready` = 200; `docker compose --profile wave-2 down` | `tools/compose-smoke.mjs --invoices-proof` (новый флаг), shell-кейс |
-| a2 Inbox/Outbox replay | integration | `SqlInboxStore.begin` same message → `duplicate`, count 1; changed payload → `conflict`; `SqlOutboxStore.enqueue` duplicate/sequence; used schema `invoices` | `tests/invoices/invoices-stores-live.test.mjs` |
+| a1 compose+health | unit | `checkWave2Topology`: W2-профиль/role map/`platform.yaml`/compose согласованы; `service-catalog.json`/`database-ownership.json` не содержат W2-имён, `stable(catalog) === CATALOG_DIGEST`, `stable(ownership) === OWNERSHIP_DIGEST` | `tests/config/wave-2-topology.test.mjs` |
+| a1 compose+health | integration | миграции 0001–0003 на реальном PostgreSQL создают `invoices`, `invoice_headers`, `invoice_header_observations`, `allocations`, `revisions`, `review`, `inbox_messages`, `inbox_quarantine`, `outbox_messages`; PK/FK/CHECK/partial unique; повторный `applyMigrations` не падает; снимок чужих схем до/после равен | `tests/invoices/invoices-schema-live.test.mjs`, `COFFEE_DB_LIVE_PROOF=1` |
+| a1 compose+health | integration | подключение **как `coffee_invoices_api_rw`**: `has_schema_privilege(current_user,'invoices','USAGE')` = true; SELECT/INSERT/UPDATE разрешены на бизнес- и delivery-таблицах; `DELETE` → `permission denied`; `CREATE/ALTER/DROP` → `permission denied` | `tests/invoices/invoices-grants-live.test.mjs` |
+| a1 compose+health | e2e | `docker compose --profile wave-2 build invoices-service`; bootstrap БД/ролей; `up -d invoices-service`; `/health/live` и `/health/ready` = 200; **негативный контроль:** остановить Postgres → `/health/ready` ≠ 200, контейнер `unhealthy`, `--invoices-proof` падает; затем `down` | `tools/compose-smoke.mjs --invoices-proof`, shell-кейс |
+| a2 Inbox/Outbox replay | integration | под `coffee_invoices_api_rw`: `SqlInboxStore.begin` same message → `duplicate`, count 1; changed payload → `conflict`; `SqlOutboxStore.enqueue` duplicate/sequence; schema `invoices` | `tests/invoices/invoices-stores-live.test.mjs` |
 | a2 Inbox/Outbox replay | unit | `createInvoicesStores` создаёт stores с `schema: "invoices"`, `consumerName: "invoices-command-handler"`, `topics: ["coffee.invoices.events.v1"]`, `envelopeBytes: true`; пустой список producers/consumers не ломает composition | `tests/invoices/invoices-stores.test.mjs` |
-| a3 rollback | integration | транзакция вставляет header+invoices+inbox+outbox, затем throw → 0 строк во всех таблицах; частичной записи нет; второй сценарий — сбой после первой вставки | `tests/invoices/invoices-stores-live.test.mjs` |
+| a3 rollback | integration | в транзакции под `coffee_invoices_api_rw` вставить header+invoices+inbox+outbox, затем throw → 0 строк во всех таблицах; частичной записи нет; второй сценарий — сбой после первой вставки | `tests/invoices/invoices-stores-live.test.mjs` |
 | a3 rollback | unit | `withTransaction`/`database.transaction` rollback-путь вызывается; ошибка пробрасывается, не глотается | `tests/invoices/invoices-transaction.test.mjs` |
 
 Дополнительные негативные проверки:
 
 - W2-сервис без `profiles: ["wave-2"]` → checker fail;
-- `invoices-service` в launch `runtimes`/`databases` → checker fail;
+- W2-профиль/role map без claim или с чужим `role`/`secretRef` → checker fail;
+- добавление `wave2*` в `service-catalog.json`/`database-ownership.json` → digest mismatch, checker fail;
 - W2-каталог с public/edge-маршрутом → checker fail;
-- secretRefs W2 не равны каталогу → checker fail;
+- secretRefs W2 не равны профилю/`platform.yaml` → checker fail;
 - миграция с `CREATE ROLE` или DDL в чужой схеме → checker/architecture fail;
-- попытка `DELETE` из Inbox/Outbox через runtime-роль → permission denied.
+- попытка `DELETE` из Inbox/Outbox/`inbox_quarantine` под runtime-ролью → `permission denied`;
+- e2e без негативного контроля (живая БД) не считается доказательством a1.
 
 ## 12. Порядок реализации для разработки
 
 | Шаг | Действие | Файлы | Проверка |
 |---|---|---|---|
 | 0 | Зафиксировать решения Q1–Q4 в комментарии/дизайне; не трогать launch | — | чтение дизайна, `git status` |
-| 1 | Добавить W2-профиль/политику и схемы | `platform/wave-2-runtime-profile{,.schema}.json`, `platform/wave-2-connectivity-policy{,.schema}.json` | `node -e` JSON parse; schema lint |
-| 2 | Добавить `check-wave-2-topology` и разрезать `config-lib` на launch/W2-проекции | `scripts/check-wave-2-topology.mjs`, `scripts/config-lib.mjs` | `pnpm config:check`; `node scripts/check-wave-2-topology.mjs` exit 0; негативные фикстуры exit 1 |
-| 3 | Добавить аддитивные config-секции и permissions | `config/platform.yaml`, `config/platform.schema.json`, `config/service-catalog.json`, `config/service-catalog.schema.json`, `config/database-ownership.json`, `config/database-ownership.schema.json`, `config/database-role-map.json`, `config/database-role-map.schema.json`, `config/permissions/invoices-service.json` | `pnpm config:check`; `pnpm config:wave2:check`; launch digest не изменился |
-| 4 | Разделить типы runtime: launch 14 + W2 1 | `packages/platform-config/src/index.ts`, `packages/platform-database/src/index.ts`, `packages/platform-kafka-runtime/src/index.ts`, `tests/runtime/lifecycle.test.mjs`, `tests/tools/security-scan.test.mjs` | `pnpm typecheck`; `node --test tests/runtime/lifecycle.test.mjs`; `RUNTIME_NAMES.length === 14`; `SERVICE_RUNTIME_NAMES.length === 15` |
+| 1 | Добавить W2-профиль/политику и схемы; включить в профиль `database` claim | `platform/wave-2-runtime-profile{,.schema}.json`, `platform/wave-2-connectivity-policy{,.schema}.json` | `node -e` JSON parse; schema lint; `stable(catalog/ownership)` неизменны |
+| 2 | Добавить `check-wave-2-topology` и разрезать `config-lib` на launch/W2-проекции; **не менять** `service-catalog`/`database-ownership` | `scripts/check-wave-2-topology.mjs`, `scripts/config-lib.mjs`, `tests/config/**` | `pnpm config:check`; `node scripts/check-wave-2-topology.mjs` exit 0; `CATALOG_DIGEST`/`OWNERSHIP_DIGEST` не изменились; негативные фикстуры exit 1 |
+| 3 | Добавить `services.invoices-service`, `wave2Databases` role map и permissions | `config/platform.yaml`, `config/platform.schema.json`, `config/database-role-map.json`, `config/database-role-map.schema.json`, `config/permissions/invoices-service.json` | `pnpm config:check`; `pnpm config:wave2:check`; в `service-catalog`/`database-ownership` diff пуст |
+| 4 | Разделить типы runtime: launch 14 + W2 1 и выбрать W2 DB authority | `packages/platform-config/src/index.ts`, `packages/platform-runtime/src/index.ts`, `packages/platform-database/src/index.ts`, `tests/runtime/lifecycle.test.mjs`, `tests/tools/security-scan.test.mjs` | `pnpm typecheck`; `node --test tests/runtime/lifecycle.test.mjs`; `RUNTIME_NAMES.length === 14`; `SERVICE_RUNTIME_NAMES.length === 15`; W2 не читает launch ownership |
 | 5 | Добавить compose-сервис/секрет под профиль | `compose.yaml`, `tests/compose/topology.test.mjs`, `tools/compose-smoke.mjs` | `docker compose --profile wave-2 config --format json`; `node --test tests/compose/topology.test.mjs`; `docker compose config` без профиля не содержит `invoices-service` |
 | 6 | Скелет приложения | `apps/invoices-service/package.json`, `tsconfig.json`, `src/main.ts`, `src/http/index.ts`, `src/infrastructure/database/stores.ts`, `src/infrastructure/telemetry/index.ts` | `pnpm typecheck`; `pnpm --filter @coffee-platform/invoices-service build` |
-| 7 | Миграции 0001–0003 | `apps/invoices-service/migrations/*.sql` | `node --test tests/invoices/invoices-schema-live.test.mjs` на реальном PostgreSQL; `\d` / information_schema |
-| 8 | Live-тесты a2/a3 | `tests/invoices/invoices-stores-live.test.mjs`, `tests/invoices/invoices-transaction.test.mjs`, `tests/invoices/fixtures/invoices-postgres.mjs` | `COFFEE_DB_LIVE_PROOF=1 node --test --test-concurrency=1 tests/invoices/*.test.mjs` |
-| 9 | Compose-proof a1 | `tools/compose-smoke.mjs --invoices-proof` | `docker compose --profile wave-2 ...`; health 200; down |
+| 7 | Миграции 0001–0003: таблицы, partial unique в 0002, явные grants с `USAGE` в 0003 | `apps/invoices-service/migrations/*.sql` | `node --test tests/invoices/invoices-schema-live.test.mjs` на реальном PostgreSQL; `node --test tests/invoices/invoices-grants-live.test.mjs` под `coffee_invoices_api_rw` |
+| 8 | Live-тесты a2/a3 и снимок чужих схем | `tests/invoices/invoices-stores-live.test.mjs`, `tests/invoices/invoices-transaction.test.mjs`, `tests/invoices/invoices-grants-live.test.mjs`, `tests/invoices/fixtures/invoices-postgres.mjs` | `COFFEE_DB_LIVE_PROOF=1 node --test --test-concurrency=1 tests/invoices/*.test.mjs` |
+| 9 | Compose-proof a1: позитив + негатив (Postgres down) | `tools/compose-smoke.mjs --invoices-proof` | `docker compose --profile wave-2 ...`; health 200; `docker compose stop postgres` → ready 503/unhealthy и smoke fail; down |
 | 10 | Финальная проверка | — | `pnpm config:check`, `pnpm config:wave2:check`, `pnpm typecheck`, целевые live-тесты, `studio_task_quality`; артефакт design; coding trail |
 
-Порядок обязателен: без шагов 1–3 нельзя поднять compose; без шагов 4–5 typecheck/compose-тесты упадут; без 7 нельзя проверить stores.
+Порядок обязателен: без шагов 1–3 нельзя поднять compose; без шага 4 W2-сервис не получит DB target; без шагов 7–8 нельзя проверить stores/гранты.
 
 ## 13. Риски и что требует подтверждения
 
 | Риск | Вероятность/влияние | Смягчение / кто подтверждает |
 |---|---|---|
-| W2-профиль воспримут как «разморозку launch» | средняя/высокая | Явно зафиксировать: launch-файлы и digest не меняются; `check-wave-2-topology` проверяет отсутствие W2 в launch-проекциях. Подтверждение: архитектор (этот дизайн). |
-| `RUNTIME_NAMES`/`SERVICE_RUNTIME_NAMES` затронут platform-database/kafka/security и дадут ripple | средняя/средняя | Отдельные константы, launch-тип не расширяется; прогнать `pnpm typecheck` и все unit-тесты платформы. Подтверждение: разработка. |
+| W2-профиль воспримут как «разморозку launch» | средняя/высокая | `service-catalog.json`/`database-ownership.json` не меняются побайтово, W2-инвентарь только в W2-профиле/role map; `check-wave-2-topology` сверяет digest'ы и отсутствие W2-имён в launch. Подтверждение: архитектор (этот дизайн). |
+| `CATALOG_DIGEST`/`OWNERSHIP_DIGEST` покраснеют от W2-ключей | высокая/высокая | Ред. 3 исключает любые `wave2*` из двух хешируемых манифестов; negative fixture «добавили W2-ключ» должен падать; `pnpm check` запускает `tests/architecture/checks.test.mjs`. Подтверждение: разработка/QA. |
+| W2-сервис не получит DB target: `startConfiguredRuntime` читает launch ownership (5 DB) | высокая/высокая | `deriveWave2DatabaseTarget` + выбор authority по `WAVE2_RUNTIME_NAMES`; `createDatabase` owner из `SERVICE_RUNTIME_NAMES`; unit-тест «W2 не читает `database-ownership.json`». Подтверждение: разработка. |
+| Runtime-роль без `USAGE`/грантов даёт ложную зелень health | высокая/высокая | `GRANT USAGE ON SCHEMA invoices` + явная матрица; integration-тест подключается как `coffee_invoices_api_rw`, `DELETE` → permission denied; health `SELECT 1` не считается доказательством. Подтверждение: QA. |
 | Compose-профиль `wave-2` сломает launch smoke/топологию | средняя/средняя | Обновить `tests/compose/topology.test.mjs` (ожидаемый набор + `profiles`), `tools/compose-smoke.mjs` не запускать W2 без флага; негативный тест «без профиля сервиса нет». Подтверждение: разработка/QA. |
 | Локальный compose-proof требует mTLS-сертификаты и bootstrap ролей/БД | высокая/средняя | Переиспользовать генерацию секретов/сертификатов из `tools/compose-smoke.mjs` (`--customer-proof`/`--database-proof`), не изобретать второй fixture; роли/БД создаёт фикстура, не миграция. Подтверждение: разработка. |
 | Схема зафиксирована неверно и p3–p6 потребуют переписывания | средняя/высокая | Сверить колонки с p1 (`AllocationStatus`, nullable `allocatedMinor`, `QuantityDecimal`), p4 (identity/observation), p5 (allocation status), p6 (ready/document). Любое изменение имён — только отдельной миграцией p3–p6, не в p2. Подтверждение: архитектор + продукт (финансовые инварианты). |
@@ -569,33 +629,38 @@ CREATE TABLE invoices.review (
 
 **Decision**
 
-- Q1: вариант (a) — отдельный W2-authority; launch 15/5 и digest'ы не трогаем.
+- Q1: вариант (a) — отдельный W2-authority; для размещения W2-инвентаря применяется digest-safe вариант (b) ревью: `config/service-catalog.json` и `config/database-ownership.json` побайтово не меняются; W2-инвентарь — в `platform/wave-2-runtime-profile.json` + `config/database-role-map.json`; launch 15/5 и `CATALOG_DIGEST`/`OWNERSHIP_DIGEST` не трогаем. `check-wave-2-topology` сверяет W2-профиль, role map, compose и неизменность digest'ов.
 - Q2: p2 = HTTP-скелет `invoices-service` + миграции 0001–0003 + Inbox/Outbox stores + live-тесты + W2-конфигурация/compose-профиль; workers и бизнес-логика — p3–p6.
-- Q3: конкретные W2-файлы, аддитивные секции config и чекер `check-wave-2-topology`; a1 проверяется `config:check` + compose-proof + health (два уровня).
-- Q4: health принимается на двух уровнях: fake DB readiness (unit/integration) и реальный compose+Postgres (e2e).
+- Q3: W2-файлы/схемы и чекер `check-wave-2-topology`; `config:check` + `config:wave2:check` + compose-proof + два уровня health.
+- Q4: health принимается на двух уровнях: fake DB readiness (unit/integration) и реальный compose+Postgres (e2e) с негативным контролем «Postgres недоступен → ready ≠ 200/unhealthy».
 
 **Assumptions**
 
-- `coffee_platform_invoices`, роли `coffee_invoices_migrator`/`coffee_invoices_api_rw` создаются #77 в production; p2 только объявляет и локально провижинит фикстурой.
+- `coffee_platform_invoices`, роли `coffee_invoices_migrator`/`coffee_invoices_api_rw` создаются #77 в production; p2 только объявляет их в W2-профиле/role map и локально провижинит фикстурой.
+- `platform/wave-2-*` создаются в p2 временно; **#77 остаётся владельцем финальной формы** W2-authority/role map. p2 не меняет launch-файлы и не пересчитывает их digest'ы.
+- `service-catalog.json`/`database-ownership.json` не содержат W2-имён; W2 DB target берётся из W2-профиля (`deriveWave2DatabaseTarget`), а не из launch ownership.
 - p1-контракты (`InvoiceMaterializationRequested.v1`, `InvoiceOrderAllocationsChanged.v1`) не меняются; p2 их не публикует.
 - W2-сервис не получает public/edge/internal бизнес-маршрутов в p2; api-public/api-internal не маршрутизируют к нему.
 - Compose-профиль `wave-2` — единственный runtime-гейт p2; feature-флаг в приложении не нужен.
+- `allocated_minor` nullable: `Pending/Review ⇒ NULL`, `Applied ⇒ NOT NULL`; подтверждение продукта запрошено для p5.
 
 **Open questions**
 
-- Нет блокирующих для p2. Для p3: consumer group `invoices-command-handler` и точный payload handoff уже зафиксированы p1; для p6 — формат `GET /invoice-documents/{invoiceRef}` и artifact storage — отдельные карточки.
-- Требует подтверждения независимого ревьюера: достаточность двух уровней health для a1 и выбранная схема `allocations`/`review` (финансовые инварианты).
+- Блокирующих для p2 нет. Для p3: consumer group `invoices-command-handler` и точный payload handoff зафиксированы p1; для p6 — формат `GET /invoice-documents/{invoiceRef}` и artifact storage — отдельные карточки.
+- Требует **повторного** независимого ревью: правка §2 (digest-safe), §4 (USAGE/гранты), §11 (grant-тест под runtime-ролью и негативный e2e) и §12. После `approved` — `dev_ready`; до этого карточка остаётся blocked.
 
 **Risks**
 
-- Риск ripple в `RUNTIME_NAMES`/checkers; см. 13.
-- Риск compose-профиля и mTLS-фикстуры; см. 13.
-- Риск неверной схемы до p3–p6; см. 13.
+- Digest: любое добавление `wave2*` в `service-catalog`/`database-ownership` валит `pnpm check`; в ред. 3 эти файлы вне зоны изменений, проверка — `check-wave-2-topology` + negative fixture.
+- W2 DB target: `startConfiguredRuntime`/`deriveRuntimeDatabaseTarget` по умолчанию читают launch ownership (5 DB); нужен явный выбор W2 authority, иначе сервис не стартует или возьмёт чужую БД.
+- Grants: без `GRANT USAGE ON SCHEMA invoices` runtime-роль получает `permission denied`, а health `SELECT 1` остаётся зелёным (ложная приёмка); тест обязан подключаться как `coffee_invoices_api_rw`.
+- Compose/mTLS/scoped-secrets фикстура и профильный гейт; см. 13.
+- Схема `allocations`/`review` должна выдержать p3–p6; изменения после p3 — через новую миграцию, не правкой 0001.
 
 **Impact scope**
 
-- `apps/invoices-service/**`, `config/**`, `platform/wave-2-*`, `compose.yaml`, `scripts/config-lib.mjs`, `scripts/check-wave-2-topology.mjs`, `tools/compose-smoke.mjs`, `packages/platform-config`, `packages/platform-database`, `packages/platform-kafka-runtime`, `tests/config`, `tests/compose`, `tests/invoices`, `tests/runtime`, `tests/tools`.
-- Не затрагивается: launch-профиль/политика, `contracts/**`, чужие `apps/**`, чужие БД/схемы, AROMA Gateway, edge/api маршруты.
+- `apps/invoices-service/**`, `platform/wave-2-*`, `config/platform.yaml`, `config/platform.schema.json`, `config/database-role-map.json`(+schema), `config/permissions/invoices-service.json`, `compose.yaml`, `scripts/config-lib.mjs`, `scripts/check-wave-2-topology.mjs`, `tools/compose-smoke.mjs`, `packages/platform-config`, `packages/platform-runtime`, `packages/platform-database`, `tests/config`, `tests/compose`, `tests/invoices`, `tests/runtime`, `tests/tools`, `docs/wave-2/03_INVOICES_SERVICE_P2_DESIGN.md`.
+- Не затрагивается: `config/service-catalog.json`(+schema), `config/database-ownership.json`(+schema), launch-профиль/политика и их digest'ы, `contracts/**`, чужие `apps/**`, чужие БД/схемы, AROMA Gateway, edge/api маршруты, production DB/роли (#77).
 
 ---
 
