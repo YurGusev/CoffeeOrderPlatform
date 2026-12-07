@@ -2,6 +2,7 @@ import type {
   CatalogProductSummary,
   CatalogSearchResponse,
   CustomerCreateRequest,
+  CustomerOrderStatsResponse,
   CustomerResponse,
   CustomerSearchResponse,
   ListOrdersData,
@@ -486,6 +487,16 @@ function encoded(ref: string): string {
   return encodeURIComponent(ref);
 }
 
+function customerStatsPath(customerRefs: readonly string[]): string {
+  const url = new URL(
+    "/api/client-v1/orders/customer-stats",
+    window.location.origin,
+  );
+  for (const customerRef of [...new Set(customerRefs)].sort())
+    url.searchParams.append("customerRef", customerRef);
+  return `${url.pathname}${url.search}`;
+}
+
 export type OrderListQuery = NonNullable<ListOrdersData["query"]>;
 
 export type CatalogSearchInput = Readonly<{
@@ -540,6 +551,17 @@ export const api = {
       method: "POST",
       path: "/api/client-v1/customers",
       schema: clientSchemas["CustomerResponse"],
+    }),
+  getCustomerOrderStats: (
+    customerRefs: readonly string[],
+    signal?: AbortSignal,
+  ): Promise<CustomerOrderStatsResponse> =>
+    request({
+      expected: [200],
+      method: "GET",
+      path: customerStatsPath(customerRefs),
+      schema: clientSchemas["CustomerOrderStatsResponse"],
+      ...(signal ? { signal } : {}),
     }),
   searchCatalog: (
     input: CatalogSearchInput,
@@ -602,7 +624,7 @@ export const api = {
         orderRef: input.orderRef,
         customerRef: input.customerRef,
         cursor: input.cursor,
-        limit: "20",
+        limit: String(input.limit ?? 20),
       }),
       schema: clientSchemas["OrderListResponse"],
       ...(signal ? { signal } : {}),

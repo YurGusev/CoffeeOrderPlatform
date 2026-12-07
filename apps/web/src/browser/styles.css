@@ -2047,6 +2047,386 @@
   box-shadow: 0 4px 22px rgb(169 216 255 / 0.19);
 }
 
+/* Aurora 4.7: реестр клиентов (#422). Классы 4.7 живут только внутри .customers-page. */
+.customers-page {
+  display: grid;
+  min-width: 0;
+  gap: 14px;
+}
+
+.customers-canvas {
+  overflow: hidden;
+}
+
+.customers-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 9px;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--cos-aurora-border);
+}
+
+.customers-search {
+  display: flex;
+  flex: 1 1 150px;
+  align-items: center;
+  gap: 9px;
+  min-width: 150px;
+  max-width: 420px;
+  color: var(--cos-aurora-muted);
+}
+
+.customers-search-key {
+  margin-left: auto;
+  padding: 2px 6px;
+  border: 1px solid var(--cos-aurora-border);
+  border-radius: 5px;
+  color: var(--cos-aurora-muted);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.customers-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  color: var(--cos-aurora-ink);
+  background: transparent;
+  font: inherit;
+  font-size: 12px;
+}
+
+.customers-search input::placeholder {
+  color: var(--cos-aurora-muted);
+}
+
+.customers-status {
+  padding: 0 12px;
+}
+
+.customers-table-scroll {
+  min-height: 240px;
+  overflow: auto;
+}
+
+.customers-page .entity-registry {
+  width: 100%;
+  min-width: 960px;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.customers-page .entity-registry > thead > tr > th {
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--cos-aurora-border);
+  color: var(--cos-aurora-muted);
+  background: transparent;
+  font-size: 12px;
+  font-weight: 550;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.customers-page .entity-registry > thead > tr > th.right,
+.customers-page .entity-registry > tbody > tr > td.right {
+  text-align: right;
+}
+
+.customers-page .entity-registry > tbody > tr.click {
+  cursor: pointer;
+  transition: background 160ms ease;
+}
+
+.customers-page .entity-registry > tbody > tr.click:hover {
+  background: var(--cos-aurora-soft);
+}
+
+.customers-page .entity-registry > tbody > tr.click.selected {
+  background: var(--cos-aurora-selection);
+}
+
+.customers-page .entity-registry > tbody > tr.click:focus-visible {
+  outline: 2px solid #c6e8ff;
+  outline-offset: -2px;
+}
+
+.customers-page .entity-registry > tbody > tr.click > td {
+  height: 44px;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--cos-aurora-border);
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.customers-page .who {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.customers-page .avatar {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--cos-aurora-border);
+  border-radius: 50%;
+  background: rgb(255 255 255 / 0.06);
+  font-size: 10px;
+  font-weight: 650;
+}
+
+.customers-page .name {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 1.15;
+}
+
+.customers-page .sub {
+  display: block;
+  margin-top: 1px;
+  color: var(--cos-aurora-muted);
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.15;
+}
+
+.customers-page .money,
+.customers-page .bigmoney {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.customers-page .money {
+  font-weight: 600;
+}
+
+.customers-page .bigmoney {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  align-items: flex-end;
+  font-size: clamp(26px, 3vw, 44px);
+  font-weight: 500;
+  letter-spacing: -0.06em;
+  line-height: 1.05;
+}
+
+.customers-page .smallcaps {
+  color: var(--cos-aurora-muted);
+  font-size: 10px;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+}
+
+.customers-page .disclosure {
+  display: inline-flex;
+  color: var(--cos-aurora-muted);
+}
+
+.customers-page .disclosure .shell-icon {
+  transition: transform 150ms ease;
+}
+
+.customers-page .disclosure.open .shell-icon {
+  transform: rotate(90deg);
+}
+
+.customers-page .customers-detail-row > td {
+  padding: 0;
+  border-bottom: 1px solid var(--cos-aurora-border);
+}
+
+.customers-page .inline-detail {
+  padding: 20px 24px 24px;
+  border-bottom: 1px solid rgb(169 216 255 / 0.16);
+  background: linear-gradient(100deg, rgb(169 216 255 / 0.05), transparent);
+}
+
+.customers-page .detail-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.8fr) minmax(200px, 1fr);
+  gap: 34px;
+  align-items: start;
+}
+
+.customers-page .detail-layout > section + section {
+  padding-left: 30px;
+  border-left: 1px solid var(--cos-aurora-border);
+}
+
+.customers-page .detail-h {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.customers-page .detail-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 550;
+  letter-spacing: -0.02em;
+}
+
+.customers-page .detail-layout .line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--cos-aurora-border);
+}
+
+.customers-page .label {
+  color: var(--cos-aurora-muted);
+  font-size: 11px;
+}
+
+.customers-page .total {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 9px;
+  padding: 10px 0 8px;
+  border-top: 1px solid var(--cos-aurora-border);
+}
+
+.customers-page .muted {
+  color: var(--cos-aurora-muted);
+}
+
+.customers-page .status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+}
+
+.customers-page .status.ok {
+  color: #92e0bb;
+}
+
+.customers-page .status.neutral {
+  color: #bdc9df;
+}
+
+.customers-page .notice {
+  margin: 8px 0 0;
+  color: var(--cos-aurora-muted);
+  font-size: 11px;
+}
+
+.customers-page .empty {
+  padding: 36px 16px;
+  color: var(--cos-aurora-muted);
+  text-align: center;
+}
+
+.customers-page .history-order-link {
+  color: var(--cos-aurora-ink);
+  font-size: 12px;
+  text-decoration: none;
+}
+
+.customers-page .history-order-link:hover {
+  color: var(--cos-aurora-primary);
+}
+
+.customers-inline-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  color: var(--cos-aurora-muted);
+  font-size: 12px;
+}
+
+.customers-inline-error p {
+  margin: 0;
+}
+
+.customers-pagination {
+  display: flex;
+  justify-content: flex-end;
+  padding: 6px 12px;
+  border-top: 1px solid var(--cos-aurora-border);
+}
+
+.customers-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 24px;
+  border-top: 1px solid var(--cos-aurora-border);
+  color: var(--cos-aurora-muted);
+  font-size: 11px;
+}
+
+.customers-back {
+  justify-self: start;
+  padding: 0;
+  border: 0;
+  color: var(--cos-aurora-muted);
+  background: none;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.customers-page .customers-detail-canvas {
+  padding: 16px 20px;
+}
+
+.operator-shell[data-density="tight"]
+  .customers-page
+  .entity-registry
+  > thead
+  > tr
+  > th {
+  padding-block: 6px;
+}
+
+.operator-shell[data-density="tight"]
+  .customers-page
+  .entity-registry
+  > tbody
+  > tr.click
+  > td {
+  height: 34px;
+  padding-block: 3px;
+}
+
+.operator-shell[data-density="tight"] .customers-page .sub {
+  margin-top: 1px;
+  font-size: 10px;
+  line-height: 1.25;
+}
+
+.operator-shell[data-density="tight"] .customers-page .avatar {
+  width: 24px;
+  height: 24px;
+}
+
+.operator-shell[data-density="tight"] .customers-page .who {
+  gap: 6px;
+}
+
+@media (max-width: 1100px) {
+  .customers-page .detail-layout {
+    grid-template-columns: minmax(0, 1fr) 230px;
+  }
+}
+
 /* Каталог 4.7: реестр товаров, раскрытие и карточка (REQ-2026-001-03). */
 @layer components {
   .operator-shell .catalog-canvas {

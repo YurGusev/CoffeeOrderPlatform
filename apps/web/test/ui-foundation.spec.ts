@@ -323,6 +323,23 @@ async function testProductionShell(context: BrowserContext): Promise<void> {
       status: 200,
     }),
   );
+  await page.route("**/api/client-v1/orders/customer-stats**", (route) =>
+    route.fulfill({
+      body: JSON.stringify({
+        items: [
+          {
+            customerRef: "cus_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+            orderCount: 2,
+            orderTotals: [{ currency: "RUB", totalMinor: "150000" }],
+            lastOrderAt: "2026-09-28T12:00:00.000000Z",
+          },
+        ],
+        missingRefs: [],
+      }),
+      contentType: "application/json",
+      status: 200,
+    }),
+  );
   await page.goto(`http://127.0.0.1:${productionPort}/`, {
     waitUntil: "networkidle",
   });
@@ -378,9 +395,15 @@ async function testProductionShell(context: BrowserContext): Promise<void> {
   );
   const shell = page.locator(".operator-shell");
   const density = page.getByRole("group", { name: "Плотность реестров" });
-  const standardCardHeight = (await page.locator(".result-card").boundingBox())
-    ?.height;
+  const rowCell = page
+    .locator(".entity-registry > tbody > tr.click > td")
+    .first();
+  const standardCardHeight = (await rowCell.boundingBox())?.height;
   assert.ok(standardCardHeight, "customer registry row is missing");
+  assert.ok(
+    standardCardHeight > 42 && standardCardHeight < 46,
+    `standard registry row must be 44px tall, got ${String(standardCardHeight)}`,
+  );
   await density.getByRole("button", { name: "Плотная" }).click();
   assert.equal(await shell.getAttribute("data-density"), "tight");
   assert.equal(
@@ -389,8 +412,11 @@ async function testProductionShell(context: BrowserContext): Promise<void> {
       .getAttribute("aria-pressed"),
     "true",
   );
-  const tightCardHeight = (await page.locator(".result-card").boundingBox())
-    ?.height;
+  const tightCardHeight = (await rowCell.boundingBox())?.height;
+  assert.ok(
+    tightCardHeight && tightCardHeight > 32 && tightCardHeight < 36,
+    `tight registry row must be 34px tall: got ${String(tightCardHeight)}`,
+  );
   assert.ok(
     tightCardHeight && tightCardHeight < standardCardHeight,
     `tight density did not compact registry rows: ${JSON.stringify({ standardCardHeight, tightCardHeight })}`,
@@ -436,7 +462,30 @@ async function testProductionShell(context: BrowserContext): Promise<void> {
     true,
     "Meta K did not focus the active registry search",
   );
-  assert.equal(await page.getByText("Ctrl K", { exact: true }).count(), 1);
+  assert.equal(
+    await page.getByText("Ctrl K", { exact: true }).count(),
+    2,
+    "Ctrl K is expected in the shell hint and in the registry search",
+  );
+  await page.setViewportSize({ width: 800, height: 900 });
+  const narrowCustomers = await page.evaluate(() => {
+    const tableScroll = document.querySelector(".customers-table-scroll");
+    return {
+      clientWidth: document.documentElement.clientWidth,
+      scrollWidth: document.documentElement.scrollWidth,
+      tableClientWidth: tableScroll?.clientWidth ?? 0,
+      tableScrollWidth: tableScroll?.scrollWidth ?? 0,
+    };
+  });
+  assert.ok(
+    narrowCustomers.scrollWidth <= narrowCustomers.clientWidth + 1,
+    `customers page expands at 800px: ${JSON.stringify(narrowCustomers)}`,
+  );
+  assert.ok(
+    narrowCustomers.tableScrollWidth > narrowCustomers.tableClientWidth,
+    `customers registry must scroll inside at 800px: ${JSON.stringify(narrowCustomers)}`,
+  );
+  await page.setViewportSize({ width: 1280, height: 900 });
 
   await page.getByRole("link", { name: "Заказы", exact: true }).click();
   await page.getByRole("heading", { name: "Заказы", exact: true }).waitFor();
@@ -585,6 +634,23 @@ async function testShellWithBlockedSessionStorage(
           },
         ],
         nextCursor: null,
+      }),
+      contentType: "application/json",
+      status: 200,
+    }),
+  );
+  await page.route("**/api/client-v1/orders/customer-stats**", (route) =>
+    route.fulfill({
+      body: JSON.stringify({
+        items: [
+          {
+            customerRef: "cus_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+            orderCount: 2,
+            orderTotals: [{ currency: "RUB", totalMinor: "150000" }],
+            lastOrderAt: "2026-09-28T12:00:00.000000Z",
+          },
+        ],
+        missingRefs: [],
       }),
       contentType: "application/json",
       status: 200,

@@ -1,3 +1,4 @@
+import type { OrderCurrencyTotal } from "@coffee-platform/generated-client-v1";
 import { instantEpochMilliseconds } from "../../shared/time.js";
 
 export function formatMoney(minor: string, currency = "RUB"): string {
@@ -16,6 +17,28 @@ export function formatMoney(minor: string, currency = "RUB"): string {
 export function formatPrivatePhone(phone: string): string {
   if (!phone.startsWith("+") || phone.length < 9) return "Телефон скрыт";
   return `${phone.slice(0, 4)}••••${phone.slice(-4)}`;
+}
+
+export function formatRegistryDate(value: string | null): string {
+  if (value === null) return "—";
+  try {
+    return new Intl.DateTimeFormat("ru-RU", {
+      day: "2-digit",
+      month: "2-digit",
+      year: "2-digit",
+    }).format(instantEpochMilliseconds(value));
+  } catch {
+    return "—";
+  }
+}
+
+export function formatCustomerTotals(
+  totals: readonly OrderCurrencyTotal[],
+): string {
+  if (totals.length === 0) return "—";
+  return totals
+    .map((total) => formatMoney(total.totalMinor, total.currency))
+    .join(" · ");
 }
 
 export function compareDecimalVersion(left: string, right: string): number {
