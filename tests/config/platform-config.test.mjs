@@ -1789,8 +1789,16 @@ void test("GREEN: launch inventory is 14 Node runtimes plus native nginx with em
     ),
   );
   assert.equal(RUNTIME_NAMES.length, 14);
+  // Launch inventory заморожен на 14 ролях; W2-роль объявлена отдельно и не
+  // входит в launch-набор (docs/wave-2/02_RUNTIME_TOPOLOGY.md).
+  const w2ServiceNames = Object.keys(platform.services).filter(
+    (name) => !RUNTIME_NAMES.includes(name),
+  );
+  assert.deepEqual(w2ServiceNames, ["invoices-service"]);
   assert.deepEqual(
-    Object.keys(platform.services).sort(),
+    Object.keys(platform.services)
+      .filter((name) => RUNTIME_NAMES.includes(name))
+      .sort(),
     [...RUNTIME_NAMES].sort(),
   );
   assert.deepEqual(
@@ -1818,6 +1826,8 @@ void test("GREEN: launch inventory is 14 Node runtimes plus native nginx with em
   assert.deepEqual(edgePermissions.allowNet, []);
   const nodePermissionManifests =
     await validateAllPermissionManifests(REPO_ROOT);
+  // validateAllPermissionManifests читает launch-политику: W2-манифест
+  // проверяет scripts/check-wave-2-topology.mjs, а не launch-инвентарь.
   assert.equal(nodePermissionManifests.length, 14);
   assert.equal(
     nodePermissionManifests.some(({ runtime }) => runtime === "edge-nginx"),

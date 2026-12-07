@@ -532,6 +532,31 @@ services:
         gid: "1000"
         mode: 0400
 
+  invoices-service:
+    <<: *runtime-defaults
+    profiles: ["wave-2"]
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        RUNTIME: invoices-service
+    environment:
+      <<: *runtime-environment
+      RUNTIME_NAME: invoices-service
+      PORT: "4105"
+      OTEL_SERVICE_NAME: invoices-service
+    expose:
+      - "4105"
+    networks:
+      - coffee_internal_api
+      - coffee_postgres_data
+    secrets:
+      - source: runtime-invoices-service
+        target: /run/secrets/coffee-platform.yaml
+        uid: "1000"
+        gid: "1000"
+        mode: 0400
+
 secrets:
   runtime-edge-gateway:
     file: ${COFFEE_COMPOSE_SECRETS_DIR:-/dev/shm/coffee-platform-secrets}/edge-gateway.yaml
@@ -562,6 +587,8 @@ secrets:
     file: ${COFFEE_COMPOSE_SECRETS_DIR:-/dev/shm/coffee-platform-secrets}/aroma-gateway.yaml
   runtime-realtime-gateway:
     file: ${COFFEE_COMPOSE_SECRETS_DIR:-/dev/shm/coffee-platform-secrets}/realtime-gateway.yaml
+  runtime-invoices-service:
+    file: ${COFFEE_COMPOSE_SECRETS_DIR:-/dev/shm/coffee-platform-secrets}/invoices-service.yaml
   edge-nginx-public-cert:
     file: ${COFFEE_COMPOSE_SECRETS_DIR:-/dev/shm/coffee-platform-secrets}/edge-nginx/public.crt
   edge-nginx-public-key:

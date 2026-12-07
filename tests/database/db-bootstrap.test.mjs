@@ -252,6 +252,8 @@ import {
   loadPlatformConfig,
   parsePlatformConfig,
   PlatformConfigError,
+  RUNTIME_NAMES,
+  WAVE2_RUNTIME_NAMES,
 } from "../../packages/platform-config/src/index.ts";
 import { isExpectedMissingDockerInspect } from "../../verification/launch/v1/scenarios/aroma-sandbox-resources.mjs";
 import {
@@ -742,6 +744,29 @@ void test("GREEN/RED: DB admission reserves one serial rollout without changing 
     join(ROOT, "config/platform.yaml"),
     (text) => parseYaml(text, { json: true }),
   );
+  const launchServices = Object.fromEntries(
+    Object.entries(config.services).filter(([runtime]) =>
+      RUNTIME_NAMES.includes(runtime),
+    ),
+  );
+  const wave2Owners = roleMap.wave2Databases.flatMap((database) =>
+    database.runtimeRoles.map((role) => ({
+      runtime: role.runtime,
+      database: database.name,
+    })),
+  );
+  assert.deepEqual(
+    wave2Owners,
+    WAVE2_RUNTIME_NAMES.map((runtime) => ({
+      runtime,
+      database: config.services[runtime].database,
+    })),
+  );
+  assert.ok(
+    roleMap.databases.every(
+      (database) => !WAVE2_RUNTIME_NAMES.includes(database.name),
+    ),
+  );
   const declaredOwners = roleMap.databases.flatMap((database) =>
     database.runtimeRoles.map((role) => ({
       runtime: role.runtime,
@@ -750,15 +775,15 @@ void test("GREEN/RED: DB admission reserves one serial rollout without changing 
   );
   assert.deepEqual(
     declaredOwners.map((owner) => owner.runtime).sort(),
-    Object.entries(config.services)
+    Object.entries(launchServices)
       .filter(([, service]) => service.database !== null)
       .map(([runtime]) => runtime)
       .sort(),
   );
   for (const owner of declaredOwners)
-    assert.equal(config.services[owner.runtime].database, owner.database);
+    assert.equal(launchServices[owner.runtime].database, owner.database);
   const budget = assertDatabaseAdmissionBudget({
-    services: config.services,
+    services: launchServices,
     postgres: config.postgres,
     localIdentity: config.localIdentity,
   });
@@ -772,7 +797,7 @@ void test("GREEN/RED: DB admission reserves one serial rollout without changing 
   });
   const originalMaxConnections = config.postgres.maxConnections;
   const originalPoolMax = Object.fromEntries(
-    Object.entries(config.services).map(([runtime, service]) => [
+    Object.entries(launchServices).map(([runtime, service]) => [
       runtime,
       service.dbPool?.max ?? null,
     ]),
@@ -780,7 +805,7 @@ void test("GREEN/RED: DB admission reserves one serial rollout without changing 
   assert.throws(
     () =>
       assertDatabaseAdmissionBudget({
-        services: config.services,
+        services: launchServices,
         postgres: { ...config.postgres, rolloutReplicas: 2 },
         localIdentity: config.localIdentity,
       }),
@@ -792,7 +817,7 @@ void test("GREEN/RED: DB admission reserves one serial rollout without changing 
   assert.throws(
     () =>
       assertDatabaseAdmissionBudget({
-        services: config.services,
+        services: launchServices,
         postgres: config.postgres,
         localIdentity: { ...config.localIdentity, databasePoolMax: 10 },
       }),
@@ -800,7 +825,7 @@ void test("GREEN/RED: DB admission reserves one serial rollout without changing 
   );
   assert.deepEqual(
     Object.fromEntries(
-      Object.entries(config.services).map(([runtime, service]) => [
+      Object.entries(launchServices).map(([runtime, service]) => [
         runtime,
         service.dbPool?.max ?? null,
       ]),

@@ -1,0 +1,8 @@
+{
+  "expectCode": "W2-LAUNCH-DIGEST",
+  "overrides": {
+    "config/service-catalog.json": {
+      "patch": [{ "pointer": "/wave2Runtimes", "value": [] }]
+    }
+  }
+}

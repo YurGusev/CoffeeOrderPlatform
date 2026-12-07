@@ -291,6 +291,7 @@
           ]
         },
         "aroma-gateway": { "$ref": "#/$defs/service" },
+        "invoices-service": { "$ref": "#/$defs/service" },
         "realtime-gateway": {
           "type": "object",
           "allOf": [

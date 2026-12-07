@@ -1,0 +1,36 @@
+{
+  "$schema": "./wave-2-runtime-profile.schema.json",
+  "schemaVersion": 1,
+  "authority": {
+    "adr": "docs/adr/ADR-0030-wave2-runtime-topology.md",
+    "topology": "docs/wave-2/02_RUNTIME_TOPOLOGY.md",
+    "contracts": "docs/wave-2/01_AROMA_SUPPLIER_INVOICES.md",
+    "launchProfile": "platform/launch-v1-runtime-profile.json"
+  },
+  "activation": "wave-2",
+  "composeProfile": "wave-2",
+  "exactDeployableRuntimeCount": 1,
+  "runtimes": [
+    {
+      "name": "invoices-service",
+      "owner": "invoices",
+      "transportMode": "mtls",
+      "networkZone": "internal-api",
+      "database": {
+        "name": "coffee_platform_invoices",
+        "owner": "invoices",
+        "migratorRole": "coffee_invoices_migrator",
+        "migrationPath": "apps/invoices-service/migrations",
+        "role": "coffee_invoices_api_rw",
+        "secretRef": "postgres.invoices"
+      },
+      "httpSurfaces": ["internal-v1-owner"],
+      "secretRefs": [
+        "postgres.invoices",
+        "security.serviceTransportKeys.invoices-service",
+        "telemetry.exporterToken"
+      ],
+      "state": "skeleton"
+    }
+  ]
+}

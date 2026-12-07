@@ -1,0 +1,8 @@
+{
+  "expectCode": "W2-ROLE-MAP",
+  "overrides": {
+    "config/database-role-map.json": {
+      "patch": [{ "pointer": "/wave2Databases", "value": [] }]
+    }
+  }
+}

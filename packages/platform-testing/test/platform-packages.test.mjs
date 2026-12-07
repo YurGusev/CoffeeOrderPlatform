@@ -31,7 +31,9 @@ import {
   launchKafkaPhysicalName,
   launchKafkaLogicalTopic,
   loadPlatformConfigWithSource,
+  RUNTIME_NAMES,
   verifyLaunchConfigBytes,
+  WAVE2_RUNTIME_NAMES,
 } from "../../platform-config/dist/index.js";
 import {
   correlationHeaders,
@@ -136,7 +138,10 @@ void test("config rejects unknown keys and requires the exact runtime set", () =
   source.verification.databaseIsolation.enabled = false;
   source.verification.kafkaNamespaceIsolation = false;
   const parsed = parsePlatformConfig(source);
-  assert.equal(Object.keys(parsed.services).length, 14);
+  assert.deepEqual(
+    Object.keys(parsed.services).sort(),
+    [...RUNTIME_NAMES, ...WAVE2_RUNTIME_NAMES].sort(),
+  );
   assert.equal(parsed.databaseIsolation.enabled, false);
   assert.equal(parsed.kafkaNamespaceIsolation, false);
   assert.equal(parsed.services.web, undefined);

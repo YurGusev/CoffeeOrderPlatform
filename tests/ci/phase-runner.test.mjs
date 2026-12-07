@@ -128,5 +128,5 @@ void test("check chain stays the authority", async () => {
     parseCheckChain(fromPackage),
     manifest.map((phase) => phase.id),
   );
-  assert.equal(manifest.length, 21);
+  assert.equal(manifest.length, 22);
 });

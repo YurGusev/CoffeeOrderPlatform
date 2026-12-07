@@ -19,13 +19,17 @@ import {
 import {
   deriveRuntimeDatabaseTarget,
   deriveRuntimeKafkaTarget,
+  deriveWave2DatabaseTarget,
+  isWave2Runtime,
   loadPlatformConfigWithSource,
   validateLaunchDatabaseIdentity,
   verifyLaunchConfigBytes,
+  type ConfigRuntimeName,
   type LaunchDatabaseIdentity,
   type HealthConfig,
   type PlatformConfig,
   type RuntimeName,
+  type Wave2RuntimeName,
 } from "@coffee-platform/config";
 import { createDatabase, type Database } from "@coffee-platform/database";
 import {
@@ -295,7 +299,7 @@ function transportMaterial(
   refs: readonly string[],
   optionalRefs: readonly string[],
   environment: string,
-  runtime: RuntimeName,
+  runtime: ConfigRuntimeName,
   mode: TransportMode,
   publicHostname?: string,
 ): RuntimeTransport {
@@ -371,7 +375,7 @@ function publicHostname(config: PlatformConfig): string {
 
 function ownDatabaseCredential(
   document: ScopedSecretDocument,
-  runtime: RuntimeName,
+  runtime: ConfigRuntimeName,
   refs: readonly string[],
 ): Readonly<{ username: string; password: string }> {
   const databaseRefs = refs.filter((ref) => ref.startsWith("postgres."));
@@ -1208,10 +1212,12 @@ export async function startRuntime(
 
 export function configuredRuntimeIdentity(
   config: PlatformConfig,
-  name: RuntimeName,
+  name: ConfigRuntimeName,
   composition: RuntimeComposition = {},
 ): RuntimeIdentity {
   const runtime = config.services[name];
+  if (runtime === undefined)
+    throw new RuntimeError("RUNTIME_CONFIG_SERVICE_UNKNOWN");
   const shutdownGraceMs =
     runtime.realtime?.shutdownGraceMs ?? config.platform["shutdownGraceMs"];
   const bodyLimitBytes = config.platform["bodyLimitBytes"];
@@ -1244,7 +1250,7 @@ export function configuredRuntimeIdentity(
 }
 
 export async function startConfiguredRuntime(
-  name: RuntimeName,
+  name: RuntimeName | Wave2RuntimeName,
   composition: RuntimeComposition = {},
 ): Promise<FastifyInstance> {
   for (const key of Object.keys(process.env)) {
@@ -1278,10 +1284,15 @@ export async function startConfiguredRuntime(
   if (launchContextPath && config.environment === "production")
     throw new RuntimeError("RUNTIME_LAUNCH_CONTEXT_PRODUCTION_DENIED");
   const service = config.services[name];
+  if (service === undefined)
+    throw new RuntimeError("RUNTIME_CONFIG_SERVICE_UNKNOWN");
+  const launchRuntime = isWave2Runtime(name) ? undefined : name;
   let launchIdentity: LaunchDatabaseIdentity | undefined;
   if (launchContextPath)
     launchIdentity = await readLaunchDatabaseIdentity(launchContextPath);
-  if (launchIdentity) {
+  if (launchIdentity && launchRuntime === undefined)
+    throw new RuntimeError("RUNTIME_LAUNCH_CONTEXT_WAVE2_DENIED");
+  if (launchIdentity && launchRuntime !== undefined) {
     try {
       verifyLaunchConfigBytes({
         actualConfigBytes: loadedConfig.sourceBytes,
@@ -1298,23 +1309,47 @@ export async function startConfiguredRuntime(
   let databaseTarget:
     ReturnType<typeof deriveRuntimeDatabaseTarget> | undefined;
   if (service.database !== null) {
-    let ownership: unknown;
-    try {
-      ownership = JSON.parse(
-        await readFile(
-          resolve(dirname(configPath), "database-ownership.json"),
-          "utf8",
-        ),
-      ) as unknown;
-    } catch {
-      throw new RuntimeError("RUNTIME_DATABASE_OWNERSHIP_UNAVAILABLE");
+    if (isWave2Runtime(name)) {
+      let profile: unknown;
+      try {
+        profile = JSON.parse(
+          await readFile(
+            resolve(
+              dirname(configPath),
+              "..",
+              "platform",
+              "wave-2-runtime-profile.json",
+            ),
+            "utf8",
+          ),
+        ) as unknown;
+      } catch {
+        throw new RuntimeError("RUNTIME_DATABASE_OWNERSHIP_UNAVAILABLE");
+      }
+      databaseTarget = deriveWave2DatabaseTarget({
+        config,
+        runtime: name,
+        profile,
+      });
+    } else {
+      let ownership: unknown;
+      try {
+        ownership = JSON.parse(
+          await readFile(
+            resolve(dirname(configPath), "database-ownership.json"),
+            "utf8",
+          ),
+        ) as unknown;
+      } catch {
+        throw new RuntimeError("RUNTIME_DATABASE_OWNERSHIP_UNAVAILABLE");
+      }
+      databaseTarget = deriveRuntimeDatabaseTarget({
+        config,
+        runtime: name,
+        ownership,
+        ...(launchIdentity ? { launchIdentity } : {}),
+      });
     }
-    databaseTarget = deriveRuntimeDatabaseTarget({
-      config,
-      runtime: name,
-      ownership,
-      ...(launchIdentity ? { launchIdentity } : {}),
-    });
   }
   const secretStat = await stat(secretsPath);
   if ((secretStat.mode & 0o777) !== 0o400)
@@ -1326,7 +1361,7 @@ export async function startConfiguredRuntime(
     secretDocument,
     name,
     config.environment,
-    config.services[name].secretRefs,
+    service.secretRefs,
   );
   const shutdownGraceMs =
     service.realtime?.shutdownGraceMs ?? config.platform["shutdownGraceMs"];
@@ -1372,8 +1407,10 @@ export async function startConfiguredRuntime(
       service.kafka.producers.length > 0 ||
       service.kafka.consumers.length > 0
     ) {
+      if (launchRuntime === undefined)
+        throw new RuntimeError("RUNTIME_KAFKA_WAVE2_DENIED");
       kafka = createKafkaRuntime({
-        runtime: name,
+        runtime: launchRuntime,
         config: config.kafka,
         service: service.kafka,
         physicalTargets: deriveRuntimeKafkaTarget({
@@ -1431,7 +1468,7 @@ export async function startConfiguredRuntime(
 
 export function assertScopedSecrets(
   value: unknown,
-  runtime: RuntimeName,
+  runtime: ConfigRuntimeName,
   environment: string,
   refs: readonly string[],
 ): void {

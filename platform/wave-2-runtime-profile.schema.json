@@ -1,0 +1,104 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://coffeeorderplatform.local/schemas/wave-2-runtime-profile.v1.schema.json",
+  "title": "CoffeeOrderPlatform wave 2 runtime profile",
+  "description": "Аддитивный W2-инвентарь запускаемых ролей. Launch-профиль и launch-ownership остаются неизменными.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "$schema",
+    "schemaVersion",
+    "authority",
+    "activation",
+    "composeProfile",
+    "exactDeployableRuntimeCount",
+    "runtimes"
+  ],
+  "properties": {
+    "$schema": { "const": "./wave-2-runtime-profile.schema.json" },
+    "schemaVersion": { "const": 1 },
+    "authority": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["adr", "topology", "contracts", "launchProfile"],
+      "properties": {
+        "adr": { "const": "docs/adr/ADR-0030-wave2-runtime-topology.md" },
+        "topology": { "const": "docs/wave-2/02_RUNTIME_TOPOLOGY.md" },
+        "contracts": { "const": "docs/wave-2/01_AROMA_SUPPLIER_INVOICES.md" },
+        "launchProfile": { "const": "platform/launch-v1-runtime-profile.json" }
+      }
+    },
+    "activation": { "const": "wave-2" },
+    "composeProfile": { "const": "wave-2" },
+    "exactDeployableRuntimeCount": { "const": 1 },
+    "runtimes": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 1,
+      "items": { "$ref": "#/$defs/runtime" }
+    }
+  },
+  "$defs": {
+    "runtime": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "owner",
+        "transportMode",
+        "networkZone",
+        "database",
+        "httpSurfaces",
+        "secretRefs",
+        "state"
+      ],
+      "properties": {
+        "name": { "const": "invoices-service" },
+        "owner": { "const": "invoices" },
+        "transportMode": { "const": "mtls" },
+        "networkZone": { "const": "internal-api" },
+        "database": { "$ref": "#/$defs/database" },
+        "httpSurfaces": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 1,
+          "items": { "const": "internal-v1-owner" }
+        },
+        "secretRefs": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "postgres.invoices",
+              "security.serviceTransportKeys.invoices-service",
+              "telemetry.exporterToken"
+            ]
+          }
+        },
+        "state": { "enum": ["skeleton"] }
+      }
+    },
+    "database": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "owner",
+        "migratorRole",
+        "migrationPath",
+        "role",
+        "secretRef"
+      ],
+      "properties": {
+        "name": { "const": "coffee_platform_invoices" },
+        "owner": { "const": "invoices" },
+        "migratorRole": { "const": "coffee_invoices_migrator" },
+        "migrationPath": { "const": "apps/invoices-service/migrations" },
+        "role": { "const": "coffee_invoices_api_rw" },
+        "secretRef": { "const": "postgres.invoices" }
+      }
+    }
+  }
+}

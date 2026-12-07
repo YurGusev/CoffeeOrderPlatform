@@ -1,0 +1,13 @@
+{
+  "expectCode": "W2-ROLE-MAP",
+  "overrides": {
+    "config/database-role-map.json": {
+      "patch": [
+        {
+          "pointer": "/wave2Databases/0/runtimeRoles/0/role",
+          "value": "coffee_invoices_ro"
+        }
+      ]
+    }
+  }
+}
