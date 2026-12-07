@@ -291,7 +291,7 @@ export async function checkWave2Topology(root = REPO_ROOT, overrides = {}) {
   )
     fail(
       "W2-COMPOSE",
-      `compose.yaml: ${runtime.name} подключён не к трём W2-сетям`,
+      `compose.yaml: ${runtime.name} подключён не к ${W2_NETWORKS.length} W2-сетям`,
     );
   const limits = runtimeContainerLimits(platformYaml, runtime.name);
   if (
