@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://coffeeorderplatform.local/schemas/wave-2-connectivity-policy.v1.schema.json",
+  "title": "CoffeeOrderPlatform wave 2 connectivity policy",
+  "description": "Default deny для W2-ролей. В p2 разрешены только owner-БД, internal-api и телеметрия; бизнес-рёбер нет.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "$schema",
+    "schemaVersion",
+    "authority",
+    "activation",
+    "defaultPolicy",
+    "allowedServices",
+    "interactions"
+  ],
+  "properties": {
+    "$schema": { "const": "./wave-2-connectivity-policy.schema.json" },
+    "schemaVersion": { "const": 1 },
+    "authority": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["runtimeProfile", "topology"],
+      "properties": {
+        "runtimeProfile": { "const": "platform/wave-2-runtime-profile.json" },
+        "topology": { "const": "docs/wave-2/02_RUNTIME_TOPOLOGY.md" }
+      }
+    },
+    "activation": { "const": "wave-2" },
+    "defaultPolicy": { "const": "deny" },
+    "allowedServices": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 1,
+      "items": { "$ref": "#/$defs/allowedService" }
+    },
+    "interactions": {
+      "type": "array",
+      "maxItems": 0,
+      "items": { "type": "object" }
+    }
+  },
+  "$defs": {
+    "allowedService": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "runtime",
+        "networks",
+        "database",
+        "databaseEdgesAcrossOwnersAllowed"
+      ],
+      "properties": {
+        "runtime": { "const": "invoices-service" },
+        "networks": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 3,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "coffee_internal_api",
+              "coffee_postgres_data",
+              "coffee_telemetry"
+            ]
+          }
+        },
+        "database": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "role"],
+          "properties": {
+            "name": { "const": "coffee_platform_invoices" },
+            "role": { "const": "coffee_invoices_api_rw" }
+          }
+        },
+        "databaseEdgesAcrossOwnersAllowed": { "const": false }
+      }
+    }
+  }
+}

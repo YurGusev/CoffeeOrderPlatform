@@ -1,0 +1,17 @@
+{
+  "expectCode": "W2-PLATFORM-SERVICE",
+  "overrides": {
+    "config/platform.yaml": {
+      "patch": [
+        {
+          "pointer": "/services/invoices-service/secretRefs",
+          "value": [
+            "postgres.invoices",
+            "security.serviceTransportKeys.customer-service",
+            "telemetry.exporterToken"
+          ]
+        }
+      ]
+    }
+  }
+}

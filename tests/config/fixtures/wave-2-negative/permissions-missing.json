@@ -1,0 +1,6 @@
+{
+  "expectCode": "W2-SOURCE",
+  "overrides": {
+    "config/permissions/invoices-service.json": { "remove": true }
+  }
+}

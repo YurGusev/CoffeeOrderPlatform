@@ -1,0 +1,13 @@
+{
+  "expectCode": "W2-LAUNCH-DIGEST",
+  "overrides": {
+    "config/database-ownership.json": {
+      "patch": [
+        {
+          "pointer": "/databases/-",
+          "value": { "name": "coffee_platform_invoices", "owner": "invoices" }
+        }
+      ]
+    }
+  }
+}

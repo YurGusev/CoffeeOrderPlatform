@@ -1,0 +1,10 @@
+{
+  "expectCode": "W2-COMPOSE",
+  "overrides": {
+    "compose.yaml": {
+      "patch": [
+        { "pointer": "/services/invoices-service/profiles", "delete": true }
+      ]
+    }
+  }
+}

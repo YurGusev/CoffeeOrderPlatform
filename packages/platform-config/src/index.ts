@@ -15,6 +15,8 @@ export type {
   LaunchRunIdentity,
   RuntimeDatabaseTarget,
 } from "./launch-database-target.js";
+export { deriveWave2DatabaseTarget } from "./wave-2-database-target.js";
+export type { Wave2RuntimeProfileDocument } from "./wave-2-database-target.js";
 export {
   CANONICAL_KAFKA_TOPIC_NAMES,
   deriveLaunchKafkaRegistryTarget,
@@ -45,6 +47,18 @@ export const RUNTIME_NAMES = [
 ] as const;
 
 export type RuntimeName = (typeof RUNTIME_NAMES)[number];
+
+/**
+ * W2-роли, объявленные аддитивно. Их активация, capacity budget и публикация
+ * принадлежат #77; launch-набор из RUNTIME_NAMES не расширяется.
+ */
+export const WAVE2_RUNTIME_NAMES = ["invoices-service"] as const;
+export type Wave2RuntimeName = (typeof WAVE2_RUNTIME_NAMES)[number];
+export type ConfigRuntimeName = RuntimeName | Wave2RuntimeName;
+
+export function isWave2Runtime(name: string): name is Wave2RuntimeName {
+  return (WAVE2_RUNTIME_NAMES as readonly string[]).includes(name);
+}
 export type EnvironmentName = "development" | "staging" | "production";
 export type TransportMode = "public-tls" | "mtls";
 
@@ -394,7 +408,8 @@ export type PlatformConfig = Readonly<{
       certificateRenewBeforeHours: 6;
     }
   >;
-  services: Readonly<Record<RuntimeName, RuntimeConfig>>;
+  services: Readonly<Record<RuntimeName, RuntimeConfig>> &
+    Readonly<Partial<Record<Wave2RuntimeName, RuntimeConfig>>>;
 }>;
 
 export type SecurityScanVerificationConfig = Readonly<{
@@ -848,8 +863,9 @@ function sameStrings(
 }
 
 const EXPECTED_KAFKA_PRODUCERS: Readonly<
-  Record<RuntimeName, readonly KafkaTopicName[]>
+  Record<ConfigRuntimeName, readonly KafkaTopicName[]>
 > = {
+  "invoices-service": [],
   "edge-gateway": [],
   "api-public": [],
   "api-internal": [],
@@ -876,8 +892,9 @@ const EXPECTED_KAFKA_PRODUCERS: Readonly<
 };
 
 const EXPECTED_KAFKA_CONSUMERS: Readonly<
-  Record<RuntimeName, readonly KafkaConsumerConfig[]>
+  Record<ConfigRuntimeName, readonly KafkaConsumerConfig[]>
 > = {
+  "invoices-service": [],
   "edge-gateway": [],
   "api-public": [],
   "api-internal": [],
@@ -1054,7 +1071,7 @@ function kafkaConsumerConfig(
 
 export function validateKafkaServiceConfig(
   value: unknown,
-  runtime: RuntimeName,
+  runtime: ConfigRuntimeName,
   path = "config.service.kafka",
 ): KafkaServiceConfig {
   const kafka = record(value, path);
@@ -1439,7 +1456,7 @@ function runtimeConfig(
   value: unknown,
   path: string,
   shutdownGraceMs: number,
-  runtime: RuntimeName,
+  runtime: ConfigRuntimeName,
 ): RuntimeConfig {
   const source = record(value, path);
   exactKeys(
@@ -2595,7 +2612,7 @@ export function parsePlatformConfig(value: unknown): PlatformConfig {
       "timeout Tempo должен быть меньше platform.shutdownGraceMs",
     );
   const services = record(source["services"], "config.services");
-  const expected = new Set<string>(RUNTIME_NAMES);
+  const expected = new Set<string>([...RUNTIME_NAMES, ...WAVE2_RUNTIME_NAMES]);
   for (const name of Object.keys(services)) {
     if (!expected.has(name))
       throw new PlatformConfigError(
@@ -2612,16 +2629,18 @@ export function parsePlatformConfig(value: unknown): PlatformConfig {
   }
   const kafka = parseKafkaConfig(source["kafka"], "config.kafka");
   const typedServices = Object.fromEntries(
-    RUNTIME_NAMES.map((name) => [
-      name,
-      runtimeConfig(
-        services[name],
-        `config.services.${name}`,
-        shutdownGraceMs,
+    [...RUNTIME_NAMES, ...WAVE2_RUNTIME_NAMES]
+      .filter((name) => Object.hasOwn(services, name))
+      .map((name) => [
         name,
-      ),
-    ]),
-  ) as Record<RuntimeName, RuntimeConfig>;
+        runtimeConfig(
+          services[name],
+          `config.services.${name}`,
+          shutdownGraceMs,
+          name,
+        ),
+      ]),
+  ) as Record<ConfigRuntimeName, RuntimeConfig>;
   const verification =
     source["verification"] === undefined
       ? undefined
@@ -2673,8 +2692,13 @@ export function parsePlatformConfig(value: unknown): PlatformConfig {
     source["localIdentity"] === undefined
       ? undefined
       : opaqueObject(source["localIdentity"], "config.localIdentity");
+  // W2-ёмкость (postgres, pool, budget) принадлежит #77: launch admission
+  // считается только по 14 launch runtime, иначе карточка молча снимает
+  // замороженный бюджет соединений.
   assertDatabaseAdmissionBudget({
-    services: typedServices,
+    services: Object.fromEntries(
+      RUNTIME_NAMES.map((runtime) => [runtime, typedServices[runtime]]),
+    ) as typeof typedServices,
     postgres,
     localIdentity,
   });
