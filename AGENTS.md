@@ -218,8 +218,8 @@ Read-only исследование разрешено всегда. Если з�
 qualification, полный launch) выполняет GitHub-hosted runner `ubuntu-24.04`:
 workflow `check-hosted.yml`, версия Node — из `.node-version` (сейчас `26.8.1`).
 Требование «прогнать на пиновом рантайме» закрывает именно `check-hosted`;
-self-hosted `dev-machine` (`coffee-local`) с 2026-12-01 отключён — workflow
-`check` стоит в `disabled_manually`, зарегистрированных runner'ов нет.
+self-hosted `dev-machine` (`coffee-local`) отключён с 2026-12-01, workflow
+`check` удалён из репозитория (2026-12-08), зарегистрированных runner'ов нет.
 
 Если раннер вернут, тяжёлые прогоны снова идут через один OS `flock`:
 `${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/coffee-platform-heavy.lock`.
