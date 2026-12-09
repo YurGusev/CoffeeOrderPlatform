@@ -527,13 +527,19 @@ export class ProviderSessionManager {
       stored === undefined
         ? Number.POSITIVE_INFINITY
         : now - epochMilliseconds(stored.storedAt);
+    /* Persistent provider cookies carry their own expiry (months for AROMA), so the
+     * local five-minute bound must not force a re-login while they are still valid:
+     * that churn is what knocks the single provider session out from under the
+     * gateway. Only expiry-less material keeps the bounded local age. */
+    const reusableByAge =
+      Number.isFinite(storedAge) &&
+      storedAge >= 0 &&
+      storedAge <= this.#cacheMaxAgeMs;
     if (
       this.#isOpen(shutdownEpoch) &&
       scopeState.generation === generation &&
       stored !== undefined &&
-      Number.isFinite(storedAge) &&
-      storedAge >= 0 &&
-      storedAge <= this.#cacheMaxAgeMs &&
+      (stored.expiresAt !== null || reusableByAge) &&
       usableExpiry(stored.expiresAt, now)
     ) {
       try {
