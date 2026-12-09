@@ -1722,3 +1722,94 @@ void test("removing the last session cookie invalidates the persisted session be
   assert.equal(logins, 2);
   await manager.close();
 });
+
+function staleStore({ encryptedCookieMaterial, expiresAt, storedAt }) {
+  return {
+    loadCalls: 0,
+    saveCalls: 0,
+    deleteCalls: 0,
+    async load() {
+      this.loadCalls++;
+      return { encryptedCookieMaterial, expiresAt, storedAt };
+    },
+    async save() {
+      this.saveCalls++;
+    },
+    async delete() {
+      this.deleteCalls++;
+    },
+  };
+}
+
+void test("a persistent cookie expiry lets the stored session outlive the local five-minute bound", async (t) => {
+  const key = Buffer.alloc(32, 31);
+  const future = new Date(Date.now() + 30 * 24 * 3600 * 1000).toISOString();
+  const storedAt = new Date(Date.now() - 10 * 60 * 1000).toISOString();
+  const store = staleStore({
+    encryptedCookieMaterial: encryptCookieMaterial(
+      [{ ...cookie, expiresAt: future }],
+      key,
+    ),
+    expiresAt: future,
+    storedAt,
+  });
+  let logins = 0;
+  const fetch = async (url) => {
+    if (url.endsWith("/api/v1/auth/login")) {
+      logins++;
+      return providerLoginResponse();
+    }
+    return new Response("{}", {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+  t.mock.method(globalThis, "fetch", fetch);
+  const manager = new ProviderSessionManager({
+    transport: new ProviderHttpClient(httpOptions),
+    store,
+    encryptionKey: key,
+  });
+  try {
+    const session = await manager.acquire(scope);
+    await collect(session.read({ kind: "cart" }, new AbortController().signal));
+    assert.equal(logins, 0, "no re-login while the provider cookie is valid");
+    assert.equal(store.saveCalls, 0);
+  } finally {
+    await manager.close();
+  }
+});
+
+void test("an expiry-less stored session keeps the bounded local age and re-logs in when stale", async (t) => {
+  const key = Buffer.alloc(32, 32);
+  const storedAt = new Date(Date.now() - 10 * 60 * 1000).toISOString();
+  const store = staleStore({
+    encryptedCookieMaterial: encryptCookieMaterial([cookie], key),
+    expiresAt: null,
+    storedAt,
+  });
+  let logins = 0;
+  const fetch = async (url) => {
+    if (url.endsWith("/api/v1/auth/login")) {
+      logins++;
+      return providerLoginResponse();
+    }
+    return new Response("{}", {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+  t.mock.method(globalThis, "fetch", fetch);
+  const manager = new ProviderSessionManager({
+    transport: new ProviderHttpClient(httpOptions),
+    store,
+    encryptionKey: key,
+  });
+  try {
+    const session = await manager.acquire(scope);
+    await collect(session.read({ kind: "cart" }, new AbortController().signal));
+    assert.equal(logins, 1, "expiry-less material stays bounded by the local age");
+  } finally {
+    await manager.close();
+  }
+});
