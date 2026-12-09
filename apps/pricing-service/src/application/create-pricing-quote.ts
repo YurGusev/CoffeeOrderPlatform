@@ -120,6 +120,9 @@ function checkedFact(
   return value;
 }
 
+/** Quote mutations keep the small owner-read window inside their own 5s budget. */
+const QUOTE_READ_CONCURRENCY = 8;
+
 async function fetchGroup(
   lines: PricingQuoteCreateRequest["lines"],
   catalog: CatalogPricingClient,
@@ -128,6 +131,7 @@ async function fetchGroup(
     "correlationId" | "traceparent" | "signal" | "signDelegation"
   >,
   signal: AbortSignal,
+  maxConcurrency: number,
 ): Promise<CatalogPricingInput[]> {
   const group = new AbortController();
   const childSignal = AbortSignal.any([signal, group.signal]);
@@ -160,7 +164,10 @@ async function fetchGroup(
       }
     }
   };
-  const workers = Array.from({ length: Math.min(8, lines.length) }, worker);
+  const workers = Array.from(
+    { length: Math.min(maxConcurrency, lines.length) },
+    worker,
+  );
   try {
     await Promise.all(workers);
   } catch (error) {
@@ -196,11 +203,23 @@ export async function createPricingQuote(
     throw new CreatePricingQuoteError("IDEMPOTENCY_REQUEST_IN_PROGRESS");
   const policy = await store.readActivePolicy(signal);
   signal.throwIfAborted();
-  let facts = await fetchGroup(request.lines, catalog, command, signal);
+  let facts = await fetchGroup(
+    request.lines,
+    catalog,
+    command,
+    signal,
+    QUOTE_READ_CONCURRENCY,
+  );
   if (
     facts.some((value) => value.snapshotRevision !== facts[0]?.snapshotRevision)
   ) {
-    facts = await fetchGroup(request.lines, catalog, command, signal);
+    facts = await fetchGroup(
+      request.lines,
+      catalog,
+      command,
+      signal,
+      QUOTE_READ_CONCURRENCY,
+    );
     if (
       facts.some(
         (value) => value.snapshotRevision !== facts[0]?.snapshotRevision,
@@ -269,11 +288,19 @@ export async function previewCatalogPrices(
   command.signal.throwIfAborted();
   const policy = await store.readActivePolicy(command.signal);
   command.signal.throwIfAborted();
+  // The whole page opens at once: api-public composes this preview under the same
+  // 1000 ms deadline as the Catalog GET, and a 50-item page read 8 at a time spends
+  // that budget on seven sequential owner-read waves (BUG-015).
+  const previewLines = command.request.items.map((item) => ({
+    ...item,
+    quantity: "1",
+  }));
   const facts = await fetchGroup(
-    command.request.items.map((item) => ({ ...item, quantity: "1" })),
+    previewLines,
     catalog,
     command,
     command.signal,
+    previewLines.length,
   );
   command.signal.throwIfAborted();
   if (
