@@ -1808,7 +1808,11 @@ void test("an expiry-less stored session keeps the bounded local age and re-logs
   try {
     const session = await manager.acquire(scope);
     await collect(session.read({ kind: "cart" }, new AbortController().signal));
-    assert.equal(logins, 1, "expiry-less material stays bounded by the local age");
+    assert.equal(
+      logins,
+      1,
+      "expiry-less material stays bounded by the local age",
+    );
   } finally {
     await manager.close();
   }
