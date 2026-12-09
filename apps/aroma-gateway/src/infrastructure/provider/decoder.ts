@@ -161,7 +161,11 @@ function nullableGrindId(product: Record<string, unknown>): string | null {
       typeof candidate === "number",
   );
   if (value === null) return null;
-  return providerId(value);
+  if (typeof value === "number") {
+    if (!Number.isSafeInteger(value) || value <= 0) invalid();
+    return String(value);
+  }
+  return text(value);
 }
 
 function optionalCategorySourceKey(
