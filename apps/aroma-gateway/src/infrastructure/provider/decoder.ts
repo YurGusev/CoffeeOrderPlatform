@@ -145,6 +145,29 @@ function nullableText(value: unknown): string | null {
   return text(value);
 }
 
+/**
+ * Provider отдаёт `grind_id` в корзине то строкой, то числом (наблюдение на
+ * живом аккаунте 2026-12-09: 10 из 33 строк — числа). Идентичность строки
+ * корзины и контракт `provider grind decoder` требуют строку, поэтому число
+ * нормализуется теми же правилами, что и остальные provider id.
+ */
+function nullableGrindId(product: Record<string, unknown>): string | null {
+  const value = required(
+    product,
+    "grind_id",
+    (candidate): candidate is string | number | null =>
+      candidate === null ||
+      typeof candidate === "string" ||
+      typeof candidate === "number",
+  );
+  if (value === null) return null;
+  if (typeof value === "number") {
+    if (!Number.isSafeInteger(value) || value <= 0) invalid();
+    return String(value);
+  }
+  return text(value);
+}
+
 function optionalCategorySourceKey(
   source: Record<string, unknown>,
   key: "composite_slug" | "slug",
@@ -424,14 +447,7 @@ export function decodeCartSnapshot(body: unknown): ProviderCartSnapshot {
             candidate === null || typeof candidate === "string",
         ),
       ),
-      grindId: nullableText(
-        required(
-          product,
-          "grind_id",
-          (candidate): candidate is string | null =>
-            candidate === null || typeof candidate === "string",
-        ),
-      ),
+      grindId: nullableGrindId(product),
       offerPriceRaw: decimalText(
         required(
           offer,

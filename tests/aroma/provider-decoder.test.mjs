@@ -19,6 +19,31 @@ const capture = async (name) =>
     ),
   );
 
+void test("числовой grind_id нормализуется в строку, а нечисловой отклоняется", async () => {
+  const raw = await capture("add-one-get.json");
+  const numeric = structuredClone(raw);
+  numeric.products[0].grind_id = 2;
+  const decoded = decodeCartSnapshot(numeric);
+  assert.equal(decoded.kind, "non-empty");
+  assert.equal(decoded.lines[0].grindId, "2");
+
+  const textual = structuredClone(raw);
+  textual.products[0].grind_id = "3";
+  assert.equal(decodeCartSnapshot(textual).lines[0].grindId, "3");
+
+  const empty = structuredClone(raw);
+  empty.products[0].grind_id = null;
+  assert.equal(decodeCartSnapshot(empty).lines[0].grindId, null);
+
+  for (const invalid of [0, -1, 1.5, "", true, {}]) {
+    const broken = structuredClone(raw);
+    broken.products[0].grind_id = invalid;
+    assert.throws(() => decodeCartSnapshot(broken), {
+      code: "ProviderDecodeInvalid",
+    });
+  }
+});
+
 void test("decoder отличает полный пустой cart от partial и сохраняет offer id отдельно от cart-line id", async () => {
   const emptyBody = await capture("initial-cart.json");
   const empty = decodeCartSnapshot(emptyBody);
