@@ -3,6 +3,7 @@ import type { AnySchema } from "ajv";
 import type {
   MarkOrderPaidRequest,
   CustomerOrderStatsResponse,
+  InvoiceOrdersResponse,
   OrderCardResponse,
   OrderConfirmRequest,
   OrderDeleteRequest,
@@ -23,13 +24,18 @@ import {
 export type {
   MarkOrderPaidRequest,
   CustomerOrderStatsResponse,
+  InvoiceGroupRow,
+  InvoiceOrdersResponse,
   OrderCardResponse,
   OrderConfirmRequest,
+  OrderCurrencyTotal,
   OrderDeleteRequest,
   OrderDeletionResponse,
   OrderDraftCreateRequest,
   OrderItemPutRequest,
   OrderListResponse,
+  OrderProjectionStatus,
+  OrderRegistryItem,
   ReconciliationAcceptedResponse,
   ReconciliationRequest,
   ReturnOrderToDraftRequest,
@@ -49,6 +55,8 @@ type OrdersRuntimeSchemas = Readonly<
     | "cardResponse"
     | "listResponse"
     | "customerStatsResponse"
+    | "invoiceGroupsResponse"
+    | "invoiceRef"
     | "reconciliationAcceptedResponse"
     | "problem"
     | "orderRef"
@@ -100,6 +108,8 @@ export const ordersContractSchemas: OrdersRuntimeSchemas = Object.freeze({
   cardResponse: clientV1Schemas.OrderCardResponse,
   listResponse: clientV1Schemas.OrderListResponse,
   customerStatsResponse: clientV1Schemas.CustomerOrderStatsResponse,
+  invoiceGroupsResponse: clientV1Schemas.InvoiceOrdersResponse,
+  invoiceRef: clientV1Schemas.InvoiceRef,
   reconciliationAcceptedResponse:
     clientV1Schemas.ReconciliationAcceptedResponse,
   problem: clientV1Schemas.ProblemDetails,
@@ -130,6 +140,10 @@ const validators = {
   customerStatsResponse: ajv.compile(
     ordersContractSchemas.customerStatsResponse,
   ),
+  invoiceGroupsResponse: ajv.compile(
+    ordersContractSchemas.invoiceGroupsResponse,
+  ),
+  invoiceRef: ajv.compile(ordersContractSchemas.invoiceRef),
   reconciliationAcceptedResponse: ajv.compile(
     ordersContractSchemas.reconciliationAcceptedResponse,
   ),
@@ -199,6 +213,14 @@ export function isCustomerOrderStatsResponse(
   value: unknown,
 ): value is CustomerOrderStatsResponse {
   return validators.customerStatsResponse(value) as boolean;
+}
+export function isInvoiceOrdersResponse(
+  value: unknown,
+): value is InvoiceOrdersResponse {
+  return validators.invoiceGroupsResponse(value) as boolean;
+}
+export function isInvoiceRef(value: unknown): value is string {
+  return validators.invoiceRef(value) as boolean;
 }
 export function isCustomerRef(value: unknown): value is string {
   return validators.customerRef(value) as boolean;

@@ -220,7 +220,20 @@ contracts:
       kind: http,
       owner: orders,
       operation: "GET /api/client-v1/orders",
-      statuses: [200, 400, 401, 403, 500],
+      statuses: [200, 400, 401, 403, 500, 503],
+      audience: browser,
+      producers: [api-public],
+      consumers: [orders-service, web],
+      pii: customer-display-name,
+      secrets: forbidden,
+      compatibility: additive,
+    }
+  - {
+      id: listInvoiceGroups,
+      kind: http,
+      owner: orders,
+      operation: "GET /api/client-v1/order-registry/invoices",
+      statuses: [200, 400, 401, 403, 500, 503],
       audience: browser,
       producers: [api-public],
       consumers: [orders-service, web],
@@ -564,7 +577,8 @@ contracts:
       key: orderRef,
       statuses: [],
       audience: kafka,
-      producers: [orders-service, orders-aroma-preparation],
+      producers:
+        [orders-service, orders-aroma-preparation, orders-invoice-consumer],
       consumers: [realtime-gateway],
       pii: none,
       secrets: forbidden,
@@ -588,6 +602,21 @@ contracts:
     }
   - {
       id: InvoiceOrderAllocationsChanged.v1,
+      kind: event,
+      owner: invoices,
+      operation: coffee.invoices.events.v1,
+      key: invoiceRef,
+      statuses: [],
+      audience: kafka,
+      producers: [invoices-command-handler],
+      consumers: [orders-invoice-events],
+      replayPolicy: consumer-specific,
+      pii: none,
+      secrets: forbidden,
+      compatibility: versioned,
+    }
+  - {
+      id: InvoiceOrderAllocationsChanged.v2,
       kind: event,
       owner: invoices,
       operation: coffee.invoices.events.v1,

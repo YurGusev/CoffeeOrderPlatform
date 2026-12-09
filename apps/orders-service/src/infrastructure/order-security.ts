@@ -14,6 +14,7 @@ const PERMISSION = {
   createOrderDraft: "orders:create",
   getOrderCard: "orders:read:any",
   listOrders: "orders:read:any",
+  listInvoiceGroups: "orders:read:any",
   getCustomerOrderStats: "orders:read:any",
   upsertOrderItem: "orders:edit:any",
   removeOrderItem: "orders:edit:any",

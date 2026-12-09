@@ -37,6 +37,16 @@ const runtimeSchemaSelection = {
       "OrderCardResponse",
       "OrderListResponse",
       "CustomerOrderStatsResponse",
+      "InvoiceOrdersResponse",
+      "InvoiceRef",
+      "InvoiceGroupRow",
+      "OrderRegistryItem",
+      "OrderRegistryComposition",
+      "OrderRegistryOrdersPage",
+      "OrderRegistrySummary",
+      "OrderProjectionStatus",
+      "OrderRegistrySort",
+      "ErrorOrderProjectionUnavailable",
       "OrderCurrencyTotal",
       "CustomerOrderStatsItem",
       "ReconciliationAcceptedResponse",
@@ -264,6 +274,7 @@ const aromaMessageSchemaFiles = [
 const invoiceMessageSchemaFiles = [
   "invoice-materialization-requested.v1",
   "invoice-order-allocations-changed.v1",
+  "invoice-order-allocations-changed.v2",
 ];
 
 function kebabMessageType(id) {

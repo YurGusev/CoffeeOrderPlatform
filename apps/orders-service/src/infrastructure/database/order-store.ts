@@ -17,14 +17,19 @@ import {
 } from "@coffee-platform/idempotency";
 import {
   isCustomerOrderStatsResponse,
+  isInvoiceOrdersResponse,
   isOrderCardResponse,
   isOrderDeletionResponse,
   isOrderListResponse,
   isReconciliationAcceptedResponse,
   type CustomerOrderStatsResponse,
+  type InvoiceGroupRow,
+  type InvoiceOrdersResponse,
   type OrderCardResponse,
+  type OrderCurrencyTotal,
   type OrderDeletionResponse,
   type OrderListResponse,
+  type OrderRegistryItem,
   type ReconciliationAcceptedResponse,
 } from "@coffee-platform/contracts-orders-v1";
 import {
@@ -41,7 +46,13 @@ import {
   encodeOrderListCursor,
   type OrderListCursor,
   type OrderListFilter,
+  type ParsedInvoiceRegistryQuery,
 } from "../../domain/order-list.js";
+import {
+  invoiceFiltersAvailable,
+  projectionDecision,
+  type ProjectionFacts,
+} from "../../domain/invoice-projection.js";
 import {
   decodeCustomerCurrencyTotalRow,
   decodeCustomerStatsRow,
@@ -208,6 +219,26 @@ function validRef(value: string, prefix: string): string {
 function validHash(value: string): string {
   if (!/^[0-9a-f]{64}$/u.test(value)) return fail("ORDER_VALIDATION_FAILED");
   return value;
+}
+function count(value: unknown): number {
+  const parsed = typeof value === "string" ? Number(value) : value;
+  if (typeof parsed !== "number" || !Number.isSafeInteger(parsed) || parsed < 0)
+    return fail("ORDER_DATABASE_DECODE_ERROR");
+  return parsed;
+}
+function currencyOrNull(value: unknown): "RUB" | null {
+  const parsed = nullableString(value);
+  if (parsed !== null && parsed !== "RUB")
+    return fail("ORDER_DATABASE_DECODE_ERROR");
+  return parsed;
+}
+function currency(value: unknown): "RUB" {
+  const parsed = currencyOrNull(value);
+  if (parsed === null) return fail("ORDER_DATABASE_DECODE_ERROR");
+  return parsed;
+}
+function nullableString(value: unknown): string | null {
+  return value === null || value === undefined ? null : string(value);
 }
 function milliseconds(value: unknown): number {
   try {
@@ -424,6 +455,25 @@ function validTraceparent(value: string): string {
   return value;
 }
 
+const INVOICE_EVENTS_CONSUMER = "orders-invoice-events";
+const REGISTRY_FILTER_SQL = `WITH visible AS (
+  SELECT o.order_ref,o.status,o.created_at,o.customer_ref,o.customer_display_name
+  FROM orders.orders AS o
+  WHERE o.deleted_at IS NULL
+    AND ($1::text IS NULL OR o.status=$1)
+    AND ($2::timestamptz IS NULL OR o.created_at >= $2::timestamptz)
+    AND ($3::timestamptz IS NULL OR o.created_at < $3::timestamptz)
+    AND ($4::text IS NULL OR o.order_ref=$4)
+    AND ($5::text IS NULL OR o.customer_ref=$5)
+), filtered AS (
+  SELECT visible.order_ref,visible.status,visible.created_at,
+    visible.customer_ref,visible.customer_display_name
+  FROM visible
+  WHERE $6::boolean = true OR EXISTS (
+    SELECT 1 FROM orders.invoice_projection_allocation AS a
+    WHERE a.order_ref=visible.order_ref)
+)`;
+
 export class OrderStore {
   private readonly database: Database;
   private readonly idempotency;
@@ -434,6 +484,15 @@ export class OrderStore {
   private readonly deleteOrderRow;
   private readonly selectItems;
   private readonly selectOrderList;
+  private readonly selectInvoiceProjectionStatus;
+  private readonly selectRegistryPageDesc;
+  private readonly selectRegistryPageAsc;
+  private readonly selectInvoiceGroupCounts;
+  private readonly selectInvoiceGroupTotals;
+  private readonly selectWithoutInvoiceCounts;
+  private readonly selectWithoutInvoiceTotals;
+  private readonly selectRegistrySummaryCounts;
+  private readonly selectRegistrySummaryTotals;
   private readonly selectCustomerStats;
   private readonly selectCustomerCurrencyTotals;
   private readonly insertOrder;
@@ -521,8 +580,160 @@ export class OrderStore {
          AND ($4::text IS NULL OR o.order_ref=$4)
          AND ($5::text IS NULL OR o.customer_ref=$5)
          AND ($6::text IS NULL OR (o.created_at,o.order_ref) < ($6::timestamptz,$7::text))
+         AND ($9::text IS NULL OR EXISTS (
+           SELECT 1 FROM orders.invoice_projection_allocation AS a
+           WHERE a.order_ref=o.order_ref AND a.invoice_ref=$9))
+         AND ($10::boolean IS DISTINCT FROM true OR NOT EXISTS (
+           SELECT 1 FROM orders.invoice_projection_allocation AS a
+           WHERE a.order_ref=o.order_ref))
        ORDER BY o.created_at DESC,o.order_ref DESC
        LIMIT $8`,
+    );
+    this.selectInvoiceProjectionStatus = defineStatement<Row, [string]>(
+      database,
+      `SELECT s.ready,s.lag_messages,s.last_applied_sequence,
+        to_char(s.ready_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS ready_at,
+        to_char(s.last_poll_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS last_poll_at,
+        to_char(transaction_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS now,
+        EXISTS(SELECT 1 FROM orders.inbox_quarantine AS q
+          WHERE q.consumer_name=$1) AS quarantined
+       FROM orders.invoice_projection_status AS s WHERE s.id`,
+    );
+    this.selectRegistryPageDesc = defineStatement<Row, readonly SqlScalar[]>(
+      database,
+      `${REGISTRY_FILTER_SQL}
+       SELECT f.order_ref,f.status,
+         to_char(f.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,
+         f.customer_ref,f.customer_display_name,ar.invoice_refs,
+         items.line_count,items.total_minor,items.currency,
+         items.first_item_name,items.first_item_size,items.extra_count
+       FROM filtered AS f
+       LEFT JOIN LATERAL (
+         SELECT array_agg(DISTINCT a.invoice_ref ORDER BY a.invoice_ref) AS invoice_refs
+         FROM orders.invoice_projection_allocation AS a WHERE a.order_ref=f.order_ref
+       ) AS ar ON TRUE
+       LEFT JOIN LATERAL (
+         SELECT count(*)::int AS line_count,
+           sum(i.line_total_minor)::text AS total_minor,
+           min(i.currency) AS currency,
+           (array_agg(i.product_display_name ORDER BY i.line_position))[1] AS first_item_name,
+           (array_agg(CASE i.unit
+             WHEN 'kilogram' THEN trim_scale(i.quantity_milli/1000.0)::text || 'kg'
+             WHEN 'gram' THEN i.quantity_milli::text || 'g'
+             ELSE i.quantity_milli::text || 'pc' END
+             ORDER BY i.line_position))[1] AS first_item_size,
+           greatest(count(*)-2,0)::int AS extra_count
+         FROM orders.order_items AS i WHERE i.order_ref=f.order_ref
+       ) AS items ON TRUE
+       WHERE ($7::timestamptz IS NULL OR (f.created_at,f.order_ref) < ($7::timestamptz,$8::text))
+       ORDER BY f.created_at DESC,f.order_ref DESC
+       LIMIT $9`,
+    );
+    this.selectRegistryPageAsc = defineStatement<Row, readonly SqlScalar[]>(
+      database,
+      `${REGISTRY_FILTER_SQL}
+       SELECT f.order_ref,f.status,
+         to_char(f.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,
+         f.customer_ref,f.customer_display_name,ar.invoice_refs,
+         items.line_count,items.total_minor,items.currency,
+         items.first_item_name,items.first_item_size,items.extra_count
+       FROM filtered AS f
+       LEFT JOIN LATERAL (
+         SELECT array_agg(DISTINCT a.invoice_ref ORDER BY a.invoice_ref) AS invoice_refs
+         FROM orders.invoice_projection_allocation AS a WHERE a.order_ref=f.order_ref
+       ) AS ar ON TRUE
+       LEFT JOIN LATERAL (
+         SELECT count(*)::int AS line_count,
+           sum(i.line_total_minor)::text AS total_minor,
+           min(i.currency) AS currency,
+           (array_agg(i.product_display_name ORDER BY i.line_position))[1] AS first_item_name,
+           (array_agg(CASE i.unit
+             WHEN 'kilogram' THEN trim_scale(i.quantity_milli/1000.0)::text || 'kg'
+             WHEN 'gram' THEN i.quantity_milli::text || 'g'
+             ELSE i.quantity_milli::text || 'pc' END
+             ORDER BY i.line_position))[1] AS first_item_size,
+           greatest(count(*)-2,0)::int AS extra_count
+         FROM orders.order_items AS i WHERE i.order_ref=f.order_ref
+       ) AS items ON TRUE
+       WHERE ($7::timestamptz IS NULL OR (f.created_at,f.order_ref) > ($7::timestamptz,$8::text))
+       ORDER BY f.created_at ASC,f.order_ref ASC
+       LIMIT $9`,
+    );
+    this.selectInvoiceGroupCounts = defineStatement<Row, readonly SqlScalar[]>(
+      database,
+      `${REGISTRY_FILTER_SQL}
+       SELECT a.invoice_ref AS group_ref,
+         count(DISTINCT f.order_ref)::int AS order_count,
+         count(DISTINCT f.order_ref) FILTER (WHERE f.status='Draft')::int AS draft_count,
+         count(DISTINCT f.customer_ref)::int AS client_count,
+         COALESCE(bool_or(a.allocated_minor IS NULL),false) AS partial
+       FROM filtered AS f
+       JOIN orders.invoice_projection_allocation AS a ON a.order_ref=f.order_ref
+       WHERE a.invoice_ref = ANY(string_to_array($7::text,','))
+       GROUP BY a.invoice_ref`,
+    );
+    this.selectInvoiceGroupTotals = defineStatement<Row, readonly SqlScalar[]>(
+      database,
+      `${REGISTRY_FILTER_SQL}
+       SELECT a.invoice_ref AS group_ref,a.currency,sum(a.allocated_minor)::text AS total_minor
+       FROM filtered AS f
+       JOIN orders.invoice_projection_allocation AS a ON a.order_ref=f.order_ref
+       WHERE a.invoice_ref = ANY(string_to_array($7::text,','))
+         AND a.allocated_minor IS NOT NULL
+       GROUP BY a.invoice_ref,a.currency
+       ORDER BY a.invoice_ref,a.currency`,
+    );
+    this.selectWithoutInvoiceCounts = defineStatement<
+      Row,
+      readonly SqlScalar[]
+    >(
+      database,
+      `${REGISTRY_FILTER_SQL}
+       SELECT count(*)::int AS order_count,
+         count(*) FILTER (WHERE f.status='Draft')::int AS draft_count,
+         count(DISTINCT f.customer_ref)::int AS client_count
+       FROM filtered AS f
+       WHERE NOT EXISTS (
+         SELECT 1 FROM orders.invoice_projection_allocation AS a
+         WHERE a.order_ref=f.order_ref)`,
+    );
+    this.selectWithoutInvoiceTotals = defineStatement<
+      Row,
+      readonly SqlScalar[]
+    >(
+      database,
+      `${REGISTRY_FILTER_SQL}
+       SELECT i.currency,sum(i.line_total_minor)::text AS total_minor
+       FROM filtered AS f
+       JOIN orders.order_items AS i ON i.order_ref=f.order_ref
+       WHERE NOT EXISTS (
+         SELECT 1 FROM orders.invoice_projection_allocation AS a
+         WHERE a.order_ref=f.order_ref)
+       GROUP BY i.currency
+       ORDER BY i.currency`,
+    );
+    this.selectRegistrySummaryCounts = defineStatement<
+      Row,
+      readonly SqlScalar[]
+    >(
+      database,
+      `${REGISTRY_FILTER_SQL}
+       SELECT count(*)::int AS order_count,
+         count(*) FILTER (WHERE f.status='Draft')::int AS draft_count,
+         count(*) FILTER (WHERE f.status='Confirmed')::int AS confirmed_count
+       FROM filtered AS f`,
+    );
+    this.selectRegistrySummaryTotals = defineStatement<
+      Row,
+      readonly SqlScalar[]
+    >(
+      database,
+      `${REGISTRY_FILTER_SQL}
+       SELECT i.currency,sum(i.line_total_minor)::text AS total_minor
+       FROM filtered AS f
+       JOIN orders.order_items AS i ON i.order_ref=f.order_ref
+       GROUP BY i.currency
+       ORDER BY i.currency`,
     );
     this.selectCustomerStats = defineStatement<Row, readonly SqlScalar[]>(
       database,
@@ -1549,6 +1760,14 @@ export class OrderStore {
             ...(options.signal === undefined ? {} : { signal: options.signal }),
           },
           async (tx) => {
+            if (
+              filter.invoiceRef !== undefined ||
+              filter.withoutInvoice === true
+            ) {
+              const projection = await this.projectionFacts(tx);
+              if (!invoiceFiltersAvailable(projection.facts))
+                return fail("ORDER_PROJECTION_UNAVAILABLE");
+            }
             const rows = (
               await this.selectOrderList(tx, [
                 filter.status ?? null,
@@ -1559,6 +1778,8 @@ export class OrderStore {
                 cursor?.createdAt ?? null,
                 cursor?.orderRef ?? null,
                 limit + 1,
+                filter.invoiceRef ?? null,
+                filter.withoutInvoice === true ? true : null,
               ])
             ).rows.map(decodeOrderListRow);
             const page = rows.slice(0, limit);
@@ -1587,6 +1808,263 @@ export class OrderStore {
               nextCursor,
             };
             if (!isOrderListResponse(result))
+              return fail("ORDER_DATABASE_DECODE_ERROR");
+            return result;
+          },
+        ),
+      options.signal,
+    );
+  }
+  private async projectionFacts(tx: Transaction): Promise<
+    Readonly<{
+      facts: ProjectionFacts;
+      readyAt: string | null;
+      lastAppliedSequence: string | null;
+    }>
+  > {
+    const row = (
+      await this.selectInvoiceProjectionStatus(tx, [INVOICE_EVENTS_CONSUMER])
+    ).rows[0];
+    if (row === undefined)
+      return {
+        facts: {
+          ready: false,
+          lagMessages: null,
+          lastPollAt: null,
+          quarantined: false,
+          now: temporal().Now.instant().toString({
+            fractionalSecondDigits: 6,
+          }),
+        },
+        readyAt: null,
+        lastAppliedSequence: null,
+      };
+    const lagMessages = nullableString(row["lag_messages"]);
+    return {
+      facts: {
+        ready: row["ready"] === true,
+        lagMessages: lagMessages === null ? null : count(lagMessages),
+        lastPollAt: nullableString(row["last_poll_at"]),
+        quarantined: row["quarantined"] === true,
+        now: string(row["now"]),
+      },
+      readyAt: nullableString(row["ready_at"]),
+      lastAppliedSequence: nullableString(row["last_applied_sequence"]),
+    };
+  }
+
+  public async listInvoiceGroups(
+    query: ParsedInvoiceRegistryQuery,
+    options: Readonly<{ correlationId: string; signal?: AbortSignal }>,
+  ): Promise<InvoiceOrdersResponse> {
+    return observe(
+      "orders.transaction.invoice_groups",
+      () =>
+        withTransaction(
+          this.database,
+          {
+            mode: "interactive",
+            correlationId: options.correlationId,
+            ...(options.signal === undefined ? {} : { signal: options.signal }),
+          },
+          async (tx) => {
+            const projection = await this.projectionFacts(tx);
+            const decision = projectionDecision(projection.facts);
+            if (decision.state === "unavailable")
+              return fail("ORDER_PROJECTION_UNAVAILABLE");
+            const hideWithoutInvoice = decision.state === "lagging";
+            const filterParameters: readonly SqlScalar[] = [
+              query.filter.status ?? null,
+              query.filter.createdFrom ?? null,
+              query.filter.createdTo ?? null,
+              query.filter.orderRef ?? null,
+              query.filter.customerRef ?? null,
+              hideWithoutInvoice,
+            ];
+            const statement =
+              query.direction === "asc"
+                ? this.selectRegistryPageAsc
+                : this.selectRegistryPageDesc;
+            const rows = (
+              await statement(tx, [
+                ...filterParameters,
+                query.cursor?.createdAt ?? null,
+                query.cursor?.orderRef ?? null,
+                query.limit + 1,
+              ])
+            ).rows;
+            const page = rows.slice(0, query.limit);
+            const last = page.at(-1);
+            const items: OrderRegistryItem[] = page.map((row) => {
+              const refs = row["invoice_refs"];
+              const invoiceRefs = Array.isArray(refs)
+                ? refs.map((value) => string(value))
+                : [];
+              const lineCount = count(row["line_count"]);
+              return {
+                orderRef: string(row["order_ref"]),
+                groupRef: invoiceRefs[0] ?? "no-invoice",
+                createdAt: string(row["created_at"]),
+                status: string(row["status"]) as "Draft" | "Confirmed",
+                customer: {
+                  customerRef: string(row["customer_ref"]),
+                  displayName: string(row["customer_display_name"]),
+                },
+                invoiceRefs,
+                linePositionCount: lineCount,
+                unitCount: null,
+                weightLabel: null,
+                composition:
+                  lineCount === 0
+                    ? null
+                    : {
+                        firstItemName: nullableString(row["first_item_name"]),
+                        firstItemSize: nullableString(row["first_item_size"]),
+                        extraCount: count(row["extra_count"]),
+                      },
+                totalMinor: nullableString(row["total_minor"]),
+                currency: currencyOrNull(row["currency"]),
+                contactLabel: null,
+                aroma: null,
+                payment: null,
+                allowedActions: null,
+              };
+            });
+            const invoiceRefsOnPage = [
+              ...new Set(items.flatMap((item) => item.invoiceRefs)),
+            ].sort();
+            const groupCounts = new Map<
+              string,
+              Readonly<{
+                orderCount: number;
+                draftCount: number;
+                clientCount: number;
+                partial: boolean;
+              }>
+            >();
+            if (invoiceRefsOnPage.length > 0) {
+              const counts = (
+                await this.selectInvoiceGroupCounts(tx, [
+                  ...filterParameters,
+                  invoiceRefsOnPage.join(","),
+                ])
+              ).rows;
+              for (const row of counts)
+                groupCounts.set(string(row["group_ref"]), {
+                  orderCount: count(row["order_count"]),
+                  draftCount: count(row["draft_count"]),
+                  clientCount: count(row["client_count"]),
+                  partial: row["partial"] === true,
+                });
+            }
+            const groupTotals = new Map<string, OrderCurrencyTotal[]>();
+            if (invoiceRefsOnPage.length > 0) {
+              const totals = (
+                await this.selectInvoiceGroupTotals(tx, [
+                  ...filterParameters,
+                  invoiceRefsOnPage.join(","),
+                ])
+              ).rows;
+              for (const row of totals) {
+                const groupRef = string(row["group_ref"]);
+                const bucket = groupTotals.get(groupRef) ?? [];
+                bucket.push({
+                  currency: currency(row["currency"]),
+                  totalMinor: string(row["total_minor"]),
+                });
+                groupTotals.set(groupRef, bucket);
+              }
+            }
+            const groupRows: InvoiceGroupRow[] = [];
+            for (const invoiceRef of invoiceRefsOnPage) {
+              const counts = groupCounts.get(invoiceRef);
+              if (counts === undefined)
+                return fail("ORDER_DATABASE_DECODE_ERROR");
+              groupRows.push({
+                groupRef: invoiceRef,
+                invoiceRef,
+                invoiceNumber: null,
+                orderCount: counts.orderCount,
+                draftCount: counts.draftCount,
+                clientCount: counts.clientCount,
+                totals: groupTotals.get(invoiceRef) ?? [],
+                partial: counts.partial,
+              });
+            }
+            if (
+              !hideWithoutInvoice &&
+              items.some((item) => item.invoiceRefs.length === 0)
+            ) {
+              const counts = (
+                await this.selectWithoutInvoiceCounts(tx, filterParameters)
+              ).rows[0];
+              if (counts === undefined)
+                return fail("ORDER_DATABASE_DECODE_ERROR");
+              const totals = (
+                await this.selectWithoutInvoiceTotals(tx, filterParameters)
+              ).rows.map((row) => ({
+                currency: currency(row["currency"]),
+                totalMinor: string(row["total_minor"]),
+              }));
+              groupRows.push({
+                groupRef: "no-invoice",
+                invoiceRef: null,
+                invoiceNumber: null,
+                orderCount: count(counts["order_count"]),
+                draftCount: count(counts["draft_count"]),
+                clientCount: count(counts["client_count"]),
+                totals,
+                partial: false,
+              });
+            }
+            const summaryRow = (
+              await this.selectRegistrySummaryCounts(tx, filterParameters)
+            ).rows[0];
+            if (summaryRow === undefined)
+              return fail("ORDER_DATABASE_DECODE_ERROR");
+            const summaryTotals = (
+              await this.selectRegistrySummaryTotals(tx, filterParameters)
+            ).rows.map((row) => ({
+              currency: currency(row["currency"]),
+              totalMinor: string(row["total_minor"]),
+            }));
+            const nextCursor =
+              rows.length > query.limit && last !== undefined
+                ? encodeOrderListCursor(
+                    {
+                      createdAt: string(last["created_at"]),
+                      orderRef: string(last["order_ref"]),
+                    },
+                    query.filterHash,
+                  )
+                : null;
+            const result: InvoiceOrdersResponse = {
+              mode: "invoices",
+              groupRows,
+              ordersPage: {
+                items,
+                limit: query.limit,
+                nextCursor,
+                hasMore: rows.length > query.limit,
+              },
+              summary: {
+                orderCount: count(summaryRow["order_count"]),
+                draftCount: count(summaryRow["draft_count"]),
+                confirmedCount: count(summaryRow["confirmed_count"]),
+                aromaReviewCount: null,
+                totals: summaryTotals,
+              },
+              projection: {
+                state: decision.state,
+                datasetRef: "client-invoices-v1",
+                readyAt: projection.readyAt,
+                lastAppliedSequence: projection.lastAppliedSequence,
+                asOf: projection.facts.now,
+                reason: decision.reason,
+              },
+              sort: { field: "createdAt", direction: query.direction },
+            };
+            if (!isInvoiceOrdersResponse(result))
               return fail("ORDER_DATABASE_DECODE_ERROR");
             return result;
           },

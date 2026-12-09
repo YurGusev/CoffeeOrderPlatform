@@ -59,6 +59,13 @@ export const clientV1BrowserOperations = [
   },
   {
     "method": "GET",
+    "path": "/api/client-v1/order-registry/invoices",
+    "operationId": "listInvoiceGroups",
+    "audience": "api-public",
+    "permission": "orders:read:any"
+  },
+  {
+    "method": "GET",
     "path": "/api/client-v1/orders",
     "operationId": "listOrders",
     "audience": "api-public",

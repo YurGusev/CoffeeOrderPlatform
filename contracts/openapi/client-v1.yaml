@@ -487,6 +487,8 @@ paths:
         - $ref: "#/components/parameters/OrderListCreatedTo"
         - $ref: "#/components/parameters/OrderListOrderRef"
         - $ref: "#/components/parameters/OrderListCustomerRef"
+        - $ref: "#/components/parameters/OrderListInvoiceRef"
+        - $ref: "#/components/parameters/OrderListWithoutInvoice"
         - $ref: "#/components/parameters/PageLimit"
         - $ref: "#/components/parameters/OrderListCursor"
         - $ref: "#/components/parameters/CorrelationId"
@@ -515,6 +517,61 @@ paths:
           $ref: "#/components/responses/ActorContextInvalid"
         "500":
           $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/OrderProjectionUnavailable"
+  /api/client-v1/order-registry/invoices:
+    get:
+      tags: [orders]
+      operationId: listInvoiceGroups
+      x-permission: orders:read:any
+      summary: Invoice groups with orders and the no-invoice group
+      x-owner: orders-service
+      x-audience: api-public
+      x-caller: edge-gateway
+      x-exposure: public
+      x-deadline: 2s
+      x-side-effects: none
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OrderListStatus"
+        - $ref: "#/components/parameters/OrderListCreatedFrom"
+        - $ref: "#/components/parameters/OrderListCreatedTo"
+        - $ref: "#/components/parameters/OrderListOrderRef"
+        - $ref: "#/components/parameters/OrderListCustomerRef"
+        - $ref: "#/components/parameters/PageLimit"
+        - $ref: "#/components/parameters/OrderListCursor"
+        - $ref: "#/components/parameters/OrderRegistrySort"
+        - $ref: "#/components/parameters/CorrelationId"
+        - $ref: "#/components/parameters/Traceparent"
+      responses:
+        "200":
+          description: One page of orders grouped by invoice, with the no-invoice group last.
+          headers:
+            X-Correlation-ID:
+              $ref: "#/components/headers/CorrelationResponse"
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InvoiceOrdersResponse"
+        "400":
+          description: Invalid filter or cursor.
+          content:
+            application/problem+json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/ErrorValidationFailed"
+                  - $ref: "#/components/schemas/ErrorInvalidCursor"
+        "401":
+          $ref: "#/components/responses/AuthenticationRequired"
+        "403":
+          $ref: "#/components/responses/ActorContextInvalid"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/OrderProjectionUnavailable"
   /api/client-v1/orders/customer-stats:
     get:
       tags: [orders]
@@ -1426,6 +1483,30 @@ components:
       description: Exact Customer reference filter.
       schema:
         $ref: "#/components/schemas/CustomerRef"
+    OrderListInvoiceRef:
+      name: invoiceRef
+      in: query
+      required: false
+      description: Exact Invoice reference filter. Requires an available invoice projection; otherwise the endpoint answers 503.
+      schema:
+        $ref: "#/components/schemas/InvoiceRef"
+    OrderListWithoutInvoice:
+      name: withoutInvoice
+      in: query
+      required: false
+      description: When exactly true, returns orders without an invoice allocation. Requires an available invoice projection; otherwise the endpoint answers 503.
+      schema:
+        type: string
+        enum: ["true"]
+    OrderRegistrySort:
+      name: sort
+      in: query
+      required: false
+      description: Page direction by Order creation instant. Groups are always ordered by invoice reference.
+      schema:
+        type: string
+        enum: ["createdAt:desc", "createdAt:asc"]
+        default: "createdAt:desc"
     CustomerStatsRefs:
       name: customerRef
       in: query
@@ -1616,6 +1697,15 @@ components:
         application/problem+json:
           schema:
             $ref: "#/components/schemas/ErrorIdempotencyLookupUnavailable"
+    OrderProjectionUnavailable:
+      description: The invoice projection is not ready, lagging beyond the allowed window, or has quarantined facts.
+      headers:
+        Cache-Control:
+          $ref: "#/components/headers/NoStore"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ErrorOrderProjectionUnavailable"
   schemas:
     UUID:
       $ref: "../schemas/common/identifiers.v1.schema.json#/$defs/UUID"
@@ -1631,6 +1721,8 @@ components:
       $ref: "../schemas/common/identifiers.v1.schema.json#/$defs/QuoteRef"
     OrderRef:
       $ref: "../schemas/common/identifiers.v1.schema.json#/$defs/OrderRef"
+    InvoiceRef:
+      $ref: "../schemas/common/invoice-identifiers.v1.schema.json#/$defs/InvoiceRef"
     ItemRef:
       $ref: "../schemas/common/identifiers.v1.schema.json#/$defs/ItemRef"
     MessageId:
@@ -2413,6 +2505,244 @@ components:
           uniqueItems: true
           items:
             $ref: "#/components/schemas/CustomerRef"
+    InvoiceGroupRow:
+      type: object
+      additionalProperties: false
+      required:
+        [
+          groupRef,
+          invoiceRef,
+          invoiceNumber,
+          orderCount,
+          draftCount,
+          clientCount,
+          totals,
+          partial,
+        ]
+      properties:
+        groupRef:
+          type: string
+          minLength: 1
+          maxLength: 64
+        invoiceRef:
+          oneOf:
+            - $ref: "#/components/schemas/InvoiceRef"
+            - type: "null"
+        invoiceNumber:
+          type: [string, "null"]
+          maxLength: 64
+        orderCount:
+          type: integer
+          minimum: 0
+        draftCount:
+          type: integer
+          minimum: 0
+        clientCount:
+          type: integer
+          minimum: 0
+        totals:
+          type: array
+          items:
+            $ref: "#/components/schemas/OrderCurrencyTotal"
+        partial:
+          type: boolean
+    OrderRegistryComposition:
+      type: object
+      additionalProperties: false
+      required: [firstItemName, firstItemSize, extraCount]
+      properties:
+        firstItemName:
+          type: [string, "null"]
+        firstItemSize:
+          type: [string, "null"]
+        extraCount:
+          type: integer
+          minimum: 0
+    OrderRegistryItem:
+      type: object
+      additionalProperties: false
+      required:
+        [
+          orderRef,
+          groupRef,
+          createdAt,
+          status,
+          customer,
+          invoiceRefs,
+          linePositionCount,
+          unitCount,
+          weightLabel,
+          composition,
+          totalMinor,
+          currency,
+          contactLabel,
+          aroma,
+          payment,
+          allowedActions,
+        ]
+      properties:
+        orderRef:
+          $ref: "#/components/schemas/OrderRef"
+        groupRef:
+          type: string
+          minLength: 1
+          maxLength: 64
+        createdAt:
+          $ref: "#/components/schemas/Timestamp"
+        status:
+          type: string
+          enum: [Draft, Confirmed]
+        customer:
+          $ref: "#/components/schemas/OrderListCustomer"
+        invoiceRefs:
+          type: array
+          maxItems: 50
+          items:
+            $ref: "#/components/schemas/InvoiceRef"
+        linePositionCount:
+          type: integer
+          minimum: 0
+        unitCount:
+          type: [integer, "null"]
+          minimum: 0
+        weightLabel:
+          type: [string, "null"]
+        composition:
+          oneOf:
+            - $ref: "#/components/schemas/OrderRegistryComposition"
+            - type: "null"
+        totalMinor:
+          oneOf:
+            - $ref: "#/components/schemas/MoneyMinor"
+            - type: "null"
+        currency:
+          oneOf:
+            - $ref: "#/components/schemas/Currency"
+            - type: "null"
+        contactLabel:
+          type: [string, "null"]
+        aroma:
+          oneOf:
+            - type: object
+              additionalProperties: true
+            - type: "null"
+        payment:
+          oneOf:
+            - type: object
+              additionalProperties: true
+            - type: "null"
+        allowedActions:
+          oneOf:
+            - type: array
+              maxItems: 100
+              items:
+                type: string
+                minLength: 1
+                maxLength: 64
+            - type: "null"
+    OrderRegistryOrdersPage:
+      type: object
+      additionalProperties: false
+      required: [items, limit, nextCursor, hasMore]
+      properties:
+        items:
+          type: array
+          maxItems: 50
+          items:
+            $ref: "#/components/schemas/OrderRegistryItem"
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 50
+        nextCursor:
+          type: [string, "null"]
+          maxLength: 512
+        hasMore:
+          type: boolean
+    OrderRegistrySummary:
+      type: object
+      additionalProperties: false
+      required:
+        [orderCount, draftCount, confirmedCount, aromaReviewCount, totals]
+      properties:
+        orderCount:
+          type: integer
+          minimum: 0
+        draftCount:
+          type: integer
+          minimum: 0
+        confirmedCount:
+          type: integer
+          minimum: 0
+        aromaReviewCount:
+          type: [integer, "null"]
+          minimum: 0
+        totals:
+          type: array
+          items:
+            $ref: "#/components/schemas/OrderCurrencyTotal"
+    OrderProjectionStatus:
+      type: object
+      additionalProperties: false
+      required: [state, datasetRef, readyAt, lastAppliedSequence, asOf, reason]
+      properties:
+        state:
+          type: string
+          enum: [ready, lagging, unavailable]
+        datasetRef:
+          type: string
+          minLength: 1
+          maxLength: 64
+        readyAt:
+          oneOf:
+            - $ref: "#/components/schemas/Timestamp"
+            - type: "null"
+        lastAppliedSequence:
+          oneOf:
+            - $ref: "../schemas/common/invoice-identifiers.v1.schema.json#/$defs/Sequence"
+            - type: "null"
+        asOf:
+          $ref: "#/components/schemas/Timestamp"
+        reason:
+          type: [string, "null"]
+          enum:
+            - NOT_READY
+            - LAG
+            - HEALTH_STALE
+            - QUARANTINE
+            - null
+    OrderRegistrySort:
+      type: object
+      additionalProperties: false
+      required: [field, direction]
+      properties:
+        field:
+          type: string
+          const: createdAt
+        direction:
+          type: string
+          enum: [asc, desc]
+    InvoiceOrdersResponse:
+      type: object
+      additionalProperties: false
+      required: [mode, groupRows, ordersPage, summary, projection, sort]
+      properties:
+        mode:
+          type: string
+          const: invoices
+        groupRows:
+          type: array
+          maxItems: 51
+          items:
+            $ref: "#/components/schemas/InvoiceGroupRow"
+        ordersPage:
+          $ref: "#/components/schemas/OrderRegistryOrdersPage"
+        summary:
+          $ref: "#/components/schemas/OrderRegistrySummary"
+        projection:
+          $ref: "#/components/schemas/OrderProjectionStatus"
+        sort:
+          $ref: "#/components/schemas/OrderRegistrySort"
     OrderCardResponse:
       type: object
       additionalProperties: false
@@ -2798,3 +3128,10 @@ components:
           properties:
             status: { const: 500 }
             code: { const: INTERNAL_ERROR }
+    ErrorOrderProjectionUnavailable:
+      allOf:
+        - $ref: "#/components/schemas/ProblemDetails"
+        - type: object
+          properties:
+            status: { const: 503 }
+            code: { const: ORDER_PROJECTION_UNAVAILABLE }

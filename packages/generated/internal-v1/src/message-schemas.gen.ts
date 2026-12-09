@@ -743,7 +743,8 @@ export const ordersAromaMessageSchemas = {
           "producer": {
             "enum": [
               "orders-service",
-              "orders-aroma-preparation"
+              "orders-aroma-preparation",
+              "orders-invoice-consumer"
             ]
           },
           "payload": {

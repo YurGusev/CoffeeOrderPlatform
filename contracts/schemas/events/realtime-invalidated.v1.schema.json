@@ -11,7 +11,13 @@
       "required": ["messageType", "payload"],
       "properties": {
         "messageType": { "const": "RealtimeInvalidated.v1" },
-        "producer": { "enum": ["orders-service", "orders-aroma-preparation"] },
+        "producer": {
+          "enum": [
+            "orders-service",
+            "orders-aroma-preparation",
+            "orders-invoice-consumer"
+          ]
+        },
         "payload": {
           "type": "object",
           "additionalProperties": false,

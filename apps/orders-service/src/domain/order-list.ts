@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { canonicalJson } from "@coffee-platform/idempotency";
 import {
   isCustomerRef,
+  isInvoiceRef,
   isOrderRef,
 } from "@coffee-platform/contracts-orders-v1";
 
@@ -16,6 +17,26 @@ export type OrderListFilter = Readonly<{
   createdTo?: string;
   orderRef?: string;
   customerRef?: string;
+  invoiceRef?: string;
+  withoutInvoice?: boolean;
+}>;
+
+export type OrderRegistryFilter = Readonly<{
+  status?: "Draft" | "Confirmed";
+  createdFrom?: string;
+  createdTo?: string;
+  orderRef?: string;
+  customerRef?: string;
+}>;
+
+export type OrderRegistrySortDirection = "asc" | "desc";
+
+export type ParsedInvoiceRegistryQuery = Readonly<{
+  filter: OrderRegistryFilter;
+  filterHash: string;
+  limit: number;
+  cursor: OrderListCursor | null;
+  direction: OrderRegistrySortDirection;
 }>;
 
 export type OrderListCursor = Readonly<{
@@ -71,8 +92,11 @@ function queryParameters(query: unknown): Readonly<Record<string, string>> {
     "createdTo",
     "orderRef",
     "customerRef",
+    "invoiceRef",
+    "withoutInvoice",
     "limit",
     "cursor",
+    "sort",
   ]);
   const result: Record<string, string> = {};
   for (const [name, value] of Object.entries(source)) {
@@ -98,6 +122,28 @@ function filterHash(filter: OrderListFilter): string {
   return createHash("sha256")
     .update(
       canonicalJson([
+        filter.status ?? null,
+        filter.createdFrom ?? null,
+        filter.createdTo ?? null,
+        filter.orderRef ?? null,
+        filter.customerRef ?? null,
+        filter.invoiceRef ?? null,
+        filter.withoutInvoice ?? null,
+      ]),
+      "utf8",
+    )
+    .digest("base64url");
+}
+
+function registryFilterHash(
+  filter: OrderRegistryFilter,
+  direction: OrderRegistrySortDirection,
+): string {
+  return createHash("sha256")
+    .update(
+      canonicalJson([
+        "createdAt",
+        direction,
         filter.status ?? null,
         filter.createdFrom ?? null,
         filter.createdTo ?? null,
@@ -132,6 +178,12 @@ export function parseOrderListQuery(query: unknown): ParsedOrderListQuery {
   if (orderRef !== undefined && !isOrderRef(orderRef)) invalidFilter();
   const customerRef = parameters["customerRef"];
   if (customerRef !== undefined && !isCustomerRef(customerRef)) invalidFilter();
+  const invoiceRef = parameters["invoiceRef"];
+  if (invoiceRef !== undefined && !isInvoiceRef(invoiceRef)) invalidFilter();
+  const withoutInvoice = parameters["withoutInvoice"];
+  if (withoutInvoice !== undefined && withoutInvoice !== "true")
+    invalidFilter();
+  if (invoiceRef !== undefined && withoutInvoice !== undefined) invalidFilter();
   const rawLimit = parameters["limit"];
   if (rawLimit !== undefined && !/^[1-9][0-9]*$/u.test(rawLimit))
     invalidFilter();
@@ -145,6 +197,8 @@ export function parseOrderListQuery(query: unknown): ParsedOrderListQuery {
     ...(createdTo === undefined ? {} : { createdTo }),
     ...(orderRef === undefined ? {} : { orderRef }),
     ...(customerRef === undefined ? {} : { customerRef }),
+    ...(invoiceRef === undefined ? {} : { invoiceRef }),
+    ...(withoutInvoice === undefined ? {} : { withoutInvoice: true }),
   };
   const filterKey = filterHash(filter);
   return {
@@ -234,4 +288,69 @@ export function decodeOrderListCursor(
   )
     invalidCursor();
   return { createdAt, orderRef };
+}
+
+export function parseInvoiceRegistryQuery(
+  query: unknown,
+): ParsedInvoiceRegistryQuery {
+  const parameters = queryParameters(query);
+  const status = parameters["status"];
+  if (status !== undefined && status !== "Draft" && status !== "Confirmed")
+    invalidFilter();
+  const createdFrom =
+    parameters["createdFrom"] === undefined
+      ? undefined
+      : canonicalInstant(parameters["createdFrom"]);
+  const createdTo =
+    parameters["createdTo"] === undefined
+      ? undefined
+      : canonicalInstant(parameters["createdTo"]);
+  if (
+    createdFrom !== undefined &&
+    createdTo !== undefined &&
+    createdFrom >= createdTo
+  )
+    invalidFilter();
+  const orderRef = parameters["orderRef"];
+  if (orderRef !== undefined && !isOrderRef(orderRef)) invalidFilter();
+  const customerRef = parameters["customerRef"];
+  if (customerRef !== undefined && !isCustomerRef(customerRef)) invalidFilter();
+  if (
+    parameters["invoiceRef"] !== undefined ||
+    parameters["withoutInvoice"] !== undefined
+  )
+    invalidFilter();
+  const rawSort = parameters["sort"];
+  if (
+    rawSort !== undefined &&
+    rawSort !== "createdAt:desc" &&
+    rawSort !== "createdAt:asc"
+  )
+    invalidFilter();
+  const direction = rawSort === "createdAt:asc" ? "asc" : "desc";
+  const rawLimit = parameters["limit"];
+  if (rawLimit !== undefined && !/^[1-9][0-9]*$/u.test(rawLimit))
+    invalidFilter();
+  const limit =
+    rawLimit === undefined ? DEFAULT_ORDER_LIST_LIMIT : Number(rawLimit);
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_ORDER_LIST_LIMIT)
+    invalidFilter();
+  const filter: OrderRegistryFilter = {
+    ...(status === undefined ? {} : { status }),
+    ...(createdFrom === undefined ? {} : { createdFrom }),
+    ...(createdTo === undefined ? {} : { createdTo }),
+    ...(orderRef === undefined ? {} : { orderRef }),
+    ...(customerRef === undefined ? {} : { customerRef }),
+  };
+  const filterKey = registryFilterHash(filter, direction);
+  return {
+    filter,
+    filterHash: filterKey,
+    limit,
+    direction,
+    cursor:
+      parameters["cursor"] === undefined
+        ? null
+        : decodeOrderListCursor(parameters["cursor"], filterKey),
+  };
 }

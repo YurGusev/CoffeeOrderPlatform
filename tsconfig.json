@@ -1,48 +1,137 @@
 {
   "files": [],
   "references": [
-    { "path": "packages/generated/client-v1" },
-    { "path": "packages/generated/internal-v1" },
-    { "path": "packages/generated/edge-auth-v1" },
-    { "path": "packages/contracts/client-v1" },
-    { "path": "packages/contracts/edge-v1" },
-    { "path": "packages/contracts/internal-v1" },
-    { "path": "packages/contracts/customer-v1" },
-    { "path": "packages/contracts/catalog-v1" },
-    { "path": "packages/contracts/pricing-v1" },
-    { "path": "packages/contracts/orders-v1" },
-    { "path": "packages/contracts/aroma-v1" },
-    { "path": "packages/contracts/realtime-v1" },
-    { "path": "packages/platform-runtime" },
-    { "path": "packages/platform-config" },
-    { "path": "packages/platform-database" },
-    { "path": "packages/platform-http" },
-    { "path": "packages/platform-idempotency" },
-    { "path": "packages/platform-inbox" },
-    { "path": "packages/platform-kafka-runtime" },
-    { "path": "packages/platform-migrations" },
-    { "path": "packages/platform-observability" },
-    { "path": "packages/platform-outbox" },
-    { "path": "packages/platform-ui" },
-    { "path": "packages/platform-security" },
-    { "path": "packages/platform-testing" },
-    { "path": "packages/platform-time" },
-    { "path": "apps/edge-gateway" },
-    { "path": "apps/api-public" },
-    { "path": "apps/api-internal" },
-    { "path": "apps/web" },
-    { "path": "apps/customer-service" },
-    { "path": "apps/catalog-service" },
-    { "path": "apps/catalog-supplier-sync" },
-    { "path": "apps/catalog-activation-worker" },
-    { "path": "apps/pricing-service" },
-    { "path": "apps/orders-service" },
-    { "path": "apps/orders-aroma-preparation" },
-    { "path": "apps/aroma-observer" },
-    { "path": "apps/aroma-convergence" },
-    { "path": "apps/aroma-gateway" },
-    { "path": "apps/realtime-gateway" },
-    { "path": "apps/invoices-service" },
-    { "path": "apps/tasty-gateway" }
+    {
+      "path": "packages/generated/client-v1"
+    },
+    {
+      "path": "packages/generated/internal-v1"
+    },
+    {
+      "path": "packages/generated/edge-auth-v1"
+    },
+    {
+      "path": "packages/contracts/client-v1"
+    },
+    {
+      "path": "packages/contracts/edge-v1"
+    },
+    {
+      "path": "packages/contracts/internal-v1"
+    },
+    {
+      "path": "packages/contracts/customer-v1"
+    },
+    {
+      "path": "packages/contracts/catalog-v1"
+    },
+    {
+      "path": "packages/contracts/pricing-v1"
+    },
+    {
+      "path": "packages/contracts/orders-v1"
+    },
+    {
+      "path": "packages/contracts/aroma-v1"
+    },
+    {
+      "path": "packages/contracts/realtime-v1"
+    },
+    {
+      "path": "packages/platform-runtime"
+    },
+    {
+      "path": "packages/platform-config"
+    },
+    {
+      "path": "packages/platform-database"
+    },
+    {
+      "path": "packages/platform-http"
+    },
+    {
+      "path": "packages/platform-idempotency"
+    },
+    {
+      "path": "packages/platform-inbox"
+    },
+    {
+      "path": "packages/platform-kafka-runtime"
+    },
+    {
+      "path": "packages/platform-migrations"
+    },
+    {
+      "path": "packages/platform-observability"
+    },
+    {
+      "path": "packages/platform-outbox"
+    },
+    {
+      "path": "packages/platform-ui"
+    },
+    {
+      "path": "packages/platform-security"
+    },
+    {
+      "path": "packages/platform-testing"
+    },
+    {
+      "path": "packages/platform-time"
+    },
+    {
+      "path": "apps/edge-gateway"
+    },
+    {
+      "path": "apps/api-public"
+    },
+    {
+      "path": "apps/api-internal"
+    },
+    {
+      "path": "apps/web"
+    },
+    {
+      "path": "apps/customer-service"
+    },
+    {
+      "path": "apps/catalog-service"
+    },
+    {
+      "path": "apps/catalog-supplier-sync"
+    },
+    {
+      "path": "apps/catalog-activation-worker"
+    },
+    {
+      "path": "apps/pricing-service"
+    },
+    {
+      "path": "apps/orders-service"
+    },
+    {
+      "path": "apps/orders-aroma-preparation"
+    },
+    {
+      "path": "apps/aroma-observer"
+    },
+    {
+      "path": "apps/aroma-convergence"
+    },
+    {
+      "path": "apps/aroma-gateway"
+    },
+    {
+      "path": "apps/realtime-gateway"
+    },
+    {
+      "path": "apps/orders-invoice-consumer"
+    },
+    {
+      "path": "apps/invoices-service"
+    },
+    {
+      "path": "apps/tasty-gateway"
+    }
   ]
 }

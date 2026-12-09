@@ -59,6 +59,7 @@ import {
   isCustomerOrderStatsResponse,
   isCustomerRef,
   isOrderItemPutRequest,
+  isInvoiceOrdersResponse,
   isOrderListResponse,
   isOrderRef,
   isOrdersIdempotencyKey,
@@ -152,6 +153,7 @@ type OrdersOperationId =
   | "requestAromaReconciliation"
   | "getOrderCard"
   | "listOrders"
+  | "listInvoiceGroups"
   | "deleteOrder"
   | "returnOrderToDraft"
   | "markOrderPaid"
@@ -160,6 +162,7 @@ const ordersPermissionByOperation = {
   createOrderDraft: "orders:create",
   getOrderCard: "orders:read:any",
   listOrders: "orders:read:any",
+  listInvoiceGroups: "orders:read:any",
   getCustomerOrderStats: "orders:read:any",
   upsertOrderItem: "orders:edit:any",
   removeOrderItem: "orders:edit:any",
@@ -660,6 +663,14 @@ const ordersAllowedProblemCodes: Readonly<
     401: ["AUTHENTICATION_REQUIRED"],
     403: ["ACTOR_CONTEXT_INVALID"],
     500: ["INTERNAL_ERROR"],
+    503: ["ORDER_PROJECTION_UNAVAILABLE"],
+  },
+  listInvoiceGroups: {
+    400: ["VALIDATION_FAILED", "INVALID_CURSOR"],
+    401: ["AUTHENTICATION_REQUIRED"],
+    403: ["ACTOR_CONTEXT_INVALID"],
+    500: ["INTERNAL_ERROR"],
+    503: ["ORDER_PROJECTION_UNAVAILABLE"],
   },
   getCustomerOrderStats: {
     400: ["VALIDATION_FAILED"],
@@ -691,6 +702,7 @@ function sendOrdersForward(
     requestAromaReconciliation: 202,
     getOrderCard: 200,
     listOrders: 200,
+    listInvoiceGroups: 200,
     deleteOrder: 200,
     getCustomerOrderStats: 200,
   };
@@ -699,13 +711,15 @@ function sendOrdersForward(
     const validBody =
       operationId === "requestAromaReconciliation"
         ? isReconciliationAcceptedResponse(result.body)
-        : operationId === "listOrders"
-          ? isOrderListResponse(result.body)
-          : operationId === "deleteOrder"
-            ? isOrderDeletionResponse(result.body)
-            : operationId === "getCustomerOrderStats"
-              ? isCustomerOrderStatsResponse(result.body)
-              : isOrderCardResponse(result.body);
+        : operationId === "listInvoiceGroups"
+          ? isInvoiceOrdersResponse(result.body)
+          : operationId === "listOrders"
+            ? isOrderListResponse(result.body)
+            : operationId === "deleteOrder"
+              ? isOrderDeletionResponse(result.body)
+              : operationId === "getCustomerOrderStats"
+                ? isCustomerOrderStatsResponse(result.body)
+                : isOrderCardResponse(result.body);
     if (!validBody)
       return sendProblem(
         reply,
@@ -927,7 +941,9 @@ async function forwardOrder(
     request,
     operationId === "getOrderCard"
       ? 1_000
-      : operationId === "listOrders" || operationId === "getCustomerOrderStats"
+      : operationId === "listOrders" ||
+          operationId === "getCustomerOrderStats" ||
+          operationId === "listInvoiceGroups"
         ? 2_000
         : undefined,
   );
@@ -2271,6 +2287,46 @@ export function registerPublicRoutes(
     },
   });
 
+  app.get("/api/client-v1/order-registry/invoices", {
+    config: { runtimeDeadlineProfile: "defaultMs" },
+    schema: {
+      response: {
+        200: ordersContractSchemas.invoiceGroupsResponse,
+        400: ordersContractSchemas.problem,
+        401: ordersContractSchemas.problem,
+        403: ordersContractSchemas.problem,
+        500: ordersContractSchemas.problem,
+        503: ordersContractSchemas.problem,
+      },
+    },
+    handler: async (request, rawReply) => {
+      const reply = rawReply as unknown as Reply;
+      if (
+        request.body !== undefined ||
+        ["idempotency-key", "idempotency-replay-only", "if-match-version"].some(
+          (name) => header(request, name) !== undefined,
+        )
+      )
+        return sendProblem(
+          reply,
+          problem(
+            request,
+            400,
+            "VALIDATION_FAILED",
+            "Request body or headers are invalid",
+          ),
+        );
+      return forwardOrder(
+        request,
+        reply,
+        adapters,
+        "listInvoiceGroups",
+        "GET",
+        request.url,
+        undefined,
+      );
+    },
+  });
   app.get("/api/client-v1/orders", {
     config: { runtimeDeadlineProfile: "defaultMs" },
     schema: {
@@ -2688,6 +2744,7 @@ export function createHttpOrdersClient(
         requestAromaReconciliation: 202,
         getOrderCard: 200,
         listOrders: 200,
+        listInvoiceGroups: 200,
         deleteOrder: 200,
         getCustomerOrderStats: 200,
       };
@@ -2718,13 +2775,15 @@ export function createHttpOrdersClient(
         const valid =
           operationId === "requestAromaReconciliation"
             ? isReconciliationAcceptedResponse(responseBody)
-            : operationId === "listOrders"
-              ? isOrderListResponse(responseBody)
-              : operationId === "deleteOrder"
-                ? isOrderDeletionResponse(responseBody)
-                : operationId === "getCustomerOrderStats"
-                  ? isCustomerOrderStatsResponse(responseBody)
-                  : isOrderCardResponse(responseBody);
+            : operationId === "listInvoiceGroups"
+              ? isInvoiceOrdersResponse(responseBody)
+              : operationId === "listOrders"
+                ? isOrderListResponse(responseBody)
+                : operationId === "deleteOrder"
+                  ? isOrderDeletionResponse(responseBody)
+                  : operationId === "getCustomerOrderStats"
+                    ? isCustomerOrderStatsResponse(responseBody)
+                    : isOrderCardResponse(responseBody);
         if (!valid)
           throw new Error("orders owner returned invalid response body");
       } else if (
