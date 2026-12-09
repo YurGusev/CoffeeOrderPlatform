@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { readdir, readFile } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import yaml from "js-yaml";
 import { contractAjv } from "./contracts-ajv.mjs";
 
@@ -165,19 +165,67 @@ for (const path of openApiFiles) {
   }
   await checkRefs(document, path);
 }
+function kebabMessageType(id) {
+  return id
+    .replace(/([a-z0-9])([A-Z])/g, "$1-$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1-$2")
+    .toLowerCase();
+}
+
 const manifest = await load(manifestPath);
 const entries = manifest.contracts ?? [];
 const eventEntries = entries.filter(
   (entry) => entry.kind === "event" || entry.kind === "command",
 );
-if (
-  eventEntries.length !== 8 ||
-  new Set(eventEntries.map((entry) => entry.id)).size !== 8
-)
-  throw new Error(`${manifestPath}: exactly eight message types required`);
-for (const entry of eventEntries)
-  if (!entry.key)
-    throw new Error(`${manifestPath}: ${entry.id} message key required`);
+if (eventEntries.length === 0)
+  throw new Error(`${manifestPath}: at least one message type required`);
+if (new Set(eventEntries.map((entry) => entry.id)).size !== eventEntries.length)
+  throw new Error(`${manifestPath}: duplicate message type`);
+const replayPolicies = new Set([
+  "command-idempotent-controlled",
+  "consumer-specific",
+  "external-side-effect-controlled",
+  "no-history-required",
+  "projection-safe",
+]);
+const eventRoot = resolve(schemaRoot, "events");
+const eventSchemaFiles = new Set(
+  (await files(eventRoot, [".schema.json"])).map((path) => basename(path)),
+);
+for (const entry of eventEntries) {
+  for (const field of [
+    "owner",
+    "key",
+    "audience",
+    "replayPolicy",
+    "compatibility",
+  ])
+    if (!entry[field])
+      throw new Error(`${manifestPath}: ${entry.id} missing ${field}`);
+  if (!replayPolicies.has(entry.replayPolicy))
+    throw new Error(
+      `${manifestPath}: ${entry.id} unknown replayPolicy ${entry.replayPolicy}`,
+    );
+  if (!Array.isArray(entry.consumers))
+    throw new Error(`${manifestPath}: ${entry.id} consumers required`);
+  if (entry.kind === "command" && entry.consumers.length === 0)
+    throw new Error(`${manifestPath}: ${entry.id} command requires a consumer`);
+  const schemaFile = `${kebabMessageType(entry.id)}.schema.json`;
+  if (!eventSchemaFiles.has(schemaFile))
+    throw new Error(
+      `${manifestPath}: ${entry.id} has no contracts/schemas/events/${schemaFile}`,
+    );
+  const schema = await load(join(eventRoot, schemaFile));
+  if (schema.title !== entry.id)
+    throw new Error(
+      `${eventRoot}/${schemaFile}: title ${schema.title} does not describe ${entry.id}`,
+    );
+  eventSchemaFiles.delete(schemaFile);
+}
+if (eventSchemaFiles.size > 0)
+  throw new Error(
+    `${eventRoot}: schemas without a manifest record: ${[...eventSchemaFiles].sort((left, right) => left.localeCompare(right)).join(", ")}`,
+  );
 for (const operationId of operationIds)
   if (!entries.some((entry) => entry.id === operationId))
     throw new Error(`${manifestPath}: missing operation ${operationId}`);

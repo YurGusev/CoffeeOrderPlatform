@@ -1,20 +1,23 @@
 # Полный `pnpm check` на GitHub-hosted runner
 
-Документ описывает второй путь исполнения полного CI на стандартном
-GitHub-hosted runner `ubuntu-24.04` и порядок доказательства эквивалентности
-прогону `check` на `coffee-local`. Обязательный CI этим документом не
-переключается.
+Документ описывает единственный CI репозитория: полный `pnpm check` на
+стандартном GitHub-hosted runner `ubuntu-24.04`.
+
+До 2026-12-08 существовал второй путь — self-hosted `check` на `coffee-local`.
+Он отключён (`disabled_manually`, зарегистрированных раннеров нет) и удалён из
+репозитория вместе с `.github/workflows/check.yml` (PR #445); обязательным
+стал этот workflow.
 
 ## 1. Назначение и границы
 
-`check-hosted` выполняет ту же цепочку `pnpm check`, что и `check`, не изменяя
-её состав: 21 фаза из `package.json scripts.check` и
-`scripts/ci/required-phases.json`. Workflow не удаляет шаги, не добавляет
-`--ignore`, не отключает `--deny-warnings`, type-aware lint, Docker-тесты или
-браузерные тесты.
+`check-hosted` выполняет всю цепочку `pnpm check`, не изменяя её состав: 21
+фаза из `package.json scripts.check` и `scripts/ci/required-phases.json`.
+Workflow не удаляет шаги, не добавляет `--ignore`, не отключает
+`--deny-warnings`, type-aware lint, Docker-тесты или браузерные тесты.
 
-Workflow работает параллельно с `check` и не публикует обязательный status.
-`check.yml` и настройки обязательного CI не изменяются.
+Это единственный workflow полного CI: параллельного self-hosted `check` больше
+нет, `check.yml` удалён. Обязательный статус `L1 Quality Gate` публикует этот
+workflow (см. §7).
 
 ## 2. Состав workflow
 
@@ -122,7 +125,11 @@ Docker зависит от образа hosted runner. Фактические в
 недоступности API запись `runner-queue` помечается `status: "not-performed"`
 с причиной. Это не заменяет результат проверки и не ослабляет `config:check`.
 
-## 6. Доказательство эквивалентности
+## 6. Историческое доказательство эквивалентности
+
+Скрипт сохранён на случай возврата self-hosted раннера: тогда два пути снова
+сравниваются тем же `compare-parity.mjs`. Для артефактов прошлых прогонов
+`check` на `coffee-local` сравнение работает как раньше.
 
 `scripts/ci/compare-parity.mjs --left <каталог> --right <каталог> [--json]`
 сравнивает два артефакта для одного candidate SHA:
@@ -184,17 +191,17 @@ node scripts/ci/compare-parity.mjs \
 кандидате с намеренно упавшим тестом. `compare-parity.mjs` должен вернуть `0`
 при одинаковом ненулевом `exitCode` фазы `test`.
 
-## 7. Переключение обязательного CI
+## 7. Обязательный CI
 
-Переключение выполняет владелец после приёмки parity. До переключения:
+Обязательный статус — `L1 Quality Gate`; его публикует `check-hosted`. Ветка
+`develop` сейчас не защищена: required status checks в GitHub не включены, и
+«обязательность» обеспечивается процессом — PR и зелёный `check`. При
+включении branch protection владелец добавляет `L1 Quality Gate` в required
+checks, не меняя состав workflow.
 
-- `check.yml` сохраняет прежний режим и `coffee-local`;
-- `check-hosted` работает параллельно и не влияет на допуск;
-- required status check не меняется.
-
-Порядок переключения: включить обязательный status `L1 Quality Gate`
-(Issue 04), не меняя `check.yml` и owner-only ограничения. Обратный порядок
-запрещён: сначала не должно возникнуть окна без обязательной проверки.
+Возврат self-hosted пути возможен только вместе с регистрацией раннера
+`coffee-local` и восстановлением `check.yml` отдельным PR; до этого проверок на
+`dev-machine` нет.
 
 ## 8. Идемпотентность Docker-инфраструктуры
 
@@ -215,11 +222,8 @@ node scripts/ci/compare-parity.mjs \
 
 ## 10. Откат
 
-До переключения обязательного CI откат — `git revert <merge-sha>` в ветке от
-`origin/develop`: удаляются только новые файлы `check-hosted.yml`,
-`scripts/ci/preflight-hosted.mjs`, `scripts/ci/hash-build-output.mjs`,
-`scripts/ci/compare-parity.mjs`, тесты, фикстуры и этот документ. Проверки
-`check` на `coffee-local` при этом не ослабляются.
-
-Если обязательный CI уже переключён на `check-hosted`, сначала вернуть
-обязательный `check`, и только затем удалять hosted workflow.
+Откат удаления — `git revert <merge-sha>` в ветке от `origin/develop`: он
+возвращает `check.yml`, тест `tests/ci/workflow.test.mjs` и прежние
+формулировки. Но workflow `check` не запустится без зарегистрированного
+self-hosted раннера `coffee-local`, поэтому откат имеет смысл только вместе с
+возвратом раннера. `check-hosted` при этом остаётся рабочим.

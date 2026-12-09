@@ -160,6 +160,8 @@ const SECRETS_TMPFS_ROOT = "/dev/shm";
 const EXTERNAL_POSTGRES_NETWORK = "coffee_postgres_data";
 const COMMIT_SHA = /^[0-9a-f]{40}$/u;
 const DATABASE_PROOF_RUNTIME = "customer-service";
+const INVOICES_PROOF_RUNTIME = "invoices-service";
+const W2_PROOF_RUNTIMES = [INVOICES_PROOF_RUNTIME];
 const BROWSER_FAILURE_ERROR_NAMES = new Set([
   "Error",
   "AssertionError",
@@ -1390,6 +1392,7 @@ function usage() {
     "  --stub-secrets                     use empty, non-secret scoped stubs for topology-only smoke",
     "  --database-proof                  run the isolated customer PostgreSQL readiness proof",
     "  --customer-proof                 run the isolated Customer integration suite",
+    "  --invoices-proof                 run the isolated W2 invoices-service compose, migrations and health proof",
     "  --recovery-proof                  run the isolated 14-Node plus native-nginx PostgreSQL/Kafka recovery proof",
     "  --browser-proof                   run the isolated served-SPA, OIDC and owner recovery proof",
     "  --mutation-disable-rollback      run rollback on the isolated full-stack recovery topology with validated D/R configs",
@@ -1414,6 +1417,7 @@ function parseArguments(argv) {
     keep: false,
     databaseProof: false,
     customerProof: false,
+    invoicesProof: false,
     recoveryProof: false,
     observabilityFixture: false,
     browserProof: false,
@@ -1440,6 +1444,7 @@ function parseArguments(argv) {
       options.artifactManifestPath = value;
     } else if (argument === "--database-proof") options.databaseProof = true;
     else if (argument === "--customer-proof") options.customerProof = true;
+    else if (argument === "--invoices-proof") options.invoicesProof = true;
     else if (argument === "--recovery-proof") options.recoveryProof = true;
     else if (argument === "--observability-fixture")
       options.observabilityFixture = true;
@@ -1481,6 +1486,7 @@ function parseArguments(argv) {
       options.keep ||
       options.databaseProof ||
       options.customerProof ||
+      options.invoicesProof ||
       options.recoveryProof ||
       options.mutationDisableRollback ||
       options.aromaBindingProof ||
@@ -1496,6 +1502,7 @@ function parseArguments(argv) {
     [
       options.databaseProof,
       options.customerProof,
+      options.invoicesProof,
       options.recoveryProof,
       options.mutationDisableRollback,
       options.aromaBindingProof,
@@ -1503,7 +1510,7 @@ function parseArguments(argv) {
     ].filter(Boolean).length > 1
   )
     throw new Error(
-      "--database-proof, --customer-proof, --recovery-proof, --aroma-binding-proof and --aroma-cart-proof are mutually exclusive",
+      "--database-proof, --customer-proof, --invoices-proof, --recovery-proof, --aroma-binding-proof and --aroma-cart-proof are mutually exclusive",
     );
   if (options.observabilityFixture && !options.recoveryProof)
     throw new Error(
@@ -1533,6 +1540,7 @@ function parseArguments(argv) {
     !options.stubSecrets &&
     !options.databaseProof &&
     !options.customerProof &&
+    !options.invoicesProof &&
     !options.recoveryProof &&
     !options.aromaBindingProof &&
     !options.aromaCartProof &&
@@ -1545,9 +1553,12 @@ function parseArguments(argv) {
   return options;
 }
 
+let activeComposeProfiles = [];
+
 function composeArgs(projectName, args, composeFile = COMPOSE_FILE) {
   return [
     "compose",
+    ...activeComposeProfiles.flatMap((profile) => ["--profile", profile]),
     "--project-name",
     projectName,
     "-f",
@@ -2098,6 +2109,7 @@ async function createStubTransportMaterials(
   secretsDir,
   environment,
   publicHostname,
+  extraRuntimes = [],
 ) {
   const directory = join(secretsDir, "transport-ca");
   await mkdir(directory, { recursive: true, mode: 0o700 });
@@ -2125,7 +2137,11 @@ async function createStubTransportMaterials(
   );
   const caPem = await readFile(caCert, "utf8");
   const materials = new Map();
-  for (const [index, runtime] of [...RUNTIMES, "edge-nginx"].entries()) {
+  for (const [index, runtime] of [
+    ...RUNTIMES,
+    ...extraRuntimes,
+    "edge-nginx",
+  ].entries()) {
     const prefix = join(directory, runtime);
     const key = `${prefix}.key`;
     const csr = `${prefix}.csr`;
@@ -2293,7 +2309,46 @@ async function createStubTransportMaterials(
   };
 }
 
-export async function readDatabaseProofCredentials(launchIdentity) {
+export async function readDatabaseProofCredentials(
+  launchIdentity,
+  runtime = DATABASE_PROOF_RUNTIME,
+) {
+  if (runtime === INVOICES_PROOF_RUNTIME) {
+    const profile = await readJson(
+      join(ROOT, "platform/wave-2-runtime-profile.json"),
+    );
+    const roleMap = await readJson(join(ROOT, "config/database-role-map.json"));
+    const authority = profile.runtimes.find(
+      (candidate) => candidate.name === runtime,
+    );
+    assert.ok(authority, `${runtime} W2 authority is missing`);
+    const database = roleMap.wave2Databases.find(
+      (candidate) => candidate.name === authority.database.name,
+    );
+    assert.ok(database, `${authority.database.name} role map is missing`);
+    const runtimeRole = database.runtimeRoles.find(
+      (candidate) => candidate.runtime === runtime,
+    );
+    assert.ok(runtimeRole, `${runtime} runtime role is missing`);
+    assert.equal(runtimeRole.role, authority.database.role);
+    assert.equal(database.migratorRole, authority.database.migratorRole);
+    return {
+      databaseName: database.name,
+      launchIdentity: undefined,
+      owner: {
+        username: runtimeRole.role,
+        password: `compose-proof-${randomUUID()}`,
+      },
+      migrator: {
+        username: database.migratorRole,
+        password: `compose-migrator-${randomUUID()}`,
+      },
+      admin: {
+        username: `compose_admin_${randomUUID().replaceAll("-", "")}`,
+        password: `compose-admin-${randomUUID()}`,
+      },
+    };
+  }
   let ownership = await readJson(join(ROOT, "config/database-ownership.json"));
   let roleMap = await readJson(join(ROOT, "config/database-role-map.json"));
   if (launchIdentity)
@@ -2719,7 +2774,9 @@ export function bootstrapEnvironment(
 async function materializeSecrets(secretsDir, options) {
   const configRoot = options.configRoot ?? ROOT;
   await mkdir(secretsDir, { recursive: true, mode: 0o700 });
-  const kafkaCredential = await materializeKafkaTls(secretsDir);
+  const kafkaCredential = options.invoicesProof
+    ? undefined
+    : await materializeKafkaTls(secretsDir);
   const platformConfig = parseYaml(
     await readFile(join(configRoot, "config/platform.yaml"), "utf8"),
     { json: true },
@@ -2731,6 +2788,7 @@ async function materializeSecrets(secretsDir, options) {
     options.stubSecrets ||
     options.databaseProof ||
     options.customerProof ||
+    options.invoicesProof ||
     options.recoveryProof ||
     options.aromaBindingProof ||
     options.aromaCartProof
@@ -2738,6 +2796,7 @@ async function materializeSecrets(secretsDir, options) {
           secretsDir,
           platformConfig.environment,
           publicHostname,
+          options.invoicesProof ? W2_PROOF_RUNTIMES : [],
         )
       : undefined;
   const stubSecurityMaterial =
@@ -2751,12 +2810,15 @@ async function materializeSecrets(secretsDir, options) {
                 "telemetry.exporterToken": options.observabilityExporterToken,
               }),
         };
-  for (const runtime of RUNTIMES) {
+  for (const runtime of options.invoicesProof
+    ? [...RUNTIMES, ...W2_PROOF_RUNTIMES]
+    : RUNTIMES) {
     const path = join(secretsDir, `${runtime}.yaml`);
     if (
       options.stubSecrets ||
       options.databaseProof ||
       options.customerProof ||
+      options.invoicesProof ||
       options.recoveryProof ||
       options.aromaBindingProof ||
       options.aromaCartProof
@@ -2854,6 +2916,7 @@ async function materializeSecrets(secretsDir, options) {
     options.stubSecrets ||
     options.databaseProof ||
     options.customerProof ||
+    options.invoicesProof ||
     options.recoveryProof ||
     options.aromaBindingProof ||
     options.aromaCartProof
@@ -3853,6 +3916,148 @@ function assertDatabaseProofRole(container, admin, owner, databaseName) {
   );
 }
 
+function bootstrapInvoicesProofRoles(
+  container,
+  admin,
+  databaseName,
+  migrator,
+  owner,
+) {
+  runDocker(
+    [
+      "exec",
+      "--interactive",
+      container,
+      "psql",
+      "--username",
+      admin.username,
+      "--dbname",
+      databaseName,
+      "--no-psqlrc",
+    ],
+    {
+      input: [
+        `CREATE ROLE "${migrator.username}" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS PASSWORD '${migrator.password}';`,
+        `CREATE ROLE "${owner.username}" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS PASSWORD '${owner.password}';`,
+        `REVOKE ALL ON DATABASE "${databaseName}" FROM PUBLIC;`,
+        `GRANT CONNECT ON DATABASE "${databaseName}" TO "${migrator.username}", "${owner.username}";`,
+        `GRANT CREATE ON DATABASE "${databaseName}" TO "${migrator.username}";`,
+        "",
+      ].join("\n"),
+    },
+  );
+}
+
+async function applyInvoicesMigrations(container, databaseName, migrator) {
+  const directory = join(ROOT, "apps/invoices-service/migrations");
+  const files = (await readdir(directory))
+    .filter((name) => name.endsWith(".sql"))
+    .sort();
+  assert.equal(files.length, 3, "invoices migrations must be 0001..0003");
+  const sql = (
+    await Promise.all(
+      files.map((name) => readFile(join(directory, name), "utf8")),
+    )
+  ).join("\n");
+  runDocker(
+    [
+      "exec",
+      "--interactive",
+      container,
+      "psql",
+      "--username",
+      migrator.username,
+      "--dbname",
+      databaseName,
+      "--set",
+      "ON_ERROR_STOP=1",
+      "--single-transaction",
+      "--no-psqlrc",
+    ],
+    { input: sql, env: { PGPASSWORD: migrator.password } },
+  );
+}
+
+function assertInvoicesSchema(container, admin, databaseName, owner) {
+  const output = runDocker(
+    [
+      "exec",
+      "--interactive",
+      container,
+      "psql",
+      "--username",
+      admin.username,
+      "--dbname",
+      databaseName,
+      "--tuples-only",
+      "--no-align",
+      "--no-psqlrc",
+      "--command",
+      `SELECT json_build_object(
+        'tables', (SELECT count(*) FROM information_schema.tables WHERE table_schema = 'invoices' AND table_name IN ('invoices', 'invoice_headers', 'invoice_header_observations', 'allocations', 'revisions', 'review', 'inbox_messages', 'inbox_quarantine', 'outbox_messages')),
+        'usage', has_schema_privilege('${owner.username}', 'invoices', 'USAGE'),
+        'insertInvoices', has_table_privilege('${owner.username}', 'invoices.invoices', 'INSERT'),
+        'updateInvoices', has_table_privilege('${owner.username}', 'invoices.invoices', 'UPDATE'),
+        'deleteInvoices', has_table_privilege('${owner.username}', 'invoices.invoices', 'DELETE'),
+        'insertQuarantine', has_table_privilege('${owner.username}', 'invoices.inbox_quarantine', 'INSERT'),
+        'updateQuarantine', has_table_privilege('${owner.username}', 'invoices.inbox_quarantine', 'UPDATE'),
+        'deleteQuarantine', has_table_privilege('${owner.username}', 'invoices.inbox_quarantine', 'DELETE')
+      )`,
+    ],
+    { input: "" },
+  ).trim();
+  const privileges = JSON.parse(output.split("\n").at(-1));
+  assert.deepEqual(
+    privileges,
+    {
+      tables: 9,
+      usage: true,
+      insertInvoices: true,
+      updateInvoices: true,
+      deleteInvoices: false,
+      insertQuarantine: true,
+      updateQuarantine: false,
+      deleteQuarantine: false,
+    },
+    "invoices runtime role grants do not match the design",
+  );
+  runDocker(
+    [
+      "exec",
+      container,
+      "psql",
+      "--username",
+      owner.username,
+      "--dbname",
+      databaseName,
+      "--no-psqlrc",
+      "--command",
+      "SELECT count(*) FROM invoices.invoices",
+    ],
+    { env: { PGPASSWORD: owner.password } },
+  );
+  assert.throws(
+    () =>
+      runDocker(
+        [
+          "exec",
+          container,
+          "psql",
+          "--username",
+          owner.username,
+          "--dbname",
+          databaseName,
+          "--no-psqlrc",
+          "--command",
+          "DELETE FROM invoices.inbox_quarantine",
+        ],
+        { env: { PGPASSWORD: owner.password } },
+      ),
+    /permission denied/,
+    "invoices runtime role must not be able to DELETE append-only quarantine rows",
+  );
+}
+
 function bootstrapCustomerProofRoles(container, admin, databaseName) {
   const migrator = {
     username: "coffee_customer_migrator",
@@ -4773,6 +4978,7 @@ async function applyOrdersMigrations(port, credentials, platformConfig) {
       "0021_optimize_observed_format_checks",
       "0022_terminal_cart_item_rejection",
       "0023_ascii_observed_identity",
+      "0026_create_order_deletion",
     ];
     const migrations = [];
     for (const id of migrationIds) {
@@ -5793,6 +5999,43 @@ function serviceRows(projectName, secretsDir, composeFile = COMPOSE_FILE) {
       { composeFile },
     ),
   );
+}
+
+function invoicesHealthStatuses(row) {
+  const output = runDocker(
+    [
+      "exec",
+      row.ID,
+      ...RUNTIME_HEALTH_STATUSES,
+      "/health/live",
+      "/health/ready",
+    ],
+    { timeout: 10_000 },
+  ).trim();
+  return output
+    .split("\n")
+    .filter(Boolean)
+    .map((value) => Number(value));
+}
+
+function assertInvoicesRuntimeHealth(row) {
+  assert.ok(row.ID, `${INVOICES_PROOF_RUNTIME} container is missing`);
+  assert.deepEqual(invoicesHealthStatuses(row), [200, 200]);
+}
+
+async function assertInvoicesDatabaseDown(row, container) {
+  runDocker(["stop", container], { timeout: 30_000 });
+  const deadline = Date.now() + 30_000;
+  while (Date.now() < deadline) {
+    try {
+      const statuses = invoicesHealthStatuses(row);
+      if (statuses.some((status) => status < 200 || status >= 300)) return;
+    } catch {
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+  }
+  throw new Error("invoices-service stayed ready after PostgreSQL was stopped");
 }
 
 function assertHealthy(projectName, secretsDir, composeFile = COMPOSE_FILE) {
@@ -9595,6 +9838,7 @@ export async function runComposeSmoke({
 } = {}) {
   rollbackComposeDiagnostic = undefined;
   const options = parseArguments(args);
+  activeComposeProfiles = options.invoicesProof ? ["wave-2"] : [];
   const reuseImages = Boolean(
     options.noBuild || options.reuseImages || requestedReuseImages,
   );
@@ -9629,6 +9873,7 @@ export async function runComposeSmoke({
       !options.stubSecrets &&
       !options.databaseProof &&
       !options.customerProof &&
+      !options.invoicesProof &&
       !options.recoveryProof &&
       !options.mutationDisableRollback &&
       !options.aromaBindingProof &&
@@ -10025,6 +10270,7 @@ export async function runComposeSmoke({
     const isolatedDatabaseProof =
       options.databaseProof ||
       options.customerProof ||
+      options.invoicesProof ||
       options.recoveryProof ||
       externalRecovery ||
       options.mutationDisableRollback ||
@@ -10077,9 +10323,12 @@ export async function runComposeSmoke({
     }
     if (options.mutationDisableRollback)
       markRollbackBootstrapSubstage("credentials");
+    const proofRuntime = options.invoicesProof
+      ? INVOICES_PROOF_RUNTIME
+      : DATABASE_PROOF_RUNTIME;
     const databaseProofCredentials =
-      options.databaseProof || options.customerProof
-        ? await readDatabaseProofCredentials(proofLaunchIdentity)
+      options.databaseProof || options.customerProof || options.invoicesProof
+        ? await readDatabaseProofCredentials(proofLaunchIdentity, proofRuntime)
         : undefined;
     recoveryProofCredentials =
       externalRecovery ||
@@ -10116,6 +10365,7 @@ export async function runComposeSmoke({
       !(
         options.databaseProof ||
         options.customerProof ||
+        options.invoicesProof ||
         options.aromaBindingProof ||
         options.aromaCartProof
       );
@@ -10238,6 +10488,7 @@ export async function runComposeSmoke({
       sharedPostgres: !(
         options.databaseProof ||
         options.customerProof ||
+        options.invoicesProof ||
         (options.recoveryProof && !externalRecovery) ||
         options.aromaBindingProof ||
         options.aromaCartProof
@@ -10281,6 +10532,7 @@ export async function runComposeSmoke({
     if (
       options.databaseProof ||
       options.customerProof ||
+      options.invoicesProof ||
       (options.recoveryProof && !externalRecovery) ||
       options.aromaBindingProof ||
       options.aromaCartProof
@@ -10308,7 +10560,7 @@ export async function runComposeSmoke({
       databaseProofCredentials:
         databaseProofCredentials === undefined
           ? undefined
-          : { [DATABASE_PROOF_RUNTIME]: databaseProofCredentials.owner },
+          : { [proofRuntime]: databaseProofCredentials.owner },
       recoveryProofCredentials,
     });
     if (browserHook) {
@@ -10411,6 +10663,7 @@ export async function runComposeSmoke({
     if (
       !options.databaseProof &&
       !options.customerProof &&
+      !options.invoicesProof &&
       !options.recoveryProof &&
       !options.aromaBindingProof &&
       !options.aromaCartProof
@@ -10420,6 +10673,7 @@ export async function runComposeSmoke({
       !externalRecovery &&
       (options.databaseProof ||
         options.customerProof ||
+        options.invoicesProof ||
         options.recoveryProof ||
         options.aromaBindingProof ||
         options.aromaCartProof)
@@ -10427,7 +10681,7 @@ export async function runComposeSmoke({
       if (options.mutationDisableRollback)
         markRollbackBootstrapSubstage("pg-container");
       const postgresCredentials =
-        options.databaseProof || options.customerProof
+        options.databaseProof || options.customerProof || options.invoicesProof
           ? databaseProofCredentials
           : recoveryProofCredentials;
       assert.ok(
@@ -10440,7 +10694,9 @@ export async function runComposeSmoke({
         postgresCredentials.admin,
         {
           initialDatabase:
-            options.databaseProof || options.customerProof
+            options.databaseProof ||
+            options.customerProof ||
+            options.invoicesProof
               ? databaseProofCredentials.databaseName
               : "postgres",
           publishHost:
@@ -10474,7 +10730,7 @@ export async function runComposeSmoke({
       await waitForDatabaseProofReady(
         databaseProofContainer,
         postgresCredentials.admin,
-        options.databaseProof || options.customerProof
+        options.databaseProof || options.customerProof || options.invoicesProof
           ? databaseProofCredentials.databaseName
           : "postgres",
       );
@@ -10513,6 +10769,19 @@ export async function runComposeSmoke({
           recoveryProofCredentials,
           recoveryPlatformConfig,
           secretsDir,
+        );
+      } else if (options.invoicesProof) {
+        bootstrapInvoicesProofRoles(
+          databaseProofContainer,
+          postgresCredentials.admin,
+          databaseProofCredentials.databaseName,
+          databaseProofCredentials.migrator,
+          postgresCredentials.owner,
+        );
+        await applyInvoicesMigrations(
+          databaseProofContainer,
+          databaseProofCredentials.databaseName,
+          databaseProofCredentials.migrator,
         );
       } else if (options.databaseProof || options.customerProof) {
         bootstrapDatabaseProofRole(
@@ -10695,6 +10964,7 @@ export async function runComposeSmoke({
     const bindRuntimeImages = !(
       options.databaseProof ||
       options.customerProof ||
+      options.invoicesProof ||
       options.aromaBindingProof ||
       options.aromaCartProof ||
       browser ||
@@ -10742,8 +11012,10 @@ export async function runComposeSmoke({
               projectName,
               parentOwnedRuntimeImages
                 ? ownedTargets.runtimes
-                : options.databaseProof || options.customerProof
-                  ? [DATABASE_PROOF_RUNTIME]
+                : options.databaseProof ||
+                    options.customerProof ||
+                    options.invoicesProof
+                  ? [proofRuntime]
                   : options.aromaBindingProof || options.aromaCartProof
                     ? ["api-internal", "aroma-gateway"]
                     : RUNTIMES,
@@ -10825,8 +11097,8 @@ export async function runComposeSmoke({
         aromaBindingTlsObserver,
       );
     const upArguments =
-      options.databaseProof || options.customerProof
-        ? ["up", "--detach", "--wait", "--no-build", DATABASE_PROOF_RUNTIME]
+      options.databaseProof || options.customerProof || options.invoicesProof
+        ? ["up", "--detach", "--wait", "--no-build", proofRuntime]
         : options.aromaBindingProof || options.aromaCartProof
           ? [
               "up",
@@ -10897,6 +11169,7 @@ export async function runComposeSmoke({
         requireComplete: !(
           options.databaseProof ||
           options.customerProof ||
+          options.invoicesProof ||
           options.aromaBindingProof ||
           options.aromaCartProof
         ),
@@ -10905,6 +11178,7 @@ export async function runComposeSmoke({
     const rows =
       options.databaseProof ||
       options.customerProof ||
+      options.invoicesProof ||
       options.aromaBindingProof ||
       options.aromaCartProof
         ? new Map(
@@ -11245,6 +11519,19 @@ export async function runComposeSmoke({
         boundedLogLines: 200,
         redacted: true,
       };
+    } else if (options.invoicesProof) {
+      const row = rows.get(INVOICES_PROOF_RUNTIME);
+      assert.ok(row, `${INVOICES_PROOF_RUNTIME} is absent from Compose ps`);
+      assert.equal(row.State, "running", "invoices-service is not running");
+      assert.equal(row.Health, "healthy", "invoices-service is not healthy");
+      assertInvoicesSchema(
+        databaseProofContainer,
+        databaseProofCredentials.admin,
+        databaseProofCredentials.databaseName,
+        databaseProofCredentials.owner,
+      );
+      assertInvoicesRuntimeHealth(row);
+      await assertInvoicesDatabaseDown(row, databaseProofContainer);
     } else if (options.databaseProof) {
       const row = rows.get(DATABASE_PROOF_RUNTIME);
       assert.ok(row, `${DATABASE_PROOF_RUNTIME} is absent from Compose ps`);
@@ -11779,25 +12066,36 @@ export async function runComposeSmoke({
       runtimes:
         options.aromaBindingProof || options.aromaCartProof
           ? ["api-internal", "aroma-gateway"]
-          : options.databaseProof || options.customerProof
+          : options.databaseProof ||
+              options.customerProof ||
+              options.invoicesProof
             ? 1
             : RUNTIMES.length,
       nativeIngress:
-        options.databaseProof || options.customerProof
+        options.databaseProof || options.customerProof || options.invoicesProof
           ? undefined
           : "edge-nginx",
       kafka:
         options.aromaBindingProof || options.aromaCartProof
           ? false
-          : !(options.databaseProof || options.customerProof),
+          : !(
+              options.databaseProof ||
+              options.customerProof ||
+              options.invoicesProof
+            ),
       kafkaSupplyChain: verifiedKafka,
       kafkaCompatibility:
         options.aromaBindingProof || options.aromaCartProof
           ? false
-          : !(options.databaseProof || options.customerProof),
+          : !(
+              options.databaseProof ||
+              options.customerProof ||
+              options.invoicesProof
+            ),
       ephemeralKafkaBroker: !(
         options.databaseProof ||
         options.customerProof ||
+        options.invoicesProof ||
         options.aromaBindingProof ||
         options.aromaCartProof
       ),
@@ -11805,6 +12103,7 @@ export async function runComposeSmoke({
         options.stubSecrets ||
         options.databaseProof ||
         options.customerProof ||
+        options.invoicesProof ||
         (options.recoveryProof && !externalRecovery) ||
         options.aromaBindingProof ||
         options.aromaCartProof
@@ -11813,7 +12112,9 @@ export async function runComposeSmoke({
       kafkaRetention:
         options.aromaBindingProof || options.aromaCartProof
           ? undefined
-          : options.databaseProof || options.customerProof
+          : options.databaseProof ||
+              options.customerProof ||
+              options.invoicesProof
             ? undefined
             : kafkaRetention,
       kafkaNamespaceInventory,
@@ -11862,7 +12163,11 @@ export async function runComposeSmoke({
       telemetry:
         options.aromaBindingProof || options.aromaCartProof
           ? false
-          : !(options.databaseProof || options.customerProof),
+          : !(
+              options.databaseProof ||
+              options.customerProof ||
+              options.invoicesProof
+            ),
       healthEndpoints: options.customerProof
         ? []
         : ["/health/live", "/health/ready", "/metrics"],
@@ -11870,11 +12175,13 @@ export async function runComposeSmoke({
         options.stubSecrets ||
         options.databaseProof ||
         options.customerProof ||
+        options.invoicesProof ||
         options.aromaBindingProof ||
         options.aromaCartProof,
       dbIntegrationProof:
         options.databaseProof ||
         options.customerProof ||
+        options.invoicesProof ||
         (options.recoveryProof && !browserHook) ||
         options.aromaBindingProof ||
         options.aromaCartProof,
@@ -11882,6 +12189,7 @@ export async function runComposeSmoke({
       hostPublish:
         options.databaseProof ||
         options.customerProof ||
+        options.invoicesProof ||
         options.aromaBindingProof ||
         options.aromaCartProof
           ? []

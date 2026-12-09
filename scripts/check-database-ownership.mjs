@@ -112,6 +112,15 @@ export async function checkDatabaseOwnership(root = REPO_ROOT) {
   const declaredMigrationPaths = new Set(
     databases.map((database) => database.migrationPath),
   );
+  // W2-владельцы объявлены в platform/wave-2-runtime-profile.json: launch-манифест
+  // остаётся неизменным, а путь миграций W2 обязан совпадать с этим объявлением.
+  const wave2Path = join(root, "platform/wave-2-runtime-profile.json");
+  if (existsSync(wave2Path)) {
+    const wave2 = await readJson(wave2Path);
+    for (const runtime of wave2.runtimes ?? [])
+      if (typeof runtime?.database?.migrationPath === "string")
+        declaredMigrationPaths.add(runtime.database.migrationPath);
+  }
   for (const path of (await walk(join(root, "apps"))).filter((value) =>
     value.endsWith(".sql"),
   )) {

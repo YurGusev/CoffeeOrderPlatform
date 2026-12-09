@@ -317,6 +317,21 @@ importers:
         specifier: workspace:*
         version: link:../../packages/platform-security
 
+  apps/invoices-service:
+    dependencies:
+      "@coffee-platform/database":
+        specifier: workspace:*
+        version: link:../../packages/platform-database
+      "@coffee-platform/inbox":
+        specifier: workspace:*
+        version: link:../../packages/platform-inbox
+      "@coffee-platform/outbox":
+        specifier: workspace:*
+        version: link:../../packages/platform-outbox
+      "@coffee-platform/runtime":
+        specifier: workspace:*
+        version: link:../../packages/platform-runtime
+
   apps/orders-aroma-preparation:
     dependencies:
       "@coffee-platform/config":

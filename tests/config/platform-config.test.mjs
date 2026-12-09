@@ -1514,7 +1514,7 @@ void test("NGINX reference admission retains 512 streams and a separate full pro
   const routes = readRoutes(spec);
   const previewPath = "/api/client-v1/pricing/catalog-preview";
   const listOrdersPath = "/api/client-v1/orders";
-  assert.equal(routes.length, 13);
+  assert.equal(routes.length, 18);
   assert.deepEqual(
     routes.find((route) => route.path === previewPath),
     { path: previewPath, method: "POST" },
@@ -1522,6 +1522,17 @@ void test("NGINX reference admission retains 512 streams and a separate full pro
   assert.deepEqual(
     routes.find((route) => route.path === listOrdersPath),
     { path: listOrdersPath, method: "GET" },
+  );
+  assert.deepEqual(
+    routes.find(
+      (route) =>
+        route.path ===
+        "/api/client-v1/catalog/products/{productRef}/variants/{variantRef}",
+    ),
+    {
+      path: "/api/client-v1/catalog/products/{productRef}/variants/{variantRef}",
+      method: "GET",
+    },
   );
   const missingPreview = structuredClone(spec);
   delete missingPreview.paths[previewPath];
@@ -1778,8 +1789,16 @@ void test("GREEN: launch inventory is 14 Node runtimes plus native nginx with em
     ),
   );
   assert.equal(RUNTIME_NAMES.length, 14);
+  // Launch inventory заморожен на 14 ролях; W2-роль объявлена отдельно и не
+  // входит в launch-набор (docs/wave-2/02_RUNTIME_TOPOLOGY.md).
+  const w2ServiceNames = Object.keys(platform.services).filter(
+    (name) => !RUNTIME_NAMES.includes(name),
+  );
+  assert.deepEqual(w2ServiceNames, ["invoices-service"]);
   assert.deepEqual(
-    Object.keys(platform.services).sort(),
+    Object.keys(platform.services)
+      .filter((name) => RUNTIME_NAMES.includes(name))
+      .sort(),
     [...RUNTIME_NAMES].sort(),
   );
   assert.deepEqual(
@@ -1807,6 +1826,8 @@ void test("GREEN: launch inventory is 14 Node runtimes plus native nginx with em
   assert.deepEqual(edgePermissions.allowNet, []);
   const nodePermissionManifests =
     await validateAllPermissionManifests(REPO_ROOT);
+  // validateAllPermissionManifests читает launch-политику: W2-манифест
+  // проверяет scripts/check-wave-2-topology.mjs, а не launch-инвентарь.
   assert.equal(nodePermissionManifests.length, 14);
   assert.equal(
     nodePermissionManifests.some(({ runtime }) => runtime === "edge-nginx"),

@@ -31,7 +31,9 @@ import {
   launchKafkaPhysicalName,
   launchKafkaLogicalTopic,
   loadPlatformConfigWithSource,
+  RUNTIME_NAMES,
   verifyLaunchConfigBytes,
+  WAVE2_RUNTIME_NAMES,
 } from "../../platform-config/dist/index.js";
 import {
   correlationHeaders,
@@ -136,7 +138,10 @@ void test("config rejects unknown keys and requires the exact runtime set", () =
   source.verification.databaseIsolation.enabled = false;
   source.verification.kafkaNamespaceIsolation = false;
   const parsed = parsePlatformConfig(source);
-  assert.equal(Object.keys(parsed.services).length, 14);
+  assert.deepEqual(
+    Object.keys(parsed.services).sort(),
+    [...RUNTIME_NAMES, ...WAVE2_RUNTIME_NAMES].sort(),
+  );
   assert.equal(parsed.databaseIsolation.enabled, false);
   assert.equal(parsed.kafkaNamespaceIsolation, false);
   assert.equal(parsed.services.web, undefined);
@@ -7368,7 +7373,11 @@ void test("OrderStore SQL boundary creates a draft, reads its card, and replays 
     }
     if (sql.startsWith("INSERT INTO orders.order_history"))
       return { rows: [], rowCount: 1, command: "INSERT" };
-    if (sql.includes("FROM orders.orders WHERE order_ref=$1 FOR SHARE")) {
+    if (
+      sql.includes("FROM orders.orders WHERE order_ref=$1") &&
+      sql.includes("deleted_at IS NULL") &&
+      sql.includes("FOR SHARE")
+    ) {
       assert.equal(values[0], order?.order_ref);
       return {
         rows:
@@ -7725,8 +7734,9 @@ void test("OrderStore item and confirm commands persist versioned facts once and
         command: "SELECT",
       };
     if (
-      sql.includes("orders.orders WHERE order_ref=$1 FOR UPDATE") ||
-      sql.includes("orders.orders WHERE order_ref=$1 FOR SHARE")
+      sql.includes("orders.orders WHERE order_ref=$1") &&
+      sql.includes("deleted_at IS NULL") &&
+      (sql.includes("FOR UPDATE") || sql.includes("FOR SHARE"))
     ) {
       assert.equal(values[0], orderRef);
       return { rows: [{ ...order }], rowCount: 1, command: "SELECT" };

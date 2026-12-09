@@ -11,7 +11,7 @@ import {
 } from "../packages/platform-config/src/index.ts";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const NODE_RUNTIMES = [
+export const NODE_RUNTIMES = [
   "edge-gateway",
   "api-public",
   "api-internal",
@@ -28,6 +28,10 @@ const NODE_RUNTIMES = [
   "realtime-gateway",
 ];
 const DEPLOYABLE_RUNTIMES = [...NODE_RUNTIMES, "edge-nginx"];
+/** W2-роли, включённые аддитивно; launch-профиль и launch-ownership не меняются. */
+const WAVE2_RUNTIME_NAMES = ["invoices-service"];
+/** Все Node-роли, объявленные в platform.yaml (launch + W2). */
+const CONFIG_RUNTIMES = [...NODE_RUNTIMES, ...WAVE2_RUNTIME_NAMES];
 const KAFKA_TOPICS = [
   "coffee.catalog.snapshot.v1",
   "coffee.catalog.mapping.v2",
@@ -267,6 +271,16 @@ const SERVICE_BASELINE = {
     pool: null,
     terminalTimeoutMs: null,
     transactionTimeoutMs: null,
+  },
+  "invoices-service": {
+    port: 4105,
+    replicas: 1,
+    deadlineMs: 2000,
+    concurrency: 100,
+    database: "coffee_platform_invoices",
+    pool: 4,
+    terminalTimeoutMs: 2000,
+    transactionTimeoutMs: 10000,
   },
 };
 
@@ -683,11 +697,17 @@ export async function loadPlatformConfig(
       "CONFIG-CONTAINER-LIMITS",
       "realtime must retain its accepted 2 CPU / 512 MiB bound",
     );
-  exactSet(config.services, NODE_RUNTIMES, "platform.yaml Node services");
+  exactSet(config.services, CONFIG_RUNTIMES, "platform.yaml Node services");
   checkKafkaConfiguration(config);
   try {
+    // Launch admission budget остаётся frozen: capacity W2-владельцев и
+    // общий postgres budget расширяет #77, а не отдельная p2-карточка.
     assertDatabaseAdmissionBudget({
-      services: config.services,
+      services: Object.fromEntries(
+        Object.entries(config.services).filter(([runtime]) =>
+          NODE_RUNTIMES.includes(runtime),
+        ),
+      ),
       postgres: config.postgres,
       localIdentity: config.localIdentity,
     });
@@ -820,6 +840,7 @@ export async function loadPlatformConfig(
         fail("CONFIG-SECRET-REF", `${runtime}.${ref}: invalid secretRef`);
     }
   }
+  await checkWave2Services(config, root, catalogByName);
   try {
     parsePlatformConfig(config);
   } catch (error) {
@@ -828,6 +849,75 @@ export async function loadPlatformConfig(
     throw error;
   }
   return config;
+}
+
+async function checkWave2Services(config, root, catalogByName) {
+  const profile = await readJson(
+    join(root, "platform/wave-2-runtime-profile.json"),
+  );
+  if (!Array.isArray(profile.runtimes))
+    fail("CONFIG-W2-RUNTIME", "wave-2 runtime profile: runtimes отсутствует");
+  const profileByName = new Map(
+    profile.runtimes.map((runtime) => [runtime.name, runtime]),
+  );
+  exactSet(
+    Object.fromEntries(profileByName),
+    WAVE2_RUNTIME_NAMES,
+    "wave-2 runtime profile",
+  );
+  for (const runtime of WAVE2_RUNTIME_NAMES) {
+    const configured = config.services[runtime];
+    const authority = profileByName.get(runtime);
+    if (!configured || !authority)
+      fail("CONFIG-W2-RUNTIME", `${runtime}: отсутствует запись authority`);
+    if (catalogByName.has(runtime))
+      fail(
+        "CONFIG-W2-RUNTIME",
+        `${runtime}: W2-роль не входит в launch service catalog`,
+      );
+    if (
+      JSON.stringify(sorted(configured.secretRefs)) !==
+      JSON.stringify(sorted(authority.secretRefs))
+    )
+      fail(
+        "CONFIG-W2-RUNTIME",
+        `${runtime}: secretRefs differ from wave-2 runtime profile`,
+      );
+    if (
+      configured.database !== authority.database?.name ||
+      configured.transportMode !== authority.transportMode
+    )
+      fail(
+        "CONFIG-W2-RUNTIME",
+        `${runtime}: database/transportMode differ from wave-2 runtime profile`,
+      );
+    const baseline = SERVICE_BASELINE[runtime];
+    if (
+      configured.listen.port !== baseline.port ||
+      configured.deadlineMs !== baseline.deadlineMs ||
+      configured.concurrency !== baseline.concurrency ||
+      configured.replicas !== baseline.replicas ||
+      (configured.dbPool?.max ?? null) !== baseline.pool ||
+      (configured.dbPool?.maxWaiting ?? 0) !== (baseline.maxWaiting ?? 0) ||
+      (configured.dbPool?.terminalTimeoutMs ?? null) !==
+        baseline.terminalTimeoutMs ||
+      (configured.dbPool?.transactionTimeoutMs ?? null) !==
+        baseline.transactionTimeoutMs
+    )
+      fail(
+        "CONFIG-W2-RUNTIME",
+        `${runtime}: listen/deadline/concurrency/pool differs from W2 baseline`,
+      );
+    if (
+      configured.kafka.producers.length > 0 ||
+      configured.kafka.consumers.length > 0 ||
+      configured.outbound.length > 0
+    )
+      fail(
+        "CONFIG-W2-RUNTIME",
+        `${runtime}: p2 skeleton не имеет Kafka-рёбер и outbound-вызовов`,
+      );
+  }
 }
 
 export async function validateEncryptedSecretsDocument(
@@ -889,7 +979,10 @@ export async function checkPlatformConfig(root = REPO_ROOT) {
   }
   const secrets = await loadEncryptedSecrets(root);
   const environment = secrets.environments[config.environment];
-  for (const [runtime, service] of Object.entries(config.services)) {
+  // Launch-контракт секретов остаётся строгим; W2-секреты (postgres.invoices,
+  // serviceTransportKeys.invoices-service) материализует #77 вместе с БД/ролями.
+  for (const runtime of NODE_RUNTIMES) {
+    const service = config.services[runtime];
     for (const ref of service.secretRefs) {
       if (secretValueAt(environment, ref) === undefined)
         fail(

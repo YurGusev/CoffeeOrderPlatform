@@ -1292,3 +1292,48 @@ services:
         workers: false,
       }
     mutationCapability: false
+
+  invoices-service:
+    transportMode: mtls
+    listen: { host: 0.0.0.0, port: 4105 }
+    health: *health
+    deadlineMs: 2000
+    deadlineProfiles: { defaultMs: 2000 }
+    concurrency: 100
+    replicas: 1
+    dbPool:
+      {
+        max: 4,
+        checkoutTimeoutMs: 250,
+        lockTimeoutMs: 250,
+        interactiveStatementTimeoutMs: 1500,
+        backgroundStatementTimeoutMs: 5000,
+        terminalTimeoutMs: 2000,
+        transactionTimeoutMs: 10000,
+        idleTimeoutMs: 30000,
+        maxLifetimeMs: 1800000,
+      }
+    database: coffee_platform_invoices
+    kafka: { producers: [], consumers: [] }
+    outbound: []
+    secretRefs:
+      [
+        postgres.invoices,
+        security.serviceTransportKeys.invoices-service,
+        telemetry.exporterToken,
+      ]
+    permissions:
+      {
+        manifest: config/permissions/invoices-service.json,
+        net: [coffee_postgres:5432],
+        fsRead:
+          [
+            /app/config/platform.yaml,
+            /app/dist,
+            /run/secrets/coffee-platform.yaml,
+          ],
+        fsWrite: [],
+        childProcess: false,
+        workers: false,
+      }
+    mutationCapability: false

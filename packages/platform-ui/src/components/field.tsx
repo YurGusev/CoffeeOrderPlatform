@@ -19,6 +19,7 @@ export type FieldProps = Omit<
   errorMessage?: string;
   isInvalid?: boolean;
   label: string;
+  placeholder?: string;
   ref?: Ref<HTMLInputElement>;
 };
 
@@ -28,6 +29,7 @@ export function Field({
   errorMessage,
   isInvalid,
   label,
+  placeholder,
   ref,
   ...props
 }: FieldProps): ReactElement {
@@ -47,7 +49,10 @@ export function Field({
       >
         {label}
       </Label>
-      <Input {...(ref ? { ref } : {})} />
+      <Input
+        {...(ref ? { ref } : {})}
+        {...(placeholder === undefined ? {} : { placeholder })}
+      />
       {description ? (
         <Text
           className="text-[12px] text-muted"

@@ -13,6 +13,11 @@
       "minItems": 5,
       "maxItems": 5,
       "items": { "$ref": "#/$defs/database" }
+    },
+    "wave2Databases": {
+      "type": "array",
+      "maxItems": 1,
+      "items": { "$ref": "#/$defs/wave2Database" }
     }
   },
   "$defs": {
@@ -40,6 +45,22 @@
         "runtimeRoles": {
           "type": "array",
           "minItems": 1,
+          "items": { "$ref": "#/$defs/runtimeRole" }
+        }
+      }
+    },
+    "wave2Database": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "schema", "migratorRole", "runtimeRoles"],
+      "properties": {
+        "name": { "const": "coffee_platform_invoices" },
+        "schema": { "const": "invoices" },
+        "migratorRole": { "const": "coffee_invoices_migrator" },
+        "runtimeRoles": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 1,
           "items": { "$ref": "#/$defs/runtimeRole" }
         }
       }
@@ -94,7 +115,10 @@
                 "currency",
                 "confirmed_at",
                 "updated_at",
-                "last_modified_by_actor_ref"
+                "last_modified_by_actor_ref",
+                "deleted_at",
+                "deleted_by_actor_ref",
+                "deletion_reason"
               ]
             },
             "convergence_work": {

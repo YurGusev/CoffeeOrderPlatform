@@ -138,7 +138,10 @@
               "currency",
               "confirmed_at",
               "updated_at",
-              "last_modified_by_actor_ref"
+              "last_modified_by_actor_ref",
+              "deleted_at",
+              "deleted_by_actor_ref",
+              "deletion_reason"
             ]
           }
         },
@@ -237,6 +240,31 @@
             "provider_source_offers": ["SELECT", "INSERT"],
             "provider_export_offers": ["SELECT", "INSERT"],
             "provider_offer_bindings": ["SELECT", "INSERT"]
+          }
+        }
+      ]
+    }
+  ],
+  "wave2Databases": [
+    {
+      "name": "coffee_platform_invoices",
+      "schema": "invoices",
+      "migratorRole": "coffee_invoices_migrator",
+      "runtimeRoles": [
+        {
+          "runtime": "invoices-service",
+          "role": "coffee_invoices_api_rw",
+          "temporaryTables": true,
+          "tables": {
+            "invoices": ["SELECT", "INSERT", "UPDATE"],
+            "invoice_headers": ["SELECT", "INSERT", "UPDATE"],
+            "invoice_header_observations": ["SELECT", "INSERT"],
+            "allocations": ["SELECT", "INSERT", "UPDATE"],
+            "revisions": ["SELECT", "INSERT"],
+            "review": ["SELECT", "INSERT", "UPDATE"],
+            "inbox_messages": ["SELECT", "INSERT", "UPDATE"],
+            "inbox_quarantine": ["SELECT", "INSERT"],
+            "outbox_messages": ["SELECT", "INSERT", "UPDATE"]
           }
         }
       ]

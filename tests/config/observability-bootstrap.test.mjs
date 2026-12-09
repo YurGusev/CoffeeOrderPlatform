@@ -44,6 +44,7 @@ import {
   loadPlatformConfig,
   loadServiceCatalog,
 } from "../../scripts/config-lib.mjs";
+import { RUNTIME_NAMES } from "../../packages/platform-config/src/index.ts";
 import {
   assertTelemetryNetworks,
   createCollectorConfig,
@@ -1871,12 +1872,7 @@ void test("development preparation preserves existing secrets and refreshes only
       await assert.rejects(stat(join(scopedDir, "kafka", name)), {
         code: "ENOENT",
       });
-    const roles = [
-      ...Object.keys(config.services),
-      "edge-nginx",
-      "kafka",
-      "keycloak",
-    ];
+    const roles = [...RUNTIME_NAMES, "edge-nginx", "kafka", "keycloak"];
     const product = roles.map((service, index) => ({
       service,
       containerId: (index + 1).toString(16).padStart(64, "0"),
@@ -2898,8 +2894,8 @@ void test("development transport renewal preserves authority and all other secre
       certificatePem: caPem,
       privateKeyPem: caKeyPem,
     });
-    const config = await loadPlatformConfig(fixture.root);
-    const runtimes = [...Object.keys(config.services), "edge-nginx"];
+    await loadPlatformConfig(fixture.root);
+    const runtimes = [...RUNTIME_NAMES, "edge-nginx"];
     assert.equal(runtimes.length, 15);
     for (const runtime of runtimes) {
       const certPem = await issue(
@@ -4100,7 +4096,8 @@ void test("config-bootstrap validates the synthetic encrypted config without dec
     current[parts.at(-1)] = value;
   };
   for (const environment of Object.values(encrypted.environments)) {
-    for (const service of Object.values(platform.services)) {
+    for (const [runtime, service] of Object.entries(platform.services)) {
+      if (!RUNTIME_NAMES.includes(runtime)) continue;
       for (const ref of service.secretRefs) {
         if (valueAtPath(environment, ref) !== undefined) continue;
         if (ref.startsWith("security.serviceVerificationKeys.")) {
@@ -12394,7 +12391,7 @@ function syntheticEncryptedSecrets() {
   const recipients = [
     "age19nj28zyvv2epe64gfexkzasguc2dh596dj5z5fvrlu58lsp2sqxqzk93wh",
     "age1cehh5tuxnuqq2sq8ekz2tzym8fmn9gdepngud6dakt7nnvfd63qsajm2cr",
-    "age1aqtw0rf374l6kys2y34jfqfc0sfd3z8dzrfkc4cy92ktxjkvfsgq0u6y4f",
+    "age15x3rqhhnw0euyrauzzrj93g0mftkdpgqy65cy44fn0g2zgqq3a0s7m3zaw",
   ];
   const schema = JSON.parse(
     readFileSync(`${REPO_ROOT}/secrets/platform-secrets.schema.json`, "utf8"),

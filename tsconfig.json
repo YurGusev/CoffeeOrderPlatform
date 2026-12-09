@@ -42,6 +42,7 @@
     { "path": "apps/aroma-convergence" },
     { "path": "apps/aroma-gateway" },
     { "path": "apps/realtime-gateway" },
+    { "path": "apps/invoices-service" },
     { "path": "apps/tasty-gateway" }
   ]
 }

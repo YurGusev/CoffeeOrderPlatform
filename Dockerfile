@@ -239,6 +239,7 @@ ENV RUNTIME_NAME=${RUNTIME}
 COPY --from=build /runtime ./
 COPY config ./config
 COPY platform/launch-v1-connectivity-policy.json ./platform/launch-v1-connectivity-policy.json
+COPY platform/wave-2-runtime-profile.json platform/wave-2-connectivity-policy.json ./platform/
 COPY scripts/permission-audit.mjs scripts/permission-enforce.mjs ./scripts/
 
 USER node

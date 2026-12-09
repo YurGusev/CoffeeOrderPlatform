@@ -50,6 +50,7 @@ const card = {
 };
 function setup(t, permission = "orders:create", overrides = {}) {
   const calls = [];
+  const signCalls = [];
   const appPromise = createRuntime({
     name: "orders-http-test",
     host: "127.0.0.1",
@@ -73,7 +74,10 @@ function setup(t, permission = "orders:create", overrides = {}) {
           operationId: operation,
           correlationId: cid,
         })),
-      signInternalDelegation: () => "fixture-delegation",
+      signInternalDelegation: (request) => {
+        signCalls.push(request);
+        return "fixture-delegation";
+      },
       owner: {
         store: {
           async precheck(...args) {
@@ -103,6 +107,24 @@ function setup(t, permission = "orders:create", overrides = {}) {
             calls.push(["listOrders", ...args]);
             if (overrides.listOrdersError) throw overrides.listOrdersError;
             return overrides.listOrdersResult ?? orderPage;
+          },
+          async customerStats(...args) {
+            calls.push(["customerStats", ...args]);
+            if (overrides.customerStatsError)
+              throw overrides.customerStatsError;
+            if (typeof overrides.customerStatsResult === "function")
+              return overrides.customerStatsResult(...args);
+            return (
+              overrides.customerStatsResult ?? {
+                items: args[0].map((customerRef) => ({
+                  customerRef,
+                  orderCount: 0,
+                  orderTotals: [],
+                  lastOrderAt: null,
+                })),
+                missingRefs: [],
+              }
+            );
           },
           async createDraft(...args) {
             calls.push(["createDraft", ...args]);
@@ -138,6 +160,10 @@ function setup(t, permission = "orders:create", overrides = {}) {
           },
         },
         customer: {
+          async getExistence(...args) {
+            calls.push(["getExistence", ...args]);
+            return overrides.existenceResult ?? new Set(args[0].customerRefs);
+          },
           async getOrderInput(...args) {
             calls.push(["customer", ...args]);
             if (overrides.customerError) throw overrides.customerError;
@@ -160,13 +186,17 @@ function setup(t, permission = "orders:create", overrides = {}) {
     });
     await app.runtimeController.start();
     t.after(() => app.runtimeController.closeRuntime("SIGTERM"));
-    return { app, calls };
+    return { app, calls, signCalls };
   });
 }
 const headers = () => ({
   "x-correlation-id": cid,
   "x-actor-context": "signed",
   "idempotency-key": randomUUID(),
+});
+const readHeaders = () => ({
+  "x-correlation-id": cid,
+  "x-actor-context": "signed",
 });
 void test("Orders readiness fails closed when required InternalApi is down and recovers", async (t) => {
   let reachable = false;
@@ -875,6 +905,69 @@ void test("orders list route parses filters and returns one page", async (t) => 
   assert.equal(calls[0][2], null);
   assert.equal(calls[0][3], 2);
   assert.equal(typeof calls[0][4], "string");
+});
+
+void test("orders customer stats route verifies existence, aggregates owner data and reports missing refs", async (t) => {
+  const customerRef = "cus_01ARZ3NDEKTSV4RRFFQ69G5FAV";
+  const missingRef = "cus_01ARZ3NDEKTSV4RRFFQ69G5FAW";
+  const stats = {
+    customerRef,
+    orderCount: 3,
+    orderTotals: [{ currency: "RUB", totalMinor: "1700" }],
+    lastOrderAt: "2026-09-03T23:59:59.999999Z",
+  };
+  const { app, calls, signCalls } = await setup(t, "orders:read:any", {
+    existenceResult: new Set([customerRef]),
+    customerStatsResult: { items: [stats], missingRefs: [] },
+  });
+  const response = await app.inject({
+    method: "GET",
+    url: `/api/client-v1/orders/customer-stats?customerRef=${customerRef}&customerRef=${missingRef}`,
+    headers: readHeaders(),
+  });
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(response.json(), {
+    items: [stats],
+    missingRefs: [missingRef],
+  });
+  assert.equal(response.headers["cache-control"], "no-store");
+  assert.deepEqual(
+    calls.map((call) => call[0]),
+    ["getExistence", "customerStats"],
+  );
+  assert.deepEqual(calls[0][1].customerRefs, [customerRef, missingRef]);
+  assert.deepEqual(calls[1][1], [customerRef]);
+  assert.equal(typeof calls[1][2].correlationId, "string");
+  assert.equal(signCalls.length, 1);
+  assert.equal(signCalls[0].operationId, "getCustomerExistence");
+  assert.equal(signCalls[0].correlationId, cid);
+  assert.equal(typeof signCalls[0].deadlineUtc, "string");
+});
+
+void test("orders customer stats route returns 404 for an unknown single ref and requires orders:read:any", async (t) => {
+  const customerRef = "cus_01ARZ3NDEKTSV4RRFFQ69G5FAV";
+  const unknown = await setup(t, "orders:read:any", {
+    existenceResult: new Set(),
+  });
+  const notFound = await unknown.app.inject({
+    method: "GET",
+    url: `/api/client-v1/orders/customer-stats?customerRef=${customerRef}`,
+    headers: readHeaders(),
+  });
+  assert.equal(notFound.statusCode, 404);
+  assert.equal(notFound.json().code, "CUSTOMER_NOT_FOUND");
+  assert.deepEqual(
+    unknown.calls.map((call) => call[0]),
+    ["getExistence"],
+  );
+  const denied = await setup(t, "orders:read");
+  const forbidden = await denied.app.inject({
+    method: "GET",
+    url: `/api/client-v1/orders/customer-stats?customerRef=${customerRef}`,
+    headers: readHeaders(),
+  });
+  assert.equal(forbidden.statusCode, 403);
+  assert.deepEqual(denied.calls, []);
 });
 
 void test("orders list route rejects invalid filters, cursor and permission", async (t) => {

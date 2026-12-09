@@ -1,0 +1,17 @@
+{
+  "expectCode": "W2-LAUNCH-OVERLAP",
+  "overrides": {
+    "platform/launch-v1-runtime-profile.json": {
+      "patch": [
+        {
+          "pointer": "/runtimes/-",
+          "value": {
+            "name": "invoices-service",
+            "owner": "invoices",
+            "sourceRoot": "apps/invoices-service"
+          }
+        }
+      ]
+    }
+  }
+}

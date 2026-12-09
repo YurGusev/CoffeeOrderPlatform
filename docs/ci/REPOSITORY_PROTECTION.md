@@ -12,7 +12,7 @@
 | Субъект | Роль | Права | Ограничения |
 |---|---|---|---|
 | `YurGusev` | владелец, единственный human-approver инфраструктуры | admin репозитория | применяет настройки после согласования; не может слить собственный PR без второго human-approver |
-| `coffee-platform-agent` | исполнитель | fork `coffee-platform-agent/CoffeeOrderPlatform`, ветки только в fork | не collaborator базового репозитория, без write, без секретов и без доступа к runner `coffee-local` |
+| `coffee-platform-agent` | исполнитель | fork `coffee-platform-agent/CoffeeOrderPlatform`, ветки только в fork | не collaborator базового репозитория, без write, без секретов и без доступа к раннерам и секретам базового репозитория |
 | `github-actions[bot]` | исполнитель проверок | только права, объявленные блоком `permissions` workflow | права не наследуются от репозитория |
 
 ## 2. Ruleset `develop-protection`

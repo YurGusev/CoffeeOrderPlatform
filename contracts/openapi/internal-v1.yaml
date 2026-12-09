@@ -11,6 +11,33 @@ tags:
   - name: catalog
   - name: pricing
   - name: aroma
+x-kafka-operations:
+  - messageType: InvoiceMaterializationRequested.v1
+    topic: coffee.invoices.commands.v1
+    kind: command
+    key: checkoutSnapshotRef
+    owner: invoices-service
+    producers: [orders-checkout-worker]
+    consumers: [invoices-command-handler]
+    idempotency: checkoutSnapshotRef
+    replayPolicy: command-idempotent-controlled
+    delivery: at-least-once-with-inbox
+    manifestSchema: checkout-allocation-manifest.v1
+    schema:
+      $ref: ../schemas/events/invoice-materialization-requested.v1.schema.json
+  - messageType: InvoiceOrderAllocationsChanged.v1
+    topic: coffee.invoices.events.v1
+    kind: event
+    key: invoiceRef
+    owner: invoices-service
+    producers: [invoices-command-handler]
+    consumers: [orders-invoice-events]
+    idempotency: invoiceRef+sequence
+    replayPolicy: consumer-specific
+    delivery: outbox
+    projection: full-snapshot-per-invoice-sequence
+    schema:
+      $ref: ../schemas/events/invoice-order-allocations-changed.v1.schema.json
 paths:
   /api/internal-v1/customers/{customerRef}/order-input:
     parameters:
@@ -50,6 +77,43 @@ paths:
           $ref: "#/components/responses/ServiceDelegationInvalid"
         "404":
           $ref: "#/components/responses/CustomerNotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /api/internal-v1/customer-existence:
+    get:
+      tags: [customer]
+      operationId: getCustomerExistence
+      summary: Verify which customer references exist without exposing customer data
+      x-owner: customer-service
+      x-audience: orders-service
+      x-caller: api-internal
+      x-callers: [api-internal]
+      x-exposure: internal
+      x-auth: mTLS-and-signed-delegation
+      x-deadline: 1s
+      x-side-effects: none
+      security:
+        - serviceMTLS: []
+      parameters:
+        - $ref: "#/components/parameters/CustomerExistenceRefs"
+        - $ref: "#/components/parameters/CorrelationId"
+        - $ref: "#/components/parameters/Traceparent"
+      responses:
+        "200":
+          description: Existence per requested customer reference, in request order.
+          headers:
+            X-Correlation-ID:
+              $ref: "#/components/headers/CorrelationResponse"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CustomerExistenceResponse"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/ServiceAuthenticationRequired"
+        "403":
+          $ref: "#/components/responses/ServiceDelegationInvalid"
         "500":
           $ref: "#/components/responses/InternalError"
   /api/internal-v1/catalog/products/{productRef}/variants/{variantRef}/pricing-input:
@@ -433,6 +497,20 @@ components:
       required: true
       schema:
         $ref: "#/components/schemas/CustomerRef"
+    CustomerExistenceRefs:
+      name: customerRef
+      in: query
+      required: true
+      description: Customer reference to verify; repeat for a bounded batch. Duplicates are rejected.
+      style: form
+      explode: true
+      schema:
+        type: array
+        minItems: 1
+        maxItems: 50
+        uniqueItems: true
+        items:
+          $ref: "#/components/schemas/CustomerRef"
     ProductRef:
       name: productRef
       in: path
@@ -586,6 +664,26 @@ components:
         state:
           type: string
           enum: [Active, Inactive]
+    CustomerExistenceItem:
+      type: object
+      additionalProperties: false
+      required: [customerRef, exists]
+      properties:
+        customerRef:
+          $ref: "#/components/schemas/CustomerRef"
+        exists:
+          type: boolean
+    CustomerExistenceResponse:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            $ref: "#/components/schemas/CustomerExistenceItem"
     CatalogPricingInput:
       type: object
       additionalProperties: false

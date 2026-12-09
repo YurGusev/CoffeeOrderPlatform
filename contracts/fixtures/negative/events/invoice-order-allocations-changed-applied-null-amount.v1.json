@@ -1,0 +1,39 @@
+{
+  "envelopeVersion": "1",
+  "messageId": "msg_01ARZ3NDEKTSV4RRFFQ69G5FB1",
+  "messageType": "InvoiceOrderAllocationsChanged.v1",
+  "occurredAt": "2026-09-05T10:07:00Z",
+  "producer": "invoices-command-handler",
+  "correlationId": "88888888-8888-4888-8888-888888888888",
+  "causationId": "msg_01ARZ3NDEKTSV4RRFFQ69G5FB0",
+  "traceparent": "00-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbb-01",
+  "aggregate": {
+    "type": "Invoice",
+    "ref": "inv_01ARZ3NDEKTSV4RRFFQ69G5FA9",
+    "version": "4"
+  },
+  "payload": {
+    "invoiceRef": "inv_01ARZ3NDEKTSV4RRFFQ69G5FA9",
+    "sequence": "4",
+    "allocations": [
+      {
+        "orderRef": "ord_01ARZ3NDEKTSV4RRFFQ69G5FA0",
+        "orderItemRef": "itm_01ARZ3NDEKTSV4RRFFQ69G5FA2",
+        "allocationRef": "alc_01ARZ3NDEKTSV4RRFFQ69G5FA7",
+        "quantity": "2.000",
+        "allocatedMinor": null,
+        "currency": "RUB",
+        "allocationStatus": "Applied"
+      },
+      {
+        "orderRef": "ord_01ARZ3NDEKTSV4RRFFQ69G5FA1",
+        "orderItemRef": "itm_01ARZ3NDEKTSV4RRFFQ69G5FA3",
+        "allocationRef": "alc_01ARZ3NDEKTSV4RRFFQ69G5FA8",
+        "quantity": "1.000",
+        "allocatedMinor": null,
+        "currency": "RUB",
+        "allocationStatus": "Pending"
+      }
+    ]
+  }
+}

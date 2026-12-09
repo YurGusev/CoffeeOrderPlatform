@@ -10,7 +10,10 @@ import {
   clientV1ParameterSchemas,
   clientV1Schemas,
 } from "@coffee-platform/generated-client-v1/runtime-schemas.gen.js";
-import type { CustomerOrderInput } from "@coffee-platform/generated-internal-v1";
+import type {
+  CustomerExistenceResponse,
+  CustomerOrderInput,
+} from "@coffee-platform/generated-internal-v1";
 import { internalV1Schemas } from "@coffee-platform/generated-internal-v1/runtime-schemas.gen.js";
 
 export type {
@@ -19,7 +22,10 @@ export type {
   CustomerSearchResponse,
   CustomerSummary,
 } from "@coffee-platform/generated-client-v1";
-export type { CustomerOrderInput } from "@coffee-platform/generated-internal-v1";
+export type {
+  CustomerExistenceResponse,
+  CustomerOrderInput,
+} from "@coffee-platform/generated-internal-v1";
 
 type RuntimeSchema = AnySchema;
 type CustomerRuntimeSchemas = Readonly<{
@@ -30,6 +36,7 @@ type CustomerRuntimeSchemas = Readonly<{
   searchResponse: RuntimeSchema;
   customerRef: RuntimeSchema;
   orderInput: RuntimeSchema;
+  existenceResponse: RuntimeSchema;
   problem: RuntimeSchema;
   searchQuery: RuntimeSchema;
   idempotencyKey: RuntimeSchema;
@@ -74,6 +81,7 @@ export const customerContractSchemas: CustomerRuntimeSchemas = Object.freeze({
   searchResponse: clientV1Schemas.CustomerSearchResponse,
   customerRef: clientV1Schemas.CustomerRef,
   orderInput: internalV1Schemas.CustomerOrderInput,
+  existenceResponse: internalV1Schemas.CustomerExistenceResponse,
   problem: clientV1Schemas.ProblemDetails,
   searchQuery: {
     type: "object",
@@ -99,6 +107,9 @@ const validateSearchResponse: ValidateFunction = ajv.compile(
 );
 const validateOrderInput: ValidateFunction = ajv.compile(
   customerContractSchemas.orderInput,
+);
+const validateExistenceResponse: ValidateFunction = ajv.compile(
+  customerContractSchemas.existenceResponse,
 );
 const validateProblem: ValidateFunction = ajv.compile(
   customerContractSchemas.problem,
@@ -187,6 +198,12 @@ export function isCustomerOrderInput(
   value: unknown,
 ): value is CustomerOrderInput {
   return validateOrderInput(value) as boolean;
+}
+
+export function isCustomerExistenceResponse(
+  value: unknown,
+): value is CustomerExistenceResponse {
+  return validateExistenceResponse(value) as boolean;
 }
 
 export function isCustomerRef(value: unknown): value is string {

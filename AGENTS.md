@@ -214,14 +214,19 @@ Read-only исследование разрешено всегда. Если з�
 
 ### Тестирование
 
-На общем self-hosted `dev-machine` native builds, полный `pnpm check`, G12,
-runtime matrix, SSE qualification и полный launch используют один OS `flock`:
+Полный `pnpm check` и тяжёлые прогоны (native builds, G12, runtime matrix, SSE
+qualification, полный launch) выполняет GitHub-hosted runner `ubuntu-24.04`:
+workflow `check-hosted.yml`, версия Node — из `.node-version` (сейчас `26.8.1`).
+Требование «прогнать на пиновом рантайме» закрывает именно `check-hosted`;
+self-hosted `dev-machine` (`coffee-local`) отключён с 2026-12-01, workflow
+`check` удалён из репозитория (2026-12-08), зарегистрированных runner'ов нет.
+
+Если раннер вернут, тяжёлые прогоны снова идут через один OS `flock`:
 `${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/coffee-platform-heavy.lock`.
 Например, локальная команда: `flock --no-fork "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/coffee-platform-heavy.lock" pnpm check`.
 Supervisor может удерживать тот же lock через `fcntl.flock`; лимит выполнения
-считается после получения lock. CI отделяет ожидание до 120 минут от прежних
-30 минут install/check. Узкие unit/typecheck не требуют reservation. Перед
-тяжёлым запуском проверить также уже работающие legacy-команды: advisory lock
+считается после получения lock. Узкие unit/typecheck не требуют reservation.
+Перед тяжёлым запуском проверить также уже работающие legacy-команды: advisory lock
 не останавливает процессы, которые его не используют. Чужие процессы не завершать.
 
 - Запускать самый узкий существующий набор тестов, покрывающий изменённое

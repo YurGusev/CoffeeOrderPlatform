@@ -2,6 +2,7 @@ import type {
   CatalogProductSummary,
   CatalogSearchResponse,
   CustomerCreateRequest,
+  CustomerOrderStatsResponse,
   CustomerResponse,
   CustomerSearchResponse,
   ListOrdersData,
@@ -486,7 +487,29 @@ function encoded(ref: string): string {
   return encodeURIComponent(ref);
 }
 
+function customerStatsPath(customerRefs: readonly string[]): string {
+  const url = new URL(
+    "/api/client-v1/orders/customer-stats",
+    window.location.origin,
+  );
+  for (const customerRef of [...new Set(customerRefs)].sort())
+    url.searchParams.append("customerRef", customerRef);
+  return `${url.pathname}${url.search}`;
+}
+
 export type OrderListQuery = NonNullable<ListOrdersData["query"]>;
+
+export type CatalogSearchInput = Readonly<{
+  availability?: CatalogProductSummary["availability"] | "";
+  categoryCode?: string;
+  cursor?: string;
+  family?: "coffee" | "tea";
+  includeCounts?: true;
+  limit?: "20" | "50";
+  mappedOnly?: true;
+  q: string;
+  supplierDiscountBasisPoints?: "1000" | "3500";
+}>;
 
 export const api = {
   getSession: (signal?: AbortSignal): Promise<BrowserSession> =>
@@ -529,28 +552,34 @@ export const api = {
       path: "/api/client-v1/customers",
       schema: clientSchemas["CustomerResponse"],
     }),
-  searchCatalog: (
-    query: string,
-    availability: CatalogProductSummary["availability"] | "",
-    supplierDiscountBasisPoints: "1000" | "3500" | undefined,
-    cursor?: string,
+  getCustomerOrderStats: (
+    customerRefs: readonly string[],
     signal?: AbortSignal,
-    mappedOnly?: true,
-    categoryCode?: string,
-    family?: "coffee" | "tea",
+  ): Promise<CustomerOrderStatsResponse> =>
+    request({
+      expected: [200],
+      method: "GET",
+      path: customerStatsPath(customerRefs),
+      schema: clientSchemas["CustomerOrderStatsResponse"],
+      ...(signal ? { signal } : {}),
+    }),
+  searchCatalog: (
+    input: CatalogSearchInput,
+    signal?: AbortSignal,
   ): Promise<CatalogSearchResponse> =>
     request({
       expected: [200],
       method: "GET",
       path: search("/api/client-v1/catalog/products", {
-        availability: availability || undefined,
-        cursor,
-        categoryCode,
-        family,
-        limit: "20",
-        mappedOnly: mappedOnly ? "true" : undefined,
-        query: query || undefined,
-        supplierDiscountBasisPoints,
+        availability: input.availability || undefined,
+        cursor: input.cursor,
+        categoryCode: input.categoryCode,
+        family: input.family,
+        includeCounts: input.includeCounts ? "true" : undefined,
+        limit: input.limit ?? "20",
+        mappedOnly: input.mappedOnly ? "true" : undefined,
+        query: input.q || undefined,
+        supplierDiscountBasisPoints: input.supplierDiscountBasisPoints,
       }),
       schema: clientSchemas["CatalogSearchResponse"],
       ...(signal ? { signal } : {}),
@@ -595,7 +624,7 @@ export const api = {
         orderRef: input.orderRef,
         customerRef: input.customerRef,
         cursor: input.cursor,
-        limit: "20",
+        limit: String(input.limit ?? 20),
       }),
       schema: clientSchemas["OrderListResponse"],
       ...(signal ? { signal } : {}),

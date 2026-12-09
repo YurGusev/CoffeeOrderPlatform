@@ -475,7 +475,32 @@ pagination и входит в signed cursor filter hash. Без фильтра �
 поставщика, а не рассчитанную применимую скидку. Обе цены, Pricing policy,
 quote и корзина от этого фильтра и отображения правил не меняются.
 
-### 6.2 Pricing input
+### 6.2 Точечное чтение варианта
+
+`GET /api/client-v1/catalog/products/{productRef}/variants/{variantRef}` —
+permission `catalog:read`, audience `api-public`, caller `edge-gateway`.
+Читает ровно одну active revision и возвращает `productRef`, `variantRef`,
+`snapshotRevision`, `availability` и `grindOptions` из
+`active_variants.grind_options`: `[{sourceGrindKeyHash, displayName}]` (SHA-256
+hex64 и display name). Пустой набор означает «помол не различается», а не
+отсутствие варианта.
+
+Известная пара с `availability=Unavailable` читается успешно с этим признаком:
+экран должен показать недоступность, а не подменить её 404. Неизвестная пара
+возвращает `404 CATALOG_PRODUCT_NOT_FOUND`; отсутствующая active metadata —
+`503 CATALOG_SNAPSHOT_INCOMPLETE`; недоступные owner/БД или невалидный ответ
+владельца — `503 CATALOG_UNAVAILABLE`. Реализация переиспользует существующее
+owner-чтение `pricingInput` без новых SQL и миграций; internal
+`pricing-input` не экспортируется и новых прав не получает.
+
+Смена помола в `PUT /api/client-v1/orders/{orderRef}/items/{itemRef}` — это
+выбор другой quote line: `itemRef` сохраняется, а `sourceGrindKeyHash` обязан
+совпасть с проверенной строкой quote. Чужой или уже занятый другой позицией
+`sourceGrindKeyHash` даёт `409 ORDER_QUOTE_SCOPE_MISMATCH` без записи; повторная
+отправка прежнего (устаревшего) hash отвергается тем же кодом. Quote по
+недоступной паре по-прежнему даёт `409 CATALOG_PRODUCT_UNAVAILABLE`.
+
+### 6.3 Pricing input
 
 `GET /api/internal-v1/catalog/products/{productRef}/variants/{variantRef}/pricing-input` доступен
 audience `pricing-service` и `aroma-convergence`. Response содержит `productRef`, `variantRef`,

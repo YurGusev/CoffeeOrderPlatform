@@ -1,0 +1,24 @@
+{
+  "$schema": "./wave-2-connectivity-policy.schema.json",
+  "schemaVersion": 1,
+  "authority": {
+    "runtimeProfile": "platform/wave-2-runtime-profile.json",
+    "topology": "docs/wave-2/02_RUNTIME_TOPOLOGY.md"
+  },
+  "activation": "wave-2",
+  "defaultPolicy": "deny",
+  "allowedServices": [
+    {
+      "runtime": "invoices-service",
+      "networks": ["coffee_internal_api", "coffee_postgres_data"],
+      "database": {
+        "name": "coffee_platform_invoices",
+        "role": "coffee_invoices_api_rw"
+      },
+      "databaseEdgesAcrossOwnersAllowed": false,
+      "allowedHostPorts": ["coffee_postgres:5432"],
+      "allowedExternalEgress": []
+    }
+  ],
+  "interactions": []
+}

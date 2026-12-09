@@ -1,0 +1,18 @@
+{
+  "expectCode": "W2-LAUNCH-DIGEST",
+  "overrides": {
+    "config/database-ownership.json": {
+      "patch": [
+        {
+          "pointer": "/runtimeClaims/-",
+          "value": {
+            "runtime": "invoices-service",
+            "database": "coffee_platform_invoices",
+            "role": "coffee_invoices_api_rw",
+            "secretRef": "postgres.invoices"
+          }
+        }
+      ]
+    }
+  }
+}
