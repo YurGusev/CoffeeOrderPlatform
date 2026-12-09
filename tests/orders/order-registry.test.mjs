@@ -91,6 +91,11 @@ void test("порядок и defaults реестра счетов", () => {
     code(() => parseInvoiceRegistryQuery({ withoutInvoice: "true" })),
     "VALIDATION_FAILED",
   );
+  // sort — только у реестра; /orders не должен молча игнорировать его.
+  assert.equal(
+    code(() => parseOrderListQuery({ sort: "createdAt:asc" })),
+    "VALIDATION_FAILED",
+  );
   assert.equal(
     code(() => parseInvoiceRegistryQuery({ limit: "0" })),
     "VALIDATION_FAILED",
@@ -132,8 +137,16 @@ void test("готовность счётной проекции: ready / lag / s
     projectionDecision({ ...facts, lastPollAt: "2026-12-09T09:50:00.000000Z" }),
     { state: "unavailable", reason: "HEALTH_STALE" },
   );
-  assert.equal(invoiceFiltersAvailable({ ...facts, lastPollAt: null }), true);
+  // Fail closed: тот же предикат, что у реестра — без heartbeat фильтры 503.
+  assert.equal(invoiceFiltersAvailable({ ...facts, lastPollAt: null }), false);
   assert.equal(invoiceFiltersAvailable({ ...facts, lagMessages: null }), true);
+  assert.equal(
+    invoiceFiltersAvailable({
+      ...facts,
+      lastPollAt: "2026-12-09T09:59:00.000000Z",
+    }),
+    false,
+  );
 });
 
 void test("фильтр заказов принимает customerRef и отклоняет неизвестные параметры", () => {

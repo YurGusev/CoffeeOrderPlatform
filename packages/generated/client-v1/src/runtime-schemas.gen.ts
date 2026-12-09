@@ -1896,6 +1896,7 @@ export const clientV1Schemas = {
           ],
           "properties": {
             "groupRef": {
+              "description": "Группа, в которой показан заказ: invoiceRef или \"no-invoice\". Заказ с несколькими счетами присутствует в каждой своей группе.",
               "type": "string",
               "minLength": 1,
               "maxLength": 64
@@ -1952,6 +1953,7 @@ export const clientV1Schemas = {
               }
             },
             "partial": {
+              "description": "true, если на странице не все заказы группы или её суммы неполные (allocations в статусе Pending/Review дают нижнюю границу).",
               "type": "boolean"
             }
           }
@@ -1968,8 +1970,9 @@ export const clientV1Schemas = {
         ],
         "properties": {
           "items": {
+            "description": "Одна строка на пару (заказ, группа). Заказ с несколькими счетами повторяется по одному разу на счёт; лимит относится к заказам страницы, поэтому строк может быть больше limit.",
             "type": "array",
-            "maxItems": 50,
+            "maxItems": 2500,
             "items": {
               "type": "object",
               "additionalProperties": false,
@@ -2340,6 +2343,7 @@ export const clientV1Schemas = {
     ],
     "properties": {
       "groupRef": {
+        "description": "Группа, в которой показан заказ: invoiceRef или \"no-invoice\". Заказ с несколькими счетами присутствует в каждой своей группе.",
         "type": "string",
         "minLength": 1,
         "maxLength": 64
@@ -2396,6 +2400,7 @@ export const clientV1Schemas = {
         }
       },
       "partial": {
+        "description": "true, если на странице не все заказы группы или её суммы неполные (allocations в статусе Pending/Review дают нижнюю границу).",
         "type": "boolean"
       }
     }
@@ -2627,8 +2632,9 @@ export const clientV1Schemas = {
     ],
     "properties": {
       "items": {
+        "description": "Одна строка на пару (заказ, группа). Заказ с несколькими счетами повторяется по одному разу на счёт; лимит относится к заказам страницы, поэтому строк может быть больше limit.",
         "type": "array",
-        "maxItems": 50,
+        "maxItems": 2500,
         "items": {
           "type": "object",
           "additionalProperties": false,

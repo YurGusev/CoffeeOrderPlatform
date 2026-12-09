@@ -45,10 +45,11 @@ export function projectionDecision(facts: ProjectionFacts): ProjectionDecision {
   return { state: "ready", reason: null };
 }
 
+/**
+ * Фильтры `/orders` доступны ровно тогда, когда реестр отдаёт `ready`:
+ * один предикат для обоих чтений, чтобы `/orders?invoiceRef` не отвечал 200,
+ * пока `/order-registry/invoices` отвечает 503 (health-stale тоже fail closed).
+ */
 export function invoiceFiltersAvailable(facts: ProjectionFacts): boolean {
-  return (
-    facts.ready &&
-    !facts.quarantined &&
-    (facts.lagMessages === null || facts.lagMessages === 0)
-  );
+  return projectionDecision(facts).state === "ready";
 }

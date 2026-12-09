@@ -1,5 +1,9 @@
-import { createHash } from "node:crypto";
-import type { Database, Transaction } from "@coffee-platform/database";
+import { createHash, randomUUID } from "node:crypto";
+import {
+  withTransaction,
+  type Database,
+  type Transaction,
+} from "@coffee-platform/database";
 import { defineStatement } from "@coffee-platform/database/owner";
 import type { KafkaEnvelope } from "@coffee-platform/kafka-runtime";
 import { InboxProcessingError } from "@coffee-platform/inbox";
@@ -80,6 +84,7 @@ export type InvoiceProjectionStore = Readonly<{
     signal: AbortSignal,
   ) => Promise<void>;
   heartbeat: (transaction: Transaction) => Promise<void>;
+  recordLag: (lag: number) => Promise<void>;
   outbox: OutboxStore;
 }>;
 
@@ -89,7 +94,7 @@ export function createInvoiceProjectionStore(
   const selectState = defineStatement<StateRow, readonly [string]>(
     database,
     `SELECT last_source_sequence::text AS last_source_sequence, payload_hash
-       FROM orders.invoice_projection WHERE invoice_ref = $1`,
+       FROM orders.invoice_projection WHERE invoice_ref = $1 FOR UPDATE`,
   );
   const selectAllocations = defineStatement<AllocationRow, readonly [string]>(
     database,
@@ -149,6 +154,13 @@ export function createInvoiceProjectionStore(
     `UPDATE orders.invoice_projection_status
         SET last_applied_sequence = GREATEST(COALESCE(last_applied_sequence, 0), $1::bigint),
             last_processed_at = transaction_timestamp(),
+            updated_at = transaction_timestamp()
+      WHERE id`,
+  );
+  const recordLagStatement = defineStatement<never, readonly [number]>(
+    database,
+    `UPDATE orders.invoice_projection_status
+        SET lag_messages = $1::bigint,
             updated_at = transaction_timestamp()
       WHERE id`,
   );
@@ -261,6 +273,13 @@ export function createInvoiceProjectionStore(
     outbox,
     heartbeat: async (transaction) => {
       await touchPoll(transaction, []);
+    },
+    recordLag: async (lag) => {
+      await withTransaction(
+        database,
+        { mode: "background", correlationId: randomUUID() },
+        (transaction) => recordLagStatement(transaction, [lag]),
+      );
     },
     handle: async (transaction, value, signal) => {
       signal.throwIfAborted();

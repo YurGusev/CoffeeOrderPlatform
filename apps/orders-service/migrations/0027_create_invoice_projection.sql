@@ -177,6 +177,49 @@ REVOKE ALL ON TABLE orders.invoice_projection,
 REVOKE ALL ON FUNCTION orders.guard_invoice_projection_revision(),
   orders.reject_invoice_label_delete() FROM PUBLIC;
 
+-- Активация ready-факта — явный шаг после backfill (p6), не consumer:
+-- функция принимает только водяную метку, уже применённую потребителем.
+CREATE FUNCTION orders.activate_invoice_projection(p_source_sequence bigint)
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+  applied bigint;
+BEGIN
+  IF p_source_sequence IS NULL OR p_source_sequence <= 0 THEN
+    RAISE EXCEPTION 'invoice projection activation requires positive sequence'
+      USING ERRCODE = '23514';
+  END IF;
+  SELECT last_applied_sequence INTO applied
+    FROM orders.invoice_projection_status WHERE id FOR UPDATE;
+  IF COALESCE(applied, 0) < p_source_sequence THEN
+    RAISE EXCEPTION 'invoice projection activation watermark is ahead of applied sequence'
+      USING ERRCODE = '23514';
+  END IF;
+  UPDATE orders.invoice_projection_status
+     SET ready = true,
+         ready_sequence = p_source_sequence,
+         ready_at = transaction_timestamp(),
+         updated_at = transaction_timestamp()
+   WHERE id;
+END;
+$$;
+
+-- Откат: снять ready-факт перед остановкой producer/backfill.
+CREATE FUNCTION orders.deactivate_invoice_projection()
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+  UPDATE orders.invoice_projection_status
+     SET ready = false, ready_sequence = NULL, ready_at = NULL,
+         updated_at = transaction_timestamp()
+   WHERE id;
+END;
+$$;
+
+-- Владелец функций (migrator) сохраняет EXECUTE неявно; PUBLIC — нет.
+REVOKE ALL ON FUNCTION orders.activate_invoice_projection(bigint),
+  orders.deactivate_invoice_projection() FROM PUBLIC;
+
 GRANT EXECUTE ON FUNCTION orders.write_card_projection(text,jsonb)
   TO coffee_orders_service_rw,coffee_orders_prepare_rw,coffee_orders_invoice_rw;
 
@@ -184,6 +227,8 @@ GRANT EXECUTE ON FUNCTION orders.write_card_projection(text,jsonb)
 GRANT SELECT ON TABLE orders.invoice_projection,
   orders.invoice_projection_allocation,
   orders.invoice_projection_status TO coffee_orders_service_rw;
+-- HTTP-гейт читает карантин consumer-группы, чтобы не отдавать устаревшие данные.
+GRANT SELECT ON TABLE orders.inbox_quarantine TO coffee_orders_service_rw;
 
 -- Consumer: единственный писатель проекции; orders.orders напрямую не меняет.
 GRANT USAGE ON SCHEMA orders TO coffee_orders_invoice_rw;

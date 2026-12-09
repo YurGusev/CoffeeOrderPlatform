@@ -469,7 +469,8 @@ const REGISTRY_FILTER_SQL = `WITH visible AS (
   SELECT visible.order_ref,visible.status,visible.created_at,
     visible.customer_ref,visible.customer_display_name
   FROM visible
-  WHERE $6::boolean = true OR EXISTS (
+  -- При lag «Без счёта» скрывается: остаются только заказы с allocation.
+  WHERE NOT $6::boolean OR EXISTS (
     SELECT 1 FROM orders.invoice_projection_allocation AS a
     WHERE a.order_ref=visible.order_ref)
 )`;
@@ -1895,13 +1896,24 @@ export class OrderStore {
             ).rows;
             const page = rows.slice(0, query.limit);
             const last = page.at(-1);
-            const items: OrderRegistryItem[] = page.map((row) => {
+            const pageGroupOrderCounts = new Map<string, number>();
+            for (const row of page) {
+              const refs = row["invoice_refs"];
+              for (const ref of Array.isArray(refs) ? refs : [])
+                pageGroupOrderCounts.set(
+                  string(ref),
+                  (pageGroupOrderCounts.get(string(ref)) ?? 0) + 1,
+                );
+            }
+            // M:N: заказ с несколькими счетами повторяется в items по разу на
+            // группу, иначе вторая группа получила бы пустой список заказов.
+            const items: OrderRegistryItem[] = page.flatMap((row) => {
               const refs = row["invoice_refs"];
               const invoiceRefs = Array.isArray(refs)
                 ? refs.map((value) => string(value))
                 : [];
               const lineCount = count(row["line_count"]);
-              return {
+              const item = {
                 orderRef: string(row["order_ref"]),
                 groupRef: invoiceRefs[0] ?? "no-invoice",
                 createdAt: string(row["created_at"]),
@@ -1929,9 +1941,16 @@ export class OrderStore {
                 payment: null,
                 allowedActions: null,
               };
+              const groupRefs =
+                invoiceRefs.length === 0 ? ["no-invoice"] : invoiceRefs;
+              return groupRefs.map((groupRef) => ({ ...item, groupRef }));
             });
             const invoiceRefsOnPage = [
-              ...new Set(items.flatMap((item) => item.invoiceRefs)),
+              ...new Set(
+                items.flatMap((item) =>
+                  item.groupRef === "no-invoice" ? [] : [item.groupRef],
+                ),
+              ),
             ].sort();
             const groupCounts = new Map<
               string,
@@ -1988,7 +2007,12 @@ export class OrderStore {
                 draftCount: counts.draftCount,
                 clientCount: counts.clientCount,
                 totals: groupTotals.get(invoiceRef) ?? [],
-                partial: counts.partial,
+                // partial = не все заказы группы на странице ИЛИ суммы неполные
+                // (Pending/Review). Оба признака схлопнуты в один флаг контракта.
+                partial:
+                  counts.partial ||
+                  (pageGroupOrderCounts.get(invoiceRef) ?? 0) <
+                    counts.orderCount,
               });
             }
             if (

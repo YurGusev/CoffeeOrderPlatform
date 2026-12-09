@@ -59,7 +59,11 @@ export function decodeInvoiceEnvelope(value: unknown): InvoiceEnvelope {
   const aggregate = value["aggregate"];
   if (!plainObject(aggregate) || aggregate["type"] !== "Invoice")
     envelopeInvalid();
-  if (typeof aggregate["ref"] !== "string") envelopeInvalid();
+  if (
+    typeof aggregate["ref"] !== "string" ||
+    !/^inv_[0-9A-HJKMNP-TV-Z]{26}$/u.test(aggregate["ref"])
+  )
+    envelopeInvalid();
   sequence(aggregate["version"]);
   const payload = value["payload"];
   if (!plainObject(payload)) envelopeInvalid();
@@ -77,7 +81,11 @@ export function readAllocationsSnapshot(
 ): InvoiceAllocationsSnapshot {
   const payload = envelope.payload;
   const invoiceRef = payload["invoiceRef"];
-  if (typeof invoiceRef !== "string") envelopeInvalid();
+  if (
+    typeof invoiceRef !== "string" ||
+    !/^inv_[0-9A-HJKMNP-TV-Z]{26}$/u.test(invoiceRef)
+  )
+    envelopeInvalid();
   const version = sequence(payload["sequence"]);
   const raw = payload["allocations"];
   if (!Array.isArray(raw)) envelopeInvalid();
@@ -126,7 +134,7 @@ export function readAllocationsSnapshot(
       envelopeInvalid();
     if (
       typeof quantity !== "string" ||
-      !/^(0|[1-9][0-9]*)(\.[0-9]{1,3})?$/u.test(quantity) ||
+      !/^(0|[1-9][0-9]{0,5})(\.[0-9]{1,3})?$/u.test(quantity) ||
       /^0(\.0{1,3})?$/u.test(quantity)
     )
       envelopeInvalid();
@@ -158,8 +166,17 @@ export function readAllocationsSnapshot(
   return Object.freeze({
     invoiceRef,
     sequence: version,
+    // Снимок — множество: порядок allocations в сообщении не должен менять hash,
+    // иначе повтор с переставленными строками выглядел бы конфликтом ревизии.
     payloadHash: createHash("sha256")
-      .update(canonicalJson(payload as JsonValue))
+      .update(
+        canonicalJson({
+          ...(payload as Record<string, JsonValue>),
+          allocations: [...allocations].sort((left, right) =>
+            left.allocationRef < right.allocationRef ? -1 : 1,
+          ) as unknown as JsonValue,
+        }),
+      )
       .digest("hex"),
     allocations: Object.freeze(allocations),
   });

@@ -62,6 +62,59 @@ void test("v1: валидный полный снимок и payload hash", () =
   assert.match(snapshot.payloadHash, /^[0-9a-f]{64}$/u);
 });
 
+void test("снимок: hash не зависит от порядка allocations", () => {
+  const second = allocation({
+    allocationRef: "alc_01ARZ3NDEKTSV4RRFFQ69G5FAB",
+    orderItemRef: "itm_01ARZ3NDEKTSV4RRFFQ69G5FAB",
+  });
+  const forward = readAllocationsSnapshot(
+    decodeInvoiceEnvelope(
+      envelope(payload({ allocations: [allocation(), second] })),
+    ),
+  );
+  const reversed = readAllocationsSnapshot(
+    decodeInvoiceEnvelope(
+      envelope(payload({ allocations: [second, allocation()] })),
+    ),
+  );
+  assert.equal(forward.payloadHash, reversed.payloadHash);
+});
+
+void test("снимок: InvoiceRef и quantity ограничены схемой", () => {
+  const lower = "inv_01arz3ndektsv4rrffq69g5fav";
+  rejects(() =>
+    decodeInvoiceEnvelope(
+      envelope(
+        {
+          invoiceRef: lower,
+          sequence: "2",
+          allocations: [allocation()],
+        },
+        { aggregate: { type: "Invoice", ref: lower, version: "2" } },
+      ),
+    ),
+  );
+  rejects(() =>
+    readAllocationsSnapshot(
+      decodeInvoiceEnvelope(
+        envelope(
+          payload({ allocations: [allocation({ quantity: "1234567.000" })] }),
+        ),
+      ),
+    ),
+  );
+  assert.equal(
+    readAllocationsSnapshot(
+      decodeInvoiceEnvelope(
+        envelope(
+          payload({ allocations: [allocation({ quantity: "999999.999" })] }),
+        ),
+      ),
+    ).allocations[0].quantity,
+    "999999.999",
+  );
+});
+
 void test("v1 отклоняет пустой состав, v2 разрешает пустой snapshot", () => {
   rejects(() =>
     readAllocationsSnapshot(

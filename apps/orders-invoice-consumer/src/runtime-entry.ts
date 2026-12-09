@@ -10,9 +10,10 @@ import {
 } from "./infrastructure/projection-store.js";
 import { decodeInvoiceEnvelope } from "./application/messages.js";
 
-/** Период heartbeat: `Без счёта` скрывается, если потребитель перестал идти. */
+/** Период heartbeat и лага: `Без счёта` скрывается, если потребитель перестал идти. */
 const HEARTBEAT_INTERVAL_MS = 5_000;
 const RELAY_INTERVAL_MS = 1_000;
+const LAG_INTERVAL_MS = 1_000;
 export const INVOICE_CONSUMER_GROUP = "orders-invoice-events";
 
 export type InvoiceConsumer = Readonly<{
@@ -30,23 +31,33 @@ export type InvoiceConsumer = Readonly<{
 export function createInvoiceConsumer(
   database: Database,
   kafka: KafkaRuntime,
+  options?: Readonly<{ groupId?: string; topics?: readonly string[] }>,
 ): InvoiceConsumer {
   const store = createInvoiceProjectionStore(database);
   let alive = false;
   let heartbeatAt = 0;
+  let lagAt = 0;
   let failed = false;
   let controller: AbortController | undefined;
   let loop: Promise<void> | undefined;
-  kafka.bind(INVOICE_CONSUMER_GROUP, {
+  kafka.bind(options?.groupId ?? INVOICE_CONSUMER_GROUP, {
     processing: "durable",
     database,
     inbox: createSqlInboxStore(database, {
       schema: "orders",
-      consumerName: INVOICE_CONSUMER_GROUP,
+      consumerName: options?.groupId ?? INVOICE_CONSUMER_GROUP,
     }),
     decode: decodeInvoiceEnvelope,
     handle: (tx, envelope, _record, signal) =>
       store.handle(tx, envelope, signal),
+    onLag: (lag) => {
+      const now = Date.now();
+      if (now - lagAt < LAG_INTERVAL_MS) return;
+      lagAt = now;
+      void store.recordLag(lag).catch(() => {
+        failed = true;
+      });
+    },
   });
   return {
     ready: () =>

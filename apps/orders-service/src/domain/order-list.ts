@@ -81,23 +81,37 @@ function invalidFilter(): never {
   throw new OrderListError("VALIDATION_FAILED");
 }
 
-function queryParameters(query: unknown): Readonly<Record<string, string>> {
+/** Допустимые query-параметры каждого чтения; лишний параметр — 400, не тихий игнор. */
+const ORDER_LIST_QUERY_PARAMETERS = new Set([
+  "status",
+  "createdFrom",
+  "createdTo",
+  "orderRef",
+  "customerRef",
+  "invoiceRef",
+  "withoutInvoice",
+  "limit",
+  "cursor",
+]);
+const ORDER_REGISTRY_QUERY_PARAMETERS = new Set([
+  "status",
+  "createdFrom",
+  "createdTo",
+  "orderRef",
+  "customerRef",
+  "limit",
+  "cursor",
+  "sort",
+]);
+
+function queryParameters(
+  query: unknown,
+  allowed: ReadonlySet<string>,
+): Readonly<Record<string, string>> {
   if (query === undefined || query === null)
     return Object.freeze({}) as Readonly<Record<string, string>>;
   if (typeof query !== "object" || Array.isArray(query)) invalidFilter();
   const source = query as Record<string, unknown>;
-  const allowed = new Set([
-    "status",
-    "createdFrom",
-    "createdTo",
-    "orderRef",
-    "customerRef",
-    "invoiceRef",
-    "withoutInvoice",
-    "limit",
-    "cursor",
-    "sort",
-  ]);
   const result: Record<string, string> = {};
   for (const [name, value] of Object.entries(source)) {
     if (!allowed.has(name)) invalidFilter();
@@ -156,7 +170,7 @@ function registryFilterHash(
 }
 
 export function parseOrderListQuery(query: unknown): ParsedOrderListQuery {
-  const parameters = queryParameters(query);
+  const parameters = queryParameters(query, ORDER_LIST_QUERY_PARAMETERS);
   const status = parameters["status"];
   if (status !== undefined && status !== "Draft" && status !== "Confirmed")
     invalidFilter();
@@ -293,7 +307,7 @@ export function decodeOrderListCursor(
 export function parseInvoiceRegistryQuery(
   query: unknown,
 ): ParsedInvoiceRegistryQuery {
-  const parameters = queryParameters(query);
+  const parameters = queryParameters(query, ORDER_REGISTRY_QUERY_PARAMETERS);
   const status = parameters["status"];
   if (status !== undefined && status !== "Draft" && status !== "Confirmed")
     invalidFilter();

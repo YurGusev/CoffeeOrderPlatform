@@ -344,6 +344,9 @@ export type CustomerOrderStatsResponse = {
 };
 
 export type InvoiceGroupRow = {
+  /**
+   * Группа, в которой показан заказ: invoiceRef или "no-invoice". Заказ с несколькими счетами присутствует в каждой своей группе.
+   */
   groupRef: string;
   invoiceRef: InvoiceIdentifiersV1SchemaInvoiceRef | null;
   invoiceNumber: string | null;
@@ -351,6 +354,9 @@ export type InvoiceGroupRow = {
   draftCount: number;
   clientCount: number;
   totals: Array<OrderCurrencyTotal>;
+  /**
+   * true, если на странице не все заказы группы или её суммы неполные (allocations в статусе Pending/Review дают нижнюю границу).
+   */
   partial: boolean;
 };
 
@@ -384,6 +390,9 @@ export type OrderRegistryItem = {
 };
 
 export type OrderRegistryOrdersPage = {
+  /**
+   * Одна строка на пару (заказ, группа). Заказ с несколькими счетами повторяется по одному разу на счёт; лимит относится к заказам страницы, поэтому строк может быть больше limit.
+   */
   items: Array<OrderRegistryItem>;
   limit: number;
   nextCursor: string | null;
