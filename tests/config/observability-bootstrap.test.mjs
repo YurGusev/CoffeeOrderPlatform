@@ -12391,7 +12391,7 @@ function syntheticEncryptedSecrets() {
   const recipients = [
     "age19nj28zyvv2epe64gfexkzasguc2dh596dj5z5fvrlu58lsp2sqxqzk93wh",
     "age1cehh5tuxnuqq2sq8ekz2tzym8fmn9gdepngud6dakt7nnvfd63qsajm2cr",
-    "age1aqtw0rf374l6kys2y34jfqfc0sfd3z8dzrfkc4cy92ktxjkvfsgq0u6y4f",
+    "age15x3rqhhnw0euyrauzzrj93g0mftkdpgqy65cy44fn0g2zgqq3a0s7m3zaw",
   ];
   const schema = JSON.parse(
     readFileSync(`${REPO_ROOT}/secrets/platform-secrets.schema.json`, "utf8"),
