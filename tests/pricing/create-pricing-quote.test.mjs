@@ -376,7 +376,9 @@ void test("catalog price preview reads one policy, computes exact amounts and bo
   );
   assert.equal(calls.policy, 1);
   assert.equal(calls.catalog.length, 50);
-  assert.equal(peak, 8);
+  // BUG-015: a 50-row page preview opens the whole page in one window; seven 8-wide
+  // waves spend api-public's composed 1000 ms deadline on owner-read round trips.
+  assert.equal(peak, 50);
   assert.equal(preview.policyVersionRef, policy.policyVersionRef);
   assert.equal(preview.items[0].supplierUnitMinor, "101");
   assert.equal(preview.items[0].saleUnitMinor, "132");

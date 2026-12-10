@@ -314,8 +314,11 @@ Catalog GET: исходный Edge assertion проверяется как `sear
 Request содержит только `snapshotRevision` и `items` из 0..50 уникальных пар
 `{productRef,variantRef}`. Цена, quantity, customer и policy из запроса запрещены.
 Pricing один раз читает active policy, получает факты через существующий
-CatalogPricingClient/api-internal с concurrency ≤8, проверяет refs, availability
-и точное совпадение всех revisions с запросом. Переключение revision даёт
+CatalogPricingClient/api-internal: `createPricingQuote` сохраняет окно ≤8
+одновременных owner-чтений внутри своего 5-секундного бюджета, а preview
+страницы открывает все элементы запроса (не более 50 по контракту) одним окном —
+API-public укладывает его в те же 1000 ms, что и Catalog GET. Затем проверяет
+refs, availability и точное совпадение всех revisions с запросом. Переключение revision даёт
 `CATALOG_REVISION_CHANGED`; частичный или смешанный результат не возвращается.
 Цена продажи рассчитывается существующей `calculatePricingLine` при quantity `1`;
 bigint64 overflow остаётся отказом, а не округлением или нулевой ценой.
