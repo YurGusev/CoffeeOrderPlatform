@@ -1862,6 +1862,1224 @@ export const clientV1Schemas = {
       }
     }
   },
+  "InvoiceOrdersResponse": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "mode",
+      "groupRows",
+      "ordersPage",
+      "summary",
+      "projection",
+      "sort"
+    ],
+    "properties": {
+      "mode": {
+        "type": "string",
+        "const": "invoices"
+      },
+      "groupRows": {
+        "type": "array",
+        "maxItems": 51,
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "groupRef",
+            "invoiceRef",
+            "invoiceNumber",
+            "orderCount",
+            "draftCount",
+            "clientCount",
+            "totals",
+            "partial"
+          ],
+          "properties": {
+            "groupRef": {
+              "description": "Группа, в которой показан заказ: invoiceRef или \"no-invoice\". Заказ с несколькими счетами присутствует в каждой своей группе.",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "invoiceRef": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "pattern": "^inv_[0-9A-HJKMNP-TV-Z]{26}$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "invoiceNumber": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 64
+            },
+            "orderCount": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "draftCount": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "clientCount": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "totals": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "currency",
+                  "totalMinor"
+                ],
+                "properties": {
+                  "currency": {
+                    "type": "string",
+                    "const": "RUB"
+                  },
+                  "totalMinor": {
+                    "type": "string",
+                    "pattern": "^-?(0|[1-9][0-9]*)$"
+                  }
+                }
+              }
+            },
+            "partial": {
+              "description": "true, если на странице не все заказы группы или её суммы неполные (allocations в статусе Pending/Review дают нижнюю границу).",
+              "type": "boolean"
+            }
+          }
+        }
+      },
+      "ordersPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "items",
+          "limit",
+          "nextCursor",
+          "hasMore"
+        ],
+        "properties": {
+          "items": {
+            "description": "Одна строка на пару (заказ, группа). Заказ с несколькими счетами повторяется по одному разу на счёт; лимит относится к заказам страницы, поэтому строк может быть больше limit.",
+            "type": "array",
+            "maxItems": 2500,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "orderRef",
+                "groupRef",
+                "createdAt",
+                "status",
+                "customer",
+                "invoiceRefs",
+                "linePositionCount",
+                "unitCount",
+                "weightLabel",
+                "composition",
+                "totalMinor",
+                "currency",
+                "contactLabel",
+                "aroma",
+                "payment",
+                "allowedActions"
+              ],
+              "properties": {
+                "orderRef": {
+                  "type": "string",
+                  "pattern": "^ord_[0-9A-HJKMNP-TV-Z]{26}$"
+                },
+                "groupRef": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:\\.[0-9]+)?Z$"
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "Draft",
+                    "Confirmed"
+                  ]
+                },
+                "customer": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "customerRef",
+                    "displayName"
+                  ],
+                  "properties": {
+                    "customerRef": {
+                      "type": "string",
+                      "pattern": "^cus_[0-9A-HJKMNP-TV-Z]{26}$"
+                    },
+                    "displayName": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    }
+                  }
+                },
+                "invoiceRefs": {
+                  "type": "array",
+                  "maxItems": 50,
+                  "items": {
+                    "type": "string",
+                    "pattern": "^inv_[0-9A-HJKMNP-TV-Z]{26}$"
+                  }
+                },
+                "linePositionCount": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "unitCount": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0
+                },
+                "weightLabel": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "composition": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "firstItemName",
+                        "firstItemSize",
+                        "extraCount"
+                      ],
+                      "properties": {
+                        "firstItemName": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "firstItemSize": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "extraCount": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "totalMinor": {
+                  "oneOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^-?(0|[1-9][0-9]*)$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "currency": {
+                  "oneOf": [
+                    {
+                      "type": "string",
+                      "const": "RUB"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "contactLabel": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "aroma": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "additionalProperties": true
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "payment": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "additionalProperties": true
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "allowedActions": {
+                  "oneOf": [
+                    {
+                      "type": "array",
+                      "maxItems": 100,
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64
+                      }
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 512
+          },
+          "hasMore": {
+            "type": "boolean"
+          }
+        }
+      },
+      "summary": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "orderCount",
+          "draftCount",
+          "confirmedCount",
+          "aromaReviewCount",
+          "totals"
+        ],
+        "properties": {
+          "orderCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "draftCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "confirmedCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "aromaReviewCount": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "totals": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "currency",
+                "totalMinor"
+              ],
+              "properties": {
+                "currency": {
+                  "type": "string",
+                  "const": "RUB"
+                },
+                "totalMinor": {
+                  "type": "string",
+                  "pattern": "^-?(0|[1-9][0-9]*)$"
+                }
+              }
+            }
+          }
+        }
+      },
+      "projection": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "state",
+          "datasetRef",
+          "readyAt",
+          "lastAppliedSequence",
+          "asOf",
+          "reason"
+        ],
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "lagging",
+              "unavailable"
+            ]
+          },
+          "datasetRef": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "readyAt": {
+            "oneOf": [
+              {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:\\.[0-9]+)?Z$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lastAppliedSequence": {
+            "oneOf": [
+              {
+                "type": "string",
+                "pattern": "^[1-9][0-9]*$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "asOf": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:\\.[0-9]+)?Z$"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "NOT_READY",
+              "LAG",
+              "HEALTH_STALE",
+              "QUARANTINE",
+              null
+            ]
+          }
+        }
+      },
+      "sort": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "field",
+          "direction"
+        ],
+        "properties": {
+          "field": {
+            "type": "string",
+            "const": "createdAt"
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "asc",
+              "desc"
+            ]
+          }
+        }
+      }
+    }
+  },
+  "InvoiceRef": {
+    "type": "string",
+    "pattern": "^inv_[0-9A-HJKMNP-TV-Z]{26}$"
+  },
+  "InvoiceGroupRow": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "groupRef",
+      "invoiceRef",
+      "invoiceNumber",
+      "orderCount",
+      "draftCount",
+      "clientCount",
+      "totals",
+      "partial"
+    ],
+    "properties": {
+      "groupRef": {
+        "description": "Группа, в которой показан заказ: invoiceRef или \"no-invoice\". Заказ с несколькими счетами присутствует в каждой своей группе.",
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      },
+      "invoiceRef": {
+        "oneOf": [
+          {
+            "type": "string",
+            "pattern": "^inv_[0-9A-HJKMNP-TV-Z]{26}$"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "invoiceNumber": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 64
+      },
+      "orderCount": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "draftCount": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "clientCount": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "totals": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "currency",
+            "totalMinor"
+          ],
+          "properties": {
+            "currency": {
+              "type": "string",
+              "const": "RUB"
+            },
+            "totalMinor": {
+              "type": "string",
+              "pattern": "^-?(0|[1-9][0-9]*)$"
+            }
+          }
+        }
+      },
+      "partial": {
+        "description": "true, если на странице не все заказы группы или её суммы неполные (allocations в статусе Pending/Review дают нижнюю границу).",
+        "type": "boolean"
+      }
+    }
+  },
+  "OrderRegistryItem": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "orderRef",
+      "groupRef",
+      "createdAt",
+      "status",
+      "customer",
+      "invoiceRefs",
+      "linePositionCount",
+      "unitCount",
+      "weightLabel",
+      "composition",
+      "totalMinor",
+      "currency",
+      "contactLabel",
+      "aroma",
+      "payment",
+      "allowedActions"
+    ],
+    "properties": {
+      "orderRef": {
+        "type": "string",
+        "pattern": "^ord_[0-9A-HJKMNP-TV-Z]{26}$"
+      },
+      "groupRef": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      },
+      "createdAt": {
+        "type": "string",
+        "format": "date-time",
+        "pattern": "^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:\\.[0-9]+)?Z$"
+      },
+      "status": {
+        "type": "string",
+        "enum": [
+          "Draft",
+          "Confirmed"
+        ]
+      },
+      "customer": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "customerRef",
+          "displayName"
+        ],
+        "properties": {
+          "customerRef": {
+            "type": "string",
+            "pattern": "^cus_[0-9A-HJKMNP-TV-Z]{26}$"
+          },
+          "displayName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        }
+      },
+      "invoiceRefs": {
+        "type": "array",
+        "maxItems": 50,
+        "items": {
+          "type": "string",
+          "pattern": "^inv_[0-9A-HJKMNP-TV-Z]{26}$"
+        }
+      },
+      "linePositionCount": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "unitCount": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "minimum": 0
+      },
+      "weightLabel": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "composition": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "firstItemName",
+              "firstItemSize",
+              "extraCount"
+            ],
+            "properties": {
+              "firstItemName": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "firstItemSize": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "extraCount": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "totalMinor": {
+        "oneOf": [
+          {
+            "type": "string",
+            "pattern": "^-?(0|[1-9][0-9]*)$"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "currency": {
+        "oneOf": [
+          {
+            "type": "string",
+            "const": "RUB"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "contactLabel": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "aroma": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": true
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "payment": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": true
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "allowedActions": {
+        "oneOf": [
+          {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    }
+  },
+  "OrderRegistryComposition": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "firstItemName",
+      "firstItemSize",
+      "extraCount"
+    ],
+    "properties": {
+      "firstItemName": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "firstItemSize": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "extraCount": {
+        "type": "integer",
+        "minimum": 0
+      }
+    }
+  },
+  "OrderRegistryOrdersPage": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "items",
+      "limit",
+      "nextCursor",
+      "hasMore"
+    ],
+    "properties": {
+      "items": {
+        "description": "Одна строка на пару (заказ, группа). Заказ с несколькими счетами повторяется по одному разу на счёт; лимит относится к заказам страницы, поэтому строк может быть больше limit.",
+        "type": "array",
+        "maxItems": 2500,
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "orderRef",
+            "groupRef",
+            "createdAt",
+            "status",
+            "customer",
+            "invoiceRefs",
+            "linePositionCount",
+            "unitCount",
+            "weightLabel",
+            "composition",
+            "totalMinor",
+            "currency",
+            "contactLabel",
+            "aroma",
+            "payment",
+            "allowedActions"
+          ],
+          "properties": {
+            "orderRef": {
+              "type": "string",
+              "pattern": "^ord_[0-9A-HJKMNP-TV-Z]{26}$"
+            },
+            "groupRef": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "createdAt": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:\\.[0-9]+)?Z$"
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "Draft",
+                "Confirmed"
+              ]
+            },
+            "customer": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "customerRef",
+                "displayName"
+              ],
+              "properties": {
+                "customerRef": {
+                  "type": "string",
+                  "pattern": "^cus_[0-9A-HJKMNP-TV-Z]{26}$"
+                },
+                "displayName": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                }
+              }
+            },
+            "invoiceRefs": {
+              "type": "array",
+              "maxItems": 50,
+              "items": {
+                "type": "string",
+                "pattern": "^inv_[0-9A-HJKMNP-TV-Z]{26}$"
+              }
+            },
+            "linePositionCount": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "unitCount": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "weightLabel": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "composition": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "firstItemName",
+                    "firstItemSize",
+                    "extraCount"
+                  ],
+                  "properties": {
+                    "firstItemName": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "firstItemSize": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "extraCount": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "totalMinor": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "pattern": "^-?(0|[1-9][0-9]*)$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "currency": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "const": "RUB"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "contactLabel": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "aroma": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": true
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "payment": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": true
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "allowedActions": {
+              "oneOf": [
+                {
+                  "type": "array",
+                  "maxItems": 100,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 50
+      },
+      "nextCursor": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 512
+      },
+      "hasMore": {
+        "type": "boolean"
+      }
+    }
+  },
+  "OrderRegistrySummary": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "orderCount",
+      "draftCount",
+      "confirmedCount",
+      "aromaReviewCount",
+      "totals"
+    ],
+    "properties": {
+      "orderCount": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "draftCount": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "confirmedCount": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "aromaReviewCount": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "minimum": 0
+      },
+      "totals": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "currency",
+            "totalMinor"
+          ],
+          "properties": {
+            "currency": {
+              "type": "string",
+              "const": "RUB"
+            },
+            "totalMinor": {
+              "type": "string",
+              "pattern": "^-?(0|[1-9][0-9]*)$"
+            }
+          }
+        }
+      }
+    }
+  },
+  "OrderProjectionStatus": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "state",
+      "datasetRef",
+      "readyAt",
+      "lastAppliedSequence",
+      "asOf",
+      "reason"
+    ],
+    "properties": {
+      "state": {
+        "type": "string",
+        "enum": [
+          "ready",
+          "lagging",
+          "unavailable"
+        ]
+      },
+      "datasetRef": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      },
+      "readyAt": {
+        "oneOf": [
+          {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:\\.[0-9]+)?Z$"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "lastAppliedSequence": {
+        "oneOf": [
+          {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "asOf": {
+        "type": "string",
+        "format": "date-time",
+        "pattern": "^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:\\.[0-9]+)?Z$"
+      },
+      "reason": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "enum": [
+          "NOT_READY",
+          "LAG",
+          "HEALTH_STALE",
+          "QUARANTINE",
+          null
+        ]
+      }
+    }
+  },
+  "OrderRegistrySort": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "field",
+      "direction"
+    ],
+    "properties": {
+      "field": {
+        "type": "string",
+        "const": "createdAt"
+      },
+      "direction": {
+        "type": "string",
+        "enum": [
+          "asc",
+          "desc"
+        ]
+      }
+    }
+  },
+  "ErrorOrderProjectionUnavailable": {
+    "allOf": [
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "type",
+          "title",
+          "status",
+          "code",
+          "detail",
+          "instance",
+          "correlationId",
+          "errors"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "format": "uri-reference",
+            "pattern": "^(?!(?![A-Za-z][A-Za-z0-9+\\-.]*:)[^/?#]*:)(?:[A-Za-z][A-Za-z0-9+\\-.]*:)?(?:\\/\\/(?:(?:[A-Za-z0-9\\-._~!$&'()*+,;=:]|%[0-9A-Fa-f]{2})*@)?(?:\\[(?:(?:(?:(?:[0-9A-Fa-f]{1,4}:){6}|::(?:[0-9A-Fa-f]{1,4}:){5}|(?:[0-9A-Fa-f]{1,4})?::(?:[0-9A-Fa-f]{1,4}:){4}|(?:(?:[0-9A-Fa-f]{1,4}:){0,1}[0-9A-Fa-f]{1,4})?::(?:[0-9A-Fa-f]{1,4}:){3}|(?:(?:[0-9A-Fa-f]{1,4}:){0,2}[0-9A-Fa-f]{1,4})?::(?:[0-9A-Fa-f]{1,4}:){2}|(?:(?:[0-9A-Fa-f]{1,4}:){0,3}[0-9A-Fa-f]{1,4})?::[0-9A-Fa-f]{1,4}:|(?:(?:[0-9A-Fa-f]{1,4}:){0,4}[0-9A-Fa-f]{1,4})?::)(?:[0-9A-Fa-f]{1,4}:[0-9A-Fa-f]{1,4}|(?:(?:25[0-5]|2[0-4]\\d|[01]?\\d\\d?)\\.){3}(?:25[0-5]|2[0-4]\\d|[01]?\\d\\d?))|(?:(?:[0-9A-Fa-f]{1,4}:){0,5}[0-9A-Fa-f]{1,4})?::[0-9A-Fa-f]{1,4}|(?:(?:[0-9A-Fa-f]{1,4}:){0,6}[0-9A-Fa-f]{1,4})?::)|[Vv][0-9A-Fa-f]+\\.[A-Za-z0-9\\-._~!$&'()*+,;=:]+)\\]|(?:(?:25[0-5]|2[0-4]\\d|[01]?\\d\\d?)\\.){3}(?:25[0-5]|2[0-4]\\d|[01]?\\d\\d?)|(?:[A-Za-z0-9\\-._~!$&'()*+,;=]|%[0-9A-Fa-f]{2})*)(?::\\d*)?(?:\\/(?:[A-Za-z0-9\\-._~!$&'()*+,;=:@]|%[0-9A-Fa-f]{2})*)*|\\/(?:(?:[A-Za-z0-9\\-._~!$&'()*+,;=:@]|%[0-9A-Fa-f]{2})+(?:\\/(?:[A-Za-z0-9\\-._~!$&'()*+,;=:@]|%[0-9A-Fa-f]{2})*)*)?|(?:[A-Za-z0-9\\-._~!$&'()*+,;=:@]|%[0-9A-Fa-f]{2})+(?:\\/(?:[A-Za-z0-9\\-._~!$&'()*+,;=:@]|%[0-9A-Fa-f]{2})*)*)?(?:\\?(?:[A-Za-z0-9\\-._~!$&'()*+,;=:@/?]|%[0-9A-Fa-f]{2})*)?(?:#(?:[A-Za-z0-9\\-._~!$&'()*+,;=:@/?]|%[0-9A-Fa-f]{2})*)?$",
+            "minLength": 1,
+            "maxLength": 2048
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "status": {
+            "type": "integer",
+            "minimum": 400,
+            "maximum": 599
+          },
+          "code": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Z0-9_]{0,63}$"
+          },
+          "detail": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          },
+          "instance": {
+            "type": "string",
+            "format": "uri-reference",
+            "pattern": "^(?!(?![A-Za-z][A-Za-z0-9+\\-.]*:)[^/?#]*:)(?:[A-Za-z][A-Za-z0-9+\\-.]*:)?(?:\\/\\/(?:(?:[A-Za-z0-9\\-._~!$&'()*+,;=:]|%[0-9A-Fa-f]{2})*@)?(?:\\[(?:(?:(?:(?:[0-9A-Fa-f]{1,4}:){6}|::(?:[0-9A-Fa-f]{1,4}:){5}|(?:[0-9A-Fa-f]{1,4})?::(?:[0-9A-Fa-f]{1,4}:){4}|(?:(?:[0-9A-Fa-f]{1,4}:){0,1}[0-9A-Fa-f]{1,4})?::(?:[0-9A-Fa-f]{1,4}:){3}|(?:(?:[0-9A-Fa-f]{1,4}:){0,2}[0-9A-Fa-f]{1,4})?::(?:[0-9A-Fa-f]{1,4}:){2}|(?:(?:[0-9A-Fa-f]{1,4}:){0,3}[0-9A-Fa-f]{1,4})?::[0-9A-Fa-f]{1,4}:|(?:(?:[0-9A-Fa-f]{1,4}:){0,4}[0-9A-Fa-f]{1,4})?::)(?:[0-9A-Fa-f]{1,4}:[0-9A-Fa-f]{1,4}|(?:(?:25[0-5]|2[0-4]\\d|[01]?\\d\\d?)\\.){3}(?:25[0-5]|2[0-4]\\d|[01]?\\d\\d?))|(?:(?:[0-9A-Fa-f]{1,4}:){0,5}[0-9A-Fa-f]{1,4})?::[0-9A-Fa-f]{1,4}|(?:(?:[0-9A-Fa-f]{1,4}:){0,6}[0-9A-Fa-f]{1,4})?::)|[Vv][0-9A-Fa-f]+\\.[A-Za-z0-9\\-._~!$&'()*+,;=:]+)\\]|(?:(?:25[0-5]|2[0-4]\\d|[01]?\\d\\d?)\\.){3}(?:25[0-5]|2[0-4]\\d|[01]?\\d\\d?)|(?:[A-Za-z0-9\\-._~!$&'()*+,;=]|%[0-9A-Fa-f]{2})*)(?::\\d*)?(?:\\/(?:[A-Za-z0-9\\-._~!$&'()*+,;=:@]|%[0-9A-Fa-f]{2})*)*|\\/(?:(?:[A-Za-z0-9\\-._~!$&'()*+,;=:@]|%[0-9A-Fa-f]{2})+(?:\\/(?:[A-Za-z0-9\\-._~!$&'()*+,;=:@]|%[0-9A-Fa-f]{2})*)*)?|(?:[A-Za-z0-9\\-._~!$&'()*+,;=:@]|%[0-9A-Fa-f]{2})+(?:\\/(?:[A-Za-z0-9\\-._~!$&'()*+,;=:@]|%[0-9A-Fa-f]{2})*)*)?(?:\\?(?:[A-Za-z0-9\\-._~!$&'()*+,;=:@/?]|%[0-9A-Fa-f]{2})*)?(?:#(?:[A-Za-z0-9\\-._~!$&'()*+,;=:@/?]|%[0-9A-Fa-f]{2})*)?$",
+            "minLength": 1,
+            "maxLength": 2048
+          },
+          "correlationId": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$"
+          },
+          "errors": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "code",
+                "message"
+              ],
+              "properties": {
+                "code": {
+                  "type": "string",
+                  "pattern": "^[A-Z][A-Z0-9_]{0,63}$"
+                },
+                "message": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 500
+                },
+                "field": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "type": "object",
+        "properties": {
+          "status": {
+            "const": 503
+          },
+          "code": {
+            "const": "ORDER_PROJECTION_UNAVAILABLE"
+          }
+        }
+      }
+    ]
+  },
   "OrderCurrencyTotal": {
     "type": "object",
     "additionalProperties": false,

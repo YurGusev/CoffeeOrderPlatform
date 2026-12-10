@@ -1001,5 +1001,21 @@
         }
       ]
     }
+  },
+  {
+    "document": "client-v1",
+    "operationId": "listInvoiceGroups",
+    "status": 503,
+    "schema": "ErrorOrderProjectionUnavailable",
+    "body": {
+      "type": "about:blank",
+      "title": "ORDER_PROJECTION_UNAVAILABLE",
+      "status": 503,
+      "code": "ORDER_PROJECTION_UNAVAILABLE",
+      "detail": "Invoice projection is unavailable",
+      "instance": "/api/client-v1/order-registry/invoices",
+      "correlationId": "11111111-1111-4111-8111-111111111111",
+      "errors": []
+    }
   }
 ]

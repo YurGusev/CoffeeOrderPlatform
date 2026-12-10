@@ -119,6 +119,14 @@ function recordKafkaLag(
   }
 }
 
+/** Суммарный лаг группы по всем разделам; durable-binding может отдать его сервису. */
+function totalKafkaLag(group: string): number {
+  let total = 0;
+  for (const value of kafkaLagValues.values())
+    if (value.group === group) total += value.lag;
+  return total;
+}
+
 function clearKafkaLag(
   group: string,
   partitions?: readonly Pick<KafkaRecord, "topic" | "partition">[],
@@ -469,6 +477,11 @@ export type DurableBinding = Readonly<{
   database: Database;
   inbox: InboxStore;
   decode: (value: unknown) => KafkaEnvelope;
+  /**
+   * Суммарный лаг группы потребителя после очередного замера Kafka; сервис
+   * хранит его как watermark проекции. Ошибки отдаются только вызывающему.
+   */
+  onLag?: (lag: number) => void;
   handle: (
     transaction: Transaction,
     envelope: KafkaEnvelope,
@@ -1360,8 +1373,11 @@ export function createKafkaRuntime(input: KafkaRuntimeOptions): KafkaRuntime {
           autoOffsetReset: group.processing === "realtime" ? "latest" : "error",
         },
         rebalance,
-        (stats) =>
-          recordKafkaLag(group.groupId, group.topics, stats, options.config),
+        (stats) => {
+          recordKafkaLag(group.groupId, group.topics, stats, options.config);
+          if (binding?.processing === "durable")
+            binding.onLag?.(totalKafkaLag(group.groupId));
+        },
       ),
     );
     ports.add(port);

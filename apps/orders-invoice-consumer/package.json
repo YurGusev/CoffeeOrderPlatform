@@ -1,0 +1,14 @@
+{
+  "name": "@coffee-platform/orders-invoice-consumer",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@coffee-platform/database": "workspace:*",
+    "@coffee-platform/idempotency": "workspace:*",
+    "@coffee-platform/inbox": "workspace:*",
+    "@coffee-platform/kafka-runtime": "workspace:*",
+    "@coffee-platform/outbox": "workspace:*",
+    "@coffee-platform/platform-time": "workspace:*"
+  }
+}

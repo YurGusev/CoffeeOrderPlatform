@@ -93,6 +93,19 @@ messages:
     compatibility: versioned
     pii: none
     schema: contracts/schemas/events/invoice-order-allocations-changed.v1.schema.json
+  - messageType: InvoiceOrderAllocationsChanged.v2
+    topic: coffee.invoices.events.v1
+    kind: event
+    owner: invoices
+    key: invoiceRef
+    producers:
+      - invoices-command-handler
+    consumers:
+      - orders-invoice-events
+    replayPolicy: consumer-specific
+    compatibility: versioned
+    pii: none
+    schema: contracts/schemas/events/invoice-order-allocations-changed.v2.schema.json
   - messageType: OrderConfirmed.v1
     topic: coffee.orders.lifecycle.v1
     kind: event
@@ -140,6 +153,7 @@ messages:
     producers:
       - orders-service
       - orders-aroma-preparation
+      - orders-invoice-consumer
     consumers:
       - realtime-gateway
     replayPolicy: no-history-required

@@ -243,3 +243,13 @@ approvedCommandAdditions:
     issue: 423
     fixture: contracts/fixtures/positive/http/success.json
     fixtureCase: OrderDeletionResponse
+
+# DEV-005 (#423 срез 3): Orders consumer публикует RealtimeInvalidated.v1 после
+# sanctioned bump карточки. Расширение состава продюсеров аддитивное: прежние
+# продюсеры и контракт события (payload, версия) не менялись, gateway продолжает
+# читать RealtimeInvalidated.v1.
+approvedEventProducerExpansions:
+  - id: RealtimeInvalidated.v1
+    addedProducer: orders-invoice-consumer
+    issue: 423
+    migration: docs/frontend/design/invoice-orders-registry-v1.md

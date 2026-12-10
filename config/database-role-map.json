@@ -124,7 +124,8 @@
             "order_desired_contribution_lines": ["SELECT", "INSERT"],
             "idempotency_records": ["SELECT", "INSERT", "UPDATE"],
             "outbox_messages": ["SELECT", "INSERT", "UPDATE"],
-            "order_aroma_projections": ["SELECT"]
+            "order_aroma_projections": ["SELECT"],
+            "inbox_quarantine": ["SELECT"]
           },
           "columnUpdates": {
             "orders": [
@@ -213,6 +214,19 @@
           },
           "columnUpdates": {
             "convergence_work": ["dirty", "next_attempt_at", "updated_at"]
+          }
+        },
+        {
+          "runtime": "orders-invoice-consumer",
+          "role": "coffee_orders_invoice_rw",
+          "temporaryTables": false,
+          "tables": {
+            "invoice_projection": ["SELECT", "INSERT", "UPDATE"],
+            "invoice_projection_allocation": ["SELECT", "INSERT", "DELETE"],
+            "invoice_projection_status": ["SELECT", "INSERT", "UPDATE"],
+            "inbox_messages": ["SELECT", "INSERT", "UPDATE"],
+            "inbox_quarantine": ["SELECT", "INSERT"],
+            "outbox_messages": ["SELECT", "INSERT", "UPDATE"]
           }
         }
       ]

@@ -558,5 +558,124 @@
         }
       ]
     }
+  },
+  {
+    "document": "client-v1",
+    "operationId": "listInvoiceGroups",
+    "status": 200,
+    "mediaType": "application/json",
+    "schema": "InvoiceOrdersResponse",
+    "body": {
+      "mode": "invoices",
+      "groupRows": [
+        {
+          "groupRef": "inv_01ARZ3NDEKTSV4RRFFQ69G5FA9",
+          "invoiceRef": "inv_01ARZ3NDEKTSV4RRFFQ69G5FA9",
+          "invoiceNumber": null,
+          "orderCount": 1,
+          "draftCount": 1,
+          "clientCount": 1,
+          "totals": [
+            {
+              "currency": "RUB",
+              "totalMinor": "45000"
+            }
+          ],
+          "partial": false
+        },
+        {
+          "groupRef": "no-invoice",
+          "invoiceRef": null,
+          "invoiceNumber": null,
+          "orderCount": 1,
+          "draftCount": 0,
+          "clientCount": 1,
+          "totals": [
+            {
+              "currency": "RUB",
+              "totalMinor": "12000"
+            }
+          ],
+          "partial": false
+        }
+      ],
+      "ordersPage": {
+        "items": [
+          {
+            "orderRef": "ord_01ARZ3NDEKTSV4RRFFQ69G5FA0",
+            "groupRef": "inv_01ARZ3NDEKTSV4RRFFQ69G5FA9",
+            "createdAt": "2026-09-05T10:00:00Z",
+            "status": "Draft",
+            "customer": {
+              "customerRef": "cus_01ARZ3NDEKTSV4RRFFQ69G5FAY",
+              "displayName": "Иван Петров"
+            },
+            "invoiceRefs": ["inv_01ARZ3NDEKTSV4RRFFQ69G5FA9"],
+            "linePositionCount": 1,
+            "unitCount": null,
+            "weightLabel": null,
+            "composition": {
+              "firstItemName": "Латте",
+              "firstItemSize": null,
+              "extraCount": 0
+            },
+            "totalMinor": "45000",
+            "currency": "RUB",
+            "contactLabel": null,
+            "aroma": null,
+            "payment": null,
+            "allowedActions": null
+          },
+          {
+            "orderRef": "ord_01ARZ3NDEKTSV4RRFFQ69G5FA1",
+            "groupRef": "no-invoice",
+            "createdAt": "2026-09-05T10:01:00Z",
+            "status": "Confirmed",
+            "customer": {
+              "customerRef": "cus_01ARZ3NDEKTSV4RRFFQ69G5FAY",
+              "displayName": "Иван Петров"
+            },
+            "invoiceRefs": [],
+            "linePositionCount": 0,
+            "unitCount": null,
+            "weightLabel": null,
+            "composition": null,
+            "totalMinor": "12000",
+            "currency": "RUB",
+            "contactLabel": null,
+            "aroma": null,
+            "payment": null,
+            "allowedActions": null
+          }
+        ],
+        "limit": 20,
+        "nextCursor": null,
+        "hasMore": false
+      },
+      "summary": {
+        "orderCount": 2,
+        "draftCount": 1,
+        "confirmedCount": 1,
+        "aromaReviewCount": null,
+        "totals": [
+          {
+            "currency": "RUB",
+            "totalMinor": "57000"
+          }
+        ]
+      },
+      "projection": {
+        "state": "ready",
+        "datasetRef": "client-invoices-v1",
+        "readyAt": "2026-09-05T10:00:00Z",
+        "lastAppliedSequence": "42",
+        "asOf": "2026-09-05T10:00:05Z",
+        "reason": null
+      },
+      "sort": {
+        "field": "createdAt",
+        "direction": "desc"
+      }
+    }
   }
 ]

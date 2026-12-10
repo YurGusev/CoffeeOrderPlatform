@@ -18,6 +18,8 @@ export type QuoteRef = IdentifiersV1SchemaQuoteRef;
 
 export type OrderRef = IdentifiersV1SchemaOrderRef;
 
+export type InvoiceRef = InvoiceIdentifiersV1SchemaInvoiceRef;
+
 export type ItemRef = IdentifiersV1SchemaItemRef;
 
 export type MessageId = IdentifiersV1SchemaMessageId;
@@ -341,6 +343,93 @@ export type CustomerOrderStatsResponse = {
   missingRefs: Array<IdentifiersV1SchemaCustomerRef>;
 };
 
+export type InvoiceGroupRow = {
+  /**
+   * Группа, в которой показан заказ: invoiceRef или "no-invoice". Заказ с несколькими счетами присутствует в каждой своей группе.
+   */
+  groupRef: string;
+  invoiceRef: InvoiceIdentifiersV1SchemaInvoiceRef | null;
+  invoiceNumber: string | null;
+  orderCount: number;
+  draftCount: number;
+  clientCount: number;
+  totals: Array<OrderCurrencyTotal>;
+  /**
+   * true, если на странице не все заказы группы или её суммы неполные (allocations в статусе Pending/Review дают нижнюю границу).
+   */
+  partial: boolean;
+};
+
+export type OrderRegistryComposition = {
+  firstItemName: string | null;
+  firstItemSize: string | null;
+  extraCount: number;
+};
+
+export type OrderRegistryItem = {
+  orderRef: IdentifiersV1SchemaOrderRef;
+  groupRef: string;
+  createdAt: MoneyVersionTimeV1SchemaTimestamp;
+  status: 'Draft' | 'Confirmed';
+  customer: OrderListCustomer;
+  invoiceRefs: Array<InvoiceIdentifiersV1SchemaInvoiceRef>;
+  linePositionCount: number;
+  unitCount: number | null;
+  weightLabel: string | null;
+  composition: OrderRegistryComposition | null;
+  totalMinor: MoneyVersionTimeV1SchemaMoneyMinor | null;
+  currency: MoneyVersionTimeV1SchemaCurrency | null;
+  contactLabel: string | null;
+  aroma: {
+    [key: string]: unknown;
+  } | null;
+  payment: {
+    [key: string]: unknown;
+  } | null;
+  allowedActions: Array<string> | null;
+};
+
+export type OrderRegistryOrdersPage = {
+  /**
+   * Одна строка на пару (заказ, группа). Заказ с несколькими счетами повторяется по одному разу на счёт; лимит относится к заказам страницы, поэтому строк может быть больше limit.
+   */
+  items: Array<OrderRegistryItem>;
+  limit: number;
+  nextCursor: string | null;
+  hasMore: boolean;
+};
+
+export type OrderRegistrySummary = {
+  orderCount: number;
+  draftCount: number;
+  confirmedCount: number;
+  aromaReviewCount: number | null;
+  totals: Array<OrderCurrencyTotal>;
+};
+
+export type OrderProjectionStatus = {
+  state: 'ready' | 'lagging' | 'unavailable';
+  datasetRef: string;
+  readyAt: MoneyVersionTimeV1SchemaTimestamp | null;
+  lastAppliedSequence: Sequence | null;
+  asOf: MoneyVersionTimeV1SchemaTimestamp;
+  reason: 'NOT_READY' | 'LAG' | 'HEALTH_STALE' | 'QUARANTINE' | null;
+};
+
+export type OrderRegistrySort = {
+  field: 'createdAt';
+  direction: 'asc' | 'desc';
+};
+
+export type InvoiceOrdersResponse = {
+  mode: 'invoices';
+  groupRows: Array<InvoiceGroupRow>;
+  ordersPage: OrderRegistryOrdersPage;
+  summary: OrderRegistrySummary;
+  projection: OrderProjectionStatus;
+  sort: OrderRegistrySort;
+};
+
 export type OrderCardResponse = {
   orderRef: IdentifiersV1SchemaOrderRef;
   version: IdentifiersV1SchemaVersion;
@@ -584,6 +673,11 @@ export type ErrorInternalError = ProblemDetailsV1SchemaProblemDetails & {
   code?: 'INTERNAL_ERROR';
 };
 
+export type ErrorOrderProjectionUnavailable = ProblemDetailsV1SchemaProblemDetails & {
+  status?: 503;
+  code?: 'ORDER_PROJECTION_UNAVAILABLE';
+};
+
 export type IdentifiersV1SchemaAddressRef = string;
 
 export type IdentifiersV1SchemaCustomerRef = string;
@@ -605,6 +699,10 @@ export type Uuid2 = string;
 export type IdentifiersV1SchemaVariantRef = string;
 
 export type IdentifiersV1SchemaVersion = string;
+
+export type InvoiceIdentifiersV1SchemaInvoiceRef = string;
+
+export type Sequence = string;
 
 export type MoneyVersionTimeV1SchemaCurrency = 'RUB';
 
@@ -714,6 +812,21 @@ export type OrderListOrderRef = IdentifiersV1SchemaOrderRef;
  * Exact Customer reference filter.
  */
 export type OrderListCustomerRef = IdentifiersV1SchemaCustomerRef;
+
+/**
+ * Exact Invoice reference filter. Requires an available invoice projection; otherwise the endpoint answers 503.
+ */
+export type OrderListInvoiceRef = InvoiceIdentifiersV1SchemaInvoiceRef;
+
+/**
+ * When exactly true, returns orders without an invoice allocation. Requires an available invoice projection; otherwise the endpoint answers 503.
+ */
+export type OrderListWithoutInvoice = 'true';
+
+/**
+ * Page direction by Order creation instant. Groups are always ordered by invoice reference.
+ */
+export type OrderRegistrySort2 = 'createdAt:desc' | 'createdAt:asc';
 
 /**
  * Customer reference to aggregate; repeat for a bounded batch. Duplicates are rejected.
@@ -1100,6 +1213,14 @@ export type ListOrdersData = {
      * Exact Customer reference filter.
      */
     customerRef?: IdentifiersV1SchemaCustomerRef;
+    /**
+     * Exact Invoice reference filter. Requires an available invoice projection; otherwise the endpoint answers 503.
+     */
+    invoiceRef?: InvoiceIdentifiersV1SchemaInvoiceRef;
+    /**
+     * When exactly true, returns orders without an invoice allocation. Requires an available invoice projection; otherwise the endpoint answers 503.
+     */
+    withoutInvoice?: 'true';
     limit?: number;
     cursor?: string;
   };
@@ -1123,6 +1244,10 @@ export type ListOrdersErrors = {
    * Safe unexpected error.
    */
   500: ErrorInternalError;
+  /**
+   * The invoice projection is not ready, lagging beyond the allowed window, or has quarantined facts.
+   */
+  503: ErrorOrderProjectionUnavailable;
 };
 
 export type ListOrdersError = ListOrdersErrors[keyof ListOrdersErrors];
@@ -1135,6 +1260,78 @@ export type ListOrdersResponses = {
 };
 
 export type ListOrdersResponse = ListOrdersResponses[keyof ListOrdersResponses];
+
+export type ListInvoiceGroupsData = {
+  body?: never;
+  headers?: {
+    'X-Correlation-ID'?: Uuid2;
+    traceparent?: MoneyVersionTimeV1SchemaTraceparent;
+  };
+  path?: never;
+  query?: {
+    /**
+     * Optional exact Order status filter.
+     */
+    status?: 'Draft' | 'Confirmed';
+    /**
+     * Inclusive lower bound for the Order creation instant.
+     */
+    createdFrom?: MoneyVersionTimeV1SchemaTimestamp;
+    /**
+     * Exclusive upper bound for the Order creation instant.
+     */
+    createdTo?: MoneyVersionTimeV1SchemaTimestamp;
+    /**
+     * Exact Order number filter.
+     */
+    orderRef?: IdentifiersV1SchemaOrderRef;
+    /**
+     * Exact Customer reference filter.
+     */
+    customerRef?: IdentifiersV1SchemaCustomerRef;
+    limit?: number;
+    cursor?: string;
+    /**
+     * Page direction by Order creation instant. Groups are always ordered by invoice reference.
+     */
+    sort?: 'createdAt:desc' | 'createdAt:asc';
+  };
+  url: '/api/client-v1/order-registry/invoices';
+};
+
+export type ListInvoiceGroupsErrors = {
+  /**
+   * Invalid filter or cursor.
+   */
+  400: ErrorValidationFailed | ErrorInvalidCursor;
+  /**
+   * No valid authenticated actor context was supplied.
+   */
+  401: ErrorAuthenticationRequired;
+  /**
+   * The trusted actor assertion is invalid or expired.
+   */
+  403: ErrorActorContextInvalid;
+  /**
+   * Safe unexpected error.
+   */
+  500: ErrorInternalError;
+  /**
+   * The invoice projection is not ready, lagging beyond the allowed window, or has quarantined facts.
+   */
+  503: ErrorOrderProjectionUnavailable;
+};
+
+export type ListInvoiceGroupsError = ListInvoiceGroupsErrors[keyof ListInvoiceGroupsErrors];
+
+export type ListInvoiceGroupsResponses = {
+  /**
+   * One page of orders grouped by invoice, with the no-invoice group last.
+   */
+  200: InvoiceOrdersResponse;
+};
+
+export type ListInvoiceGroupsResponse = ListInvoiceGroupsResponses[keyof ListInvoiceGroupsResponses];
 
 export type GetCustomerOrderStatsData = {
   body?: never;

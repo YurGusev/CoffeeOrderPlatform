@@ -68,6 +68,8 @@ const approvedCommandAdditions =
   compatibilityEvidence.approvedCommandAdditions ?? [];
 const approvedInternalCallerExpansions =
   compatibilityEvidence.approvedInternalCallerExpansions ?? [];
+const approvedEventProducerExpansions =
+  compatibilityEvidence.approvedEventProducerExpansions ?? [];
 const privateVerifySchemas = new Set([
   "PricingQuoteVerifyLine",
   "PricingQuoteVerifyRequest",
@@ -187,6 +189,32 @@ function proveNarrowing(evidence, at, keyword, before, after) {
     fail(`${at}: narrowing fixture is still accepted by the new constraint`);
   if (!afterValidator.errors?.some((error) => error.keyword === keyword))
     fail(`${at}: narrowing fixture does not fail keyword ${keyword}`);
+}
+
+/**
+ * Аддитивное расширение состава продюсеров опубликованного события: guard
+ * допускает ровно одного нового продюсера из перечня compatibility-evidence,
+ * только если все прежние продюсеры сохранены. Удаление и замена запрещены.
+ */
+function allowPublishedEventProducerExpansion(id, before, after) {
+  if (!Array.isArray(before) || !Array.isArray(after)) return false;
+  const evidence = approvedEventProducerExpansions.find(
+    (candidate) => candidate.id === id,
+  );
+  if (
+    evidence === undefined ||
+    typeof evidence.addedProducer !== "string" ||
+    evidence.issue === undefined ||
+    evidence.migration === undefined
+  )
+    return false;
+  const added = after.filter((producer) => !before.includes(producer));
+  return (
+    before.length + 1 === after.length &&
+    added.length === 1 &&
+    added[0] === evidence.addedProducer &&
+    before.every((producer) => after.includes(producer))
+  );
 }
 
 function evidenceValueHash(value) {
@@ -1095,6 +1123,10 @@ for (const path of sources) {
               entry[field],
               next[field],
             )
+          ) &&
+          !(
+            field === "producers" &&
+            allowPublishedEventProducerExpansion(id, entry[field], next[field])
           )
         )
           fail(`manifest ${id} ${field} changed`);

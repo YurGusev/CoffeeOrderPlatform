@@ -1,0 +1,13 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": { "composite": true, "rootDir": "src", "outDir": "dist" },
+  "references": [
+    { "path": "../../packages/platform-database" },
+    { "path": "../../packages/platform-idempotency" },
+    { "path": "../../packages/platform-inbox" },
+    { "path": "../../packages/platform-kafka-runtime" },
+    { "path": "../../packages/platform-outbox" },
+    { "path": "../../packages/platform-time" }
+  ],
+  "include": ["src/**/*.ts"]
+}

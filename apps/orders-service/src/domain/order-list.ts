@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { canonicalJson } from "@coffee-platform/idempotency";
 import {
   isCustomerRef,
+  isInvoiceRef,
   isOrderRef,
 } from "@coffee-platform/contracts-orders-v1";
 
@@ -16,6 +17,26 @@ export type OrderListFilter = Readonly<{
   createdTo?: string;
   orderRef?: string;
   customerRef?: string;
+  invoiceRef?: string;
+  withoutInvoice?: boolean;
+}>;
+
+export type OrderRegistryFilter = Readonly<{
+  status?: "Draft" | "Confirmed";
+  createdFrom?: string;
+  createdTo?: string;
+  orderRef?: string;
+  customerRef?: string;
+}>;
+
+export type OrderRegistrySortDirection = "asc" | "desc";
+
+export type ParsedInvoiceRegistryQuery = Readonly<{
+  filter: OrderRegistryFilter;
+  filterHash: string;
+  limit: number;
+  cursor: OrderListCursor | null;
+  direction: OrderRegistrySortDirection;
 }>;
 
 export type OrderListCursor = Readonly<{
@@ -60,20 +81,37 @@ function invalidFilter(): never {
   throw new OrderListError("VALIDATION_FAILED");
 }
 
-function queryParameters(query: unknown): Readonly<Record<string, string>> {
+/** Допустимые query-параметры каждого чтения; лишний параметр — 400, не тихий игнор. */
+const ORDER_LIST_QUERY_PARAMETERS = new Set([
+  "status",
+  "createdFrom",
+  "createdTo",
+  "orderRef",
+  "customerRef",
+  "invoiceRef",
+  "withoutInvoice",
+  "limit",
+  "cursor",
+]);
+const ORDER_REGISTRY_QUERY_PARAMETERS = new Set([
+  "status",
+  "createdFrom",
+  "createdTo",
+  "orderRef",
+  "customerRef",
+  "limit",
+  "cursor",
+  "sort",
+]);
+
+function queryParameters(
+  query: unknown,
+  allowed: ReadonlySet<string>,
+): Readonly<Record<string, string>> {
   if (query === undefined || query === null)
     return Object.freeze({}) as Readonly<Record<string, string>>;
   if (typeof query !== "object" || Array.isArray(query)) invalidFilter();
   const source = query as Record<string, unknown>;
-  const allowed = new Set([
-    "status",
-    "createdFrom",
-    "createdTo",
-    "orderRef",
-    "customerRef",
-    "limit",
-    "cursor",
-  ]);
   const result: Record<string, string> = {};
   for (const [name, value] of Object.entries(source)) {
     if (!allowed.has(name)) invalidFilter();
@@ -103,6 +141,28 @@ function filterHash(filter: OrderListFilter): string {
         filter.createdTo ?? null,
         filter.orderRef ?? null,
         filter.customerRef ?? null,
+        filter.invoiceRef ?? null,
+        filter.withoutInvoice ?? null,
+      ]),
+      "utf8",
+    )
+    .digest("base64url");
+}
+
+function registryFilterHash(
+  filter: OrderRegistryFilter,
+  direction: OrderRegistrySortDirection,
+): string {
+  return createHash("sha256")
+    .update(
+      canonicalJson([
+        "createdAt",
+        direction,
+        filter.status ?? null,
+        filter.createdFrom ?? null,
+        filter.createdTo ?? null,
+        filter.orderRef ?? null,
+        filter.customerRef ?? null,
       ]),
       "utf8",
     )
@@ -110,7 +170,7 @@ function filterHash(filter: OrderListFilter): string {
 }
 
 export function parseOrderListQuery(query: unknown): ParsedOrderListQuery {
-  const parameters = queryParameters(query);
+  const parameters = queryParameters(query, ORDER_LIST_QUERY_PARAMETERS);
   const status = parameters["status"];
   if (status !== undefined && status !== "Draft" && status !== "Confirmed")
     invalidFilter();
@@ -132,6 +192,12 @@ export function parseOrderListQuery(query: unknown): ParsedOrderListQuery {
   if (orderRef !== undefined && !isOrderRef(orderRef)) invalidFilter();
   const customerRef = parameters["customerRef"];
   if (customerRef !== undefined && !isCustomerRef(customerRef)) invalidFilter();
+  const invoiceRef = parameters["invoiceRef"];
+  if (invoiceRef !== undefined && !isInvoiceRef(invoiceRef)) invalidFilter();
+  const withoutInvoice = parameters["withoutInvoice"];
+  if (withoutInvoice !== undefined && withoutInvoice !== "true")
+    invalidFilter();
+  if (invoiceRef !== undefined && withoutInvoice !== undefined) invalidFilter();
   const rawLimit = parameters["limit"];
   if (rawLimit !== undefined && !/^[1-9][0-9]*$/u.test(rawLimit))
     invalidFilter();
@@ -145,6 +211,8 @@ export function parseOrderListQuery(query: unknown): ParsedOrderListQuery {
     ...(createdTo === undefined ? {} : { createdTo }),
     ...(orderRef === undefined ? {} : { orderRef }),
     ...(customerRef === undefined ? {} : { customerRef }),
+    ...(invoiceRef === undefined ? {} : { invoiceRef }),
+    ...(withoutInvoice === undefined ? {} : { withoutInvoice: true }),
   };
   const filterKey = filterHash(filter);
   return {
@@ -234,4 +302,69 @@ export function decodeOrderListCursor(
   )
     invalidCursor();
   return { createdAt, orderRef };
+}
+
+export function parseInvoiceRegistryQuery(
+  query: unknown,
+): ParsedInvoiceRegistryQuery {
+  const parameters = queryParameters(query, ORDER_REGISTRY_QUERY_PARAMETERS);
+  const status = parameters["status"];
+  if (status !== undefined && status !== "Draft" && status !== "Confirmed")
+    invalidFilter();
+  const createdFrom =
+    parameters["createdFrom"] === undefined
+      ? undefined
+      : canonicalInstant(parameters["createdFrom"]);
+  const createdTo =
+    parameters["createdTo"] === undefined
+      ? undefined
+      : canonicalInstant(parameters["createdTo"]);
+  if (
+    createdFrom !== undefined &&
+    createdTo !== undefined &&
+    createdFrom >= createdTo
+  )
+    invalidFilter();
+  const orderRef = parameters["orderRef"];
+  if (orderRef !== undefined && !isOrderRef(orderRef)) invalidFilter();
+  const customerRef = parameters["customerRef"];
+  if (customerRef !== undefined && !isCustomerRef(customerRef)) invalidFilter();
+  if (
+    parameters["invoiceRef"] !== undefined ||
+    parameters["withoutInvoice"] !== undefined
+  )
+    invalidFilter();
+  const rawSort = parameters["sort"];
+  if (
+    rawSort !== undefined &&
+    rawSort !== "createdAt:desc" &&
+    rawSort !== "createdAt:asc"
+  )
+    invalidFilter();
+  const direction = rawSort === "createdAt:asc" ? "asc" : "desc";
+  const rawLimit = parameters["limit"];
+  if (rawLimit !== undefined && !/^[1-9][0-9]*$/u.test(rawLimit))
+    invalidFilter();
+  const limit =
+    rawLimit === undefined ? DEFAULT_ORDER_LIST_LIMIT : Number(rawLimit);
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_ORDER_LIST_LIMIT)
+    invalidFilter();
+  const filter: OrderRegistryFilter = {
+    ...(status === undefined ? {} : { status }),
+    ...(createdFrom === undefined ? {} : { createdFrom }),
+    ...(createdTo === undefined ? {} : { createdTo }),
+    ...(orderRef === undefined ? {} : { orderRef }),
+    ...(customerRef === undefined ? {} : { customerRef }),
+  };
+  const filterKey = registryFilterHash(filter, direction);
+  return {
+    filter,
+    filterHash: filterKey,
+    limit,
+    direction,
+    cursor:
+      parameters["cursor"] === undefined
+        ? null
+        : decodeOrderListCursor(parameters["cursor"], filterKey),
+  };
 }

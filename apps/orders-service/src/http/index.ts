@@ -3,6 +3,7 @@ import { isSpanContextValid, trace } from "@opentelemetry/api";
 import type { IdempotencyKey } from "@coffee-platform/idempotency";
 import {
   isCustomerOrderStatsResponse,
+  isInvoiceOrdersResponse,
   isOrderCardResponse,
   isOrderDeletionResponse,
   isOrderListResponse,
@@ -37,6 +38,7 @@ import { deleteItem } from "../application/delete-item.js";
 import { confirmOrder } from "../application/confirm-order.js";
 import { getOrderCard } from "../application/get-order-card.js";
 import { listOrders } from "../application/list-orders.js";
+import { listInvoiceGroups } from "../application/list-invoice-groups.js";
 import { getCustomerOrderStats } from "../application/get-customer-order-stats.js";
 import { parseCustomerStatsQuery } from "../domain/order-customer-stats.js";
 import { requestAromaReconciliation } from "../application/request-aroma-reconciliation.js";
@@ -71,6 +73,7 @@ type Operation =
   | "createOrderDraft"
   | "getOrderCard"
   | "listOrders"
+  | "listInvoiceGroups"
   | "getCustomerOrderStats"
   | "upsertOrderItem"
   | "removeOrderItem"
@@ -124,6 +127,7 @@ type Store = Pick<
   | "orderState"
   | "getCard"
   | "listOrders"
+  | "listInvoiceGroups"
   | "customerStats"
   | "precheck"
   | "preflightPut"
@@ -180,6 +184,7 @@ const permissions: Readonly<Record<Operation, string>> = {
   createOrderDraft: "orders:create",
   getOrderCard: "orders:read:any",
   listOrders: "orders:read:any",
+  listInvoiceGroups: "orders:read:any",
   getCustomerOrderStats: "orders:read:any",
   upsertOrderItem: "orders:edit:any",
   removeOrderItem: "orders:edit:any",
@@ -192,6 +197,7 @@ const permissions: Readonly<Record<Operation, string>> = {
 const paths = {
   create: `${BASE}/drafts`,
   list: BASE,
+  invoiceGroups: "/api/client-v1/order-registry/invoices",
   stats: `${BASE}/customer-stats`,
   get: `${BASE}/:orderRef`,
   put: `${BASE}/:orderRef/items/:itemRef`,
@@ -235,6 +241,7 @@ const status: Readonly<Record<string, number>> = {
   CUSTOMER_UNAVAILABLE: 503,
   PRICING_UNAVAILABLE: 503,
   IDEMPOTENCY_RESULT_INVALID: 500,
+  ORDER_PROJECTION_UNAVAILABLE: 503,
   INTERNAL_ERROR: 500,
 };
 const PUBLIC_CODES = new Set(Object.keys(status));
@@ -248,6 +255,27 @@ const PROBLEMS: Readonly<
     }>
   >
 > = {
+  ORDER_PROJECTION_UNAVAILABLE: {
+    detail: "Invoice projection is not ready",
+    errors: [
+      {
+        code: "NOT_READY",
+        message: "Invoice projection has not reached ready state",
+      },
+      {
+        code: "LAG",
+        message: "Invoice projection is behind the source log",
+      },
+      {
+        code: "HEALTH_STALE",
+        message: "Invoice projection heartbeat is stale",
+      },
+      {
+        code: "QUARANTINE",
+        message: "Invoice projection has quarantined messages",
+      },
+    ],
+  },
   ORDER_DELETE_FORBIDDEN: {
     detail: "Only Draft orders can be deleted",
     errors: [
@@ -402,6 +430,7 @@ function codeOf(e: unknown): string {
         "PAYMENT_EVIDENCE_REQUIRED",
         "PAYMENTS_INTEGRATION_UNAVAILABLE",
         "IDEMPOTENCY_CONFLICT",
+        "ORDER_PROJECTION_UNAVAILABLE",
       ].includes(code)
     )
       return code;
@@ -743,6 +772,30 @@ export function registerOrdersRoutes(app: App, a: OrdersHttpAdapters): void {
         return problem(r, p, codeOf(e));
       }
     }),
+  });
+  app.get(paths.invoiceGroups, {
+    ...common,
+    handler: traced(
+      "orders.http.invoice_groups",
+      async (r: Request, p: Reply) => {
+        const c = ctx(r),
+          claims = await authorize(r, p, a, "listInvoiceGroups", c);
+        if (!claims) return p;
+        if (r.body !== undefined) return problem(r, p, "VALIDATION_FAILED");
+        try {
+          const page = await listInvoiceGroups(a.owner.store, {
+            query: r.query,
+            correlationId: c.correlationId,
+            signal: c.signal,
+          });
+          if (!isInvoiceOrdersResponse(page))
+            return problem(r, p, "INTERNAL_ERROR");
+          return p.header("cache-control", "no-store").code(200).send(page);
+        } catch (e) {
+          return problem(r, p, codeOf(e));
+        }
+      },
+    ),
   });
   app.get(paths.stats, {
     ...common,
